@@ -11,7 +11,7 @@ AI 代理可以執行在雲端，也可以執行在一臺電腦上。檔案和�
 
 將 FinTether 與 **[FinShield](docs/finshield.zh-Hans.md)** 搭配，為每臺裝置上的 AI 工具加上一道安全護衛。可選，但強烈建議使用。
 
-https://github.com/user-attachments/assets/10c760e0-1e1f-45a6-811d-98bb4be90afa
+https://github.com/user-attachments/assets/bb398df7-f7fa-46fa-a0a5-3e933f0a02b6
 
 *觀看 47 秒概覽* — 帶旁白的動態示意圖，用程式碼和 SVG 繪製（不是生成的影象，也不是客戶或使用者資料的錄屏）。旁白為英文。如果播放器無法載入，可[下載 MP4](docs/media/fintether-explainer.mp4)（[英文字幕](docs/media/fintether-explainer.srt)）。
 

@@ -11,7 +11,7 @@
 
 将 FinTether 与 **[FinShield](docs/finshield.zh-Hans.md)** 搭配，为每台设备上的 AI 工具加上一道安全护卫。可选，但强烈建议使用。
 
-https://github.com/user-attachments/assets/10c760e0-1e1f-45a6-811d-98bb4be90afa
+https://github.com/user-attachments/assets/bb398df7-f7fa-46fa-a0a5-3e933f0a02b6
 
 *观看 47 秒概览* — 带旁白的动态示意图，用代码和 SVG 绘制（不是生成的图像，也不是客户或用户数据的录屏）。旁白为英文。如果播放器无法加载，可[下载 MP4](docs/media/fintether-explainer.mp4)（[英文字幕](docs/media/fintether-explainer.srt)）。
 

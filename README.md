@@ -11,7 +11,7 @@ The agent can run in the cloud or on one computer. The files and tools live on a
 
 Pair FinTether with **[FinShield](docs/finshield.md)** to put a security guard around what AI tools can do on each device. Optional, and highly recommended.
 
-https://github.com/user-attachments/assets/10c760e0-1e1f-45a6-811d-98bb4be90afa
+https://github.com/user-attachments/assets/bb398df7-f7fa-46fa-a0a5-3e933f0a02b6
 
 *Watch the 47-second overview* — narrated motion graphic, drawn in code and SVG (not generated images, and not a recording of customer or user data). If the player does not load, [download the MP4](docs/media/fintether-explainer.mp4) ([English captions](docs/media/fintether-explainer.srt)).
 
