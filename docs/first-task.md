@@ -161,7 +161,7 @@ A duration below is a measurement only when the attempt log from a real run says
 
 | Attempt | Kind | Who | Device OS | Client | Result | Time to first successful read | Assistance requests | Failure point |
 |---|---|---|---|---|---|---|---|---|
-| Manual Cursor on macOS | person, named client | not observed | macOS Apple silicon | Cursor | not observed | unmeasured | unmeasured | not observed |
+| Manual Cursor on macOS (2026-12-03) | named-client setup attempt; stopped before first-task run | Warp operator | macOS 26.7.3, Apple silicon; v0.1.1 `fintetherd` installed from the release installer (SHA256 verified) | Cursor CLI 2026.08.04-aaa8809; desktop 3.33.17 | stopped before pairing or read | unmeasured; no read occurred | 0 requested during this attempt | Order 1, gateway setup: no Linux gateway address or owner account was available. `agent mcp list` had no `fintether` server configured. No pairing code, consent, or `hello.txt` read was attempted. |
 | `scripts/first-task-check.sh` on `d304301725ec9d9d39969baefc4b3992b608469e` | automated script, not a person | Cursor cloud agent | Linux x86_64 | scripted OAuth | pass | **2.721 s** from process start to the matching `fs_read`, including the v0.1.1 download. **1.541 s** after the archives had been checksum-verified. This is not a target. | 0 | Scripted `fixture_missing`, then the same `pairing.json` was reused. No failure remained after the read. |
 
 Full record: [testing/2026-12-03_i01-first-task-check.md](testing/2026-12-03_i01-first-task-check.md). Do not quote 2.721 s as a goal for a person or for a Mac.
