@@ -162,6 +162,6 @@ A duration below is a measurement only when the attempt log from a real run says
 | Attempt | Kind | Who | Device OS | Client | Result | Time to first successful read | Assistance requests | Failure point |
 |---|---|---|---|---|---|---|---|---|
 | Manual Cursor on macOS | person, named client | not observed | macOS Apple silicon | Cursor | not observed | unmeasured | unmeasured | not observed |
-| `scripts/first-task-check.sh` | automated script | see `docs/testing/2026-12-03_i01-first-task-check.log` after a run is committed | Linux x86_64 | scripted OAuth | see that log | see that log; unmeasured until the log exists | see that log | see that log |
+| `scripts/first-task-check.sh` on `d304301725ec9d9d39969baefc4b3992b608469e` | automated script, not a person | Cursor cloud agent | Linux x86_64 | scripted OAuth | pass | **2.721 s** from process start to the matching `fs_read`, including the v0.1.1 download. **1.541 s** after the archives had been checksum-verified. This is not a target. | 0 | Scripted `fixture_missing`, then the same `pairing.json` was reused. No failure remained after the read. |
 
-The log is the measurement. If it is absent, the time was not recorded.
+Full record: [testing/2026-12-03_i01-first-task-check.md](testing/2026-12-03_i01-first-task-check.md). Do not quote 2.721 s as a goal for a person or for a Mac.
