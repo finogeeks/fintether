@@ -66,12 +66,12 @@ Device **pairing** and the ongoing **outbound WebSocket** are separate from **ag
 4. **Agent:** register your agent with the gateway once, then sign in from the agent and choose which tools it may use. → [connect-an-agent](docs/connect-an-agent.md)
 5. **Work:** the agent reads files you allowed, and asks you before it writes. → [pairing-and-approvals](docs/pairing-and-approvals.md)
 
-### v0.1.0 at a glance
+### v0.1.1 at a glance
 
 | | Supported now | Not yet / known limits |
 |---|---|---|
 | **Device** | macOS (Apple silicon), Linux x86_64, Windows x64 | Linux arm64 device, Intel Mac |
-| **Gateway** | Linux x64 and arm64 release tarballs | macOS gateway binary in v0.1.0 |
+| **Gateway** | Linux x64 and arm64 release tarballs | macOS gateway binary in v0.1.1 |
 | **Connectivity** | Live session while `fintetherd connect` runs | No offline tool-call queue if the device sleeps |
 | **Trust** | [Releases](https://github.com/finogeeks/fintether/releases) ship `SHA256SUMS` | Unsigned binaries (macOS Gatekeeper on first run) |
 
@@ -85,9 +85,10 @@ Device **pairing** and the ongoing **outbound WebSocket** are separate from **ag
 
 | I want to… | Go to |
 |---|---|
-| **Pass setup to my agent** (no Rust; gateway + device on two machines) | [Agent setup overview](docs/agent-setup.md) — skills on [gateway](skills/fintether-gateway-setup/SKILL.md) · [device](skills/fintetherd-setup/SKILL.md) (`main` until a release tag includes them; pin **`v0.1.0`** for binaries/installers) |
+| **Pass setup to my agent** (no Rust; gateway + device on two machines) | [Agent setup overview](docs/agent-setup.md) — skills on [gateway](skills/fintether-gateway-setup/SKILL.md) · [device](skills/fintetherd-setup/SKILL.md) (on tag **`v0.1.1`**; pin that tag for binaries and installers) |
 | Understand the words (owner origin, TLS certificate, pairing, PKCE…) | [Concepts and glossary](docs/concepts.md) |
 | See the whole journey before I start | [Getting started](docs/getting-started.md) |
+| Read one fixture file on my device | [First successful task](docs/first-task.md) |
 | Optional same-machine trial (Linux x64 binaries only) | [Getting started → Try it locally](docs/getting-started.md#try-it-on-one-computer-first) |
 | Put a real gateway on a cloud server, with a TLS certificate | [Set up the gateway](docs/gateway-setup.md) |
 | Install `fintetherd` quickly (macOS arm64 / Linux x64) | Pin tag: `curl -fsSL .../v<ver>/install.sh \| env FINTETHER_VERSION=<ver> sh` ([fintetherd guide](docs/fintetherd.md)); `main` URL tracks development |
@@ -133,8 +134,8 @@ Step by step: [docs/finshield.md](docs/finshield.md).
 - **Bring your own agent and model.** FinTether does not ship a chat UI or a model.
 - **The device has to be online.** If the device is asleep or `fintetherd connect` is not running, that tool call fails right away. There is no offline queue. The agent's other work is not affected.
 - **You design the limits.** Folders, policy, approvals and FinShield are how you keep the agent's reach small. Connecting two machines does not by itself protect anything.
-- **Platforms today:** the device daemon ships for **macOS (Apple silicon)**, **Linux x86_64**, and **Windows x64** (release zip). The production gateway runs on **Linux x64 or arm64**; release tarballs exist for both. There is no macOS gateway binary in v0.1.0.
-- **Release status:** FinTether is pre-1.0. **v0.1.0** is published on the [Releases page](https://github.com/finogeeks/fintether/releases) with `SHA256SUMS`. Downloads are **unsigned**, so macOS shows a Gatekeeper warning the first time (the [fintetherd guide](docs/fintetherd.md#macos-allow-an-unsigned-download) shows how to allow it). Use tagged `install.sh` / `install-gateway.sh` and the agent skills above — not a Rust compile — for first-time setup.
+- **Platforms today:** the device daemon ships for **macOS (Apple silicon)**, **Linux x86_64**, and **Windows x64** (release zip). The production gateway runs on **Linux x64 or arm64**; release tarballs exist for both. There is no macOS gateway binary in v0.1.1.
+- **Release status:** FinTether is pre-1.0. **v0.1.1** is the latest published release on the [Releases page](https://github.com/finogeeks/fintether/releases) with `SHA256SUMS`. Downloads are **unsigned**, so macOS shows a Gatekeeper warning the first time (the [fintetherd guide](docs/fintetherd.md#macos-allow-an-unsigned-download) shows how to allow it). Use tagged `install.sh` / `install-gateway.sh` and the agent skills above — not a Rust compile — for first-time setup. The first read is [docs/first-task.md](docs/first-task.md).
 
 ## Security at a glance
 

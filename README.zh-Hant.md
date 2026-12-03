@@ -66,12 +66,12 @@ https://github.com/user-attachments/assets/bb398df7-f7fa-46fa-a0a5-3e933f0a02b6
 4. **AI 代理：**在閘道器上為AI 代理登記一次，然後從AI 代理發起登入，並選擇它可以使用的工具。→ [接入AI 代理](docs/connect-an-agent.zh-Hans.md)
 5. **開始工作：**AI 代理讀取你允許的檔案，寫入前先徵求你的同意。→ [配對與審批](docs/pairing-and-approvals.zh-Hans.md)
 
-### v0.1.0 一覽
+### v0.1.1 一覽
 
 | | 目前支援 | 尚未支援 / 已知限制 |
 |---|---|---|
 | **裝置** | macOS（Apple 晶片）、Linux x86_64 | Windows 裝置守護程序 |
-| **閘道器** | Linux x64 / arm64 發行包 | v0.1.0 無 macOS 閘道器二進位 |
+| **閘道器** | Linux x64 / arm64 發行包 | v0.1.1 無 macOS 閘道器二進位 |
 | **連線** | `fintetherd connect` 執行時的即時會話 | 裝置休眠時無離線工具呼叫佇列 |
 | **信任** | [Releases](https://github.com/finogeeks/fintether/releases) 提供 `SHA256SUMS` | 二進位未簽名（macOS 首次需處理 Gatekeeper） |
 
@@ -85,7 +85,7 @@ https://github.com/user-attachments/assets/bb398df7-f7fa-46fa-a0a5-3e933f0a02b6
 
 | 我想… | 去這裡 |
 |---|---|
-| **把安裝交給智慧代理**（無需 Rust；閘道器與裝置兩台機器） | [智慧代理安裝概述](docs/agent-setup.md)（英文）· 技能：[閘道器](skills/fintether-gateway-setup/SKILL.md) · [裝置](skills/fintetherd-setup/SKILL.md)（技能暫用 `main`，二進制/安裝腳本固定 `v0.1.0`） |
+| **把安裝交給智慧代理**（無需 Rust；閘道器與裝置兩台機器） | [智慧代理安裝概述](docs/agent-setup.md)（英文）· 技能：[閘道器](skills/fintether-gateway-setup/SKILL.md) · [裝置](skills/fintetherd-setup/SKILL.md)（**v0.1.1** tag 已含技能；二進制與安裝腳本固定 `v0.1.1`） |
 | 先弄懂這些詞（owner origin、TLS 證書、配對、PKCE…） | [概念與術語](docs/concepts.zh-Hans.md) |
 | 開始前先看完整流程 | [快速開始](docs/getting-started.zh-Hans.md) |
 | 可選單機試用（僅 Linux x64 二進制） | [快速開始 → 先在一臺電腦上試用](docs/getting-started.zh-Hans.md#先在一台电脑上试用) |
@@ -131,8 +131,8 @@ FinTether 決定AI 代理可以在裝置上呼叫*哪些*工具；FinShield 用�
 - **AI 代理和模型需自備。**FinTether 不帶聊天介面，也不帶大模型。
 - **裝置必須線上。**如果裝置休眠或 `fintetherd connect` 沒在執行，這次工具呼叫會立即失敗，沒有離線佇列。AI 代理的其他工作不受影響。
 - **限制由你來設計。**資料夾、策略、審批和 FinShield 是你收緊AI 代理能力範圍的手段。把兩臺電腦連起來，本身並不提供任何保護。
-- **目前支援的平臺：**裝置守護程序支援 **macOS（Apple 晶片）** 和 **Linux x86_64**。Windows 裝置支援正在開發中，暫不可用。生產閘道器執行在 **Linux x64 或 arm64**；v0.1.0 無 macOS 閘道器二進位。詳情見上文 **v0.1.0 一覽**。
-- **釋出狀態：**FinTether 尚處於 1.0 之前。**v0.1.0** 已發布於 [Releases 頁面](https://github.com/finogeeks/fintether/releases)，附 `SHA256SUMS`。下載的程式**未簽名**，macOS 第一次執行時會出現 Gatekeeper 警告（[fintetherd 指南](docs/fintetherd.zh-Hans.md#macos允许运行未签名的程序)說明了如何放行）。首次安裝請使用帶 tag 的 `install.sh` / `install-gateway.sh` 與 [agent-setup.md](docs/agent-setup.md) 中的技能，不要從原始碼構建。
+- **目前支援的平臺：**裝置守護程序支援 **macOS（Apple 晶片）**、**Linux x86_64** 和 **Windows x64**（發行 zip）。生產閘道器執行在 **Linux x64 或 arm64**；v0.1.1 無 macOS 閘道器二進位。詳情見上文 **v0.1.1 一覽**。
+- **釋出狀態：**FinTether 尚處於 1.0 之前。最新釋出是 **v0.1.1**，在 [Releases 頁面](https://github.com/finogeeks/fintether/releases)，附 `SHA256SUMS`。下載的程式**未簽名**，macOS 第一次執行時會出現 Gatekeeper 警告（[fintetherd 指南](docs/fintetherd.zh-Hans.md#macos允许运行未签名的程序)說明了如何放行）。首次安裝請使用帶 tag 的 `install.sh` / `install-gateway.sh` 與 [agent-setup.md](docs/agent-setup.md) 中的技能，不要從原始碼構建。第一次讀取裝置檔案見 [first-task.md](docs/first-task.md)（英文）。
 
 ## 安全概覽
 

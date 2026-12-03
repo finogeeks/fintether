@@ -1,7 +1,7 @@
 ---
 name: fintetherd-setup
 description: Install and verify fintetherd on macOS arm64 or Linux x64 using install.sh and release binaries. Gateway is usually on another machine. TTY pairing pause, explicit data dir, no Rust.
-version: 0.1.0
+version: 0.1.1
 platforms:
   - macos-arm64
   - linux-x64
@@ -16,7 +16,7 @@ Human overview: [docs/agent-setup.md](../../docs/agent-setup.md). Detail: [docs/
 ## Pin version
 
 ```sh
-export FINTETHER_VERSION=0.1.0
+export FINTETHER_VERSION=0.1.1
 export REPO=finogeeks/fintether
 ```
 
@@ -28,7 +28,7 @@ Release assets: `fintetherd-v${FINTETHER_VERSION}-macos-arm64.tar.gz` or `…-li
 |---|---|---|
 | macOS Apple silicon | Yes | Continue |
 | Linux x86_64 | Yes | Continue |
-| Linux arm64 | **No** at v0.1.0 | **Stop** — no cargo fallback |
+| Linux arm64 | **No** at v0.1.1 | **Stop** — no cargo fallback |
 | Intel Mac, Windows | No | **Stop** |
 
 There is **no** macOS gateway binary — do not try to host the gateway on this Mac for a binary-only setup.
@@ -125,4 +125,4 @@ On Linux device hosts with `fintether-cli` available (unusual — normally CLI i
 
 ## Next step
 
-Connect an AI agent: [docs/connect-an-agent.md](../../docs/connect-an-agent.md). Gateway skill (other machine): [skills/fintether-gateway-setup/SKILL.md](../fintether-gateway-setup/SKILL.md).
+First read of `hello.txt`: [docs/first-task.md](../../docs/first-task.md). Then [docs/connect-an-agent.md](../../docs/connect-an-agent.md). Gateway skill (other machine): [skills/fintether-gateway-setup/SKILL.md](../fintether-gateway-setup/SKILL.md). Grant `fs_read` only for that first read. Do not pair again if `pairing.json` already exists.

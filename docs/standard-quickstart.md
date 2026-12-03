@@ -1,6 +1,6 @@
 # FinTether Standard: self-hosted quickstart (Linux and macOS)
 
-> **Not for first-time users or setup agents.** Operators should use [agent-setup.md](agent-setup.md) with release binaries (no Rust). This document is a **developer contract test**: it builds from source with `cargo`, requires a git clone, and uses three terminals. AI agents must not follow this path for installation.
+> **Not for first-time users or setup agents.** Operators should use [first-task.md](first-task.md) and [agent-setup.md](agent-setup.md) with release binaries (no Rust). This document is a **developer contract test**: it builds from source with `cargo`, requires a git clone, and uses three terminals. AI agents must not follow this path for installation.
 
 You run one owner-protected gateway and one or more paired `fintetherd` device daemons. An AI agent (an OAuth MCP client) can then read files you expose. It can write only after you approve each write in the owner pages. No external identity provider, SSO or paid service is needed.
 

@@ -431,6 +431,18 @@ impl Reader {
         }
         Ok(tools)
     }
+    /// Paths the owner configured for this process. Printed before any tool call.
+    pub(super) fn shared_directory_notice(&self) -> String {
+        let read = self.provider.read_root.path().display();
+        if self.write_enabled {
+            format!(
+                "shared read directory {read}; shared write directory {} (writes still need exact owner approval)",
+                self.provider.sandbox_root.path().display()
+            )
+        } else {
+            format!("shared read directory {read}; no write directory configured")
+        }
+    }
     fn rooted(&self, c: &ReadCall) -> bool {
         if c.valid_declared_operation() {
             self.command_argv(c).is_ok()
@@ -1562,6 +1574,39 @@ mod tests {
             !records.contains("OWNED_READER_ORACLE")
                 && !records.contains("FORBIDDEN_OUTSIDE_ORACLE")
         );
+    }
+
+    #[tokio::test]
+    async fn shared_directory_notice_names_roots_and_keeps_write_approval() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let read = dir.path().join("read");
+        let write = dir.path().join("write");
+        std::fs::create_dir(&read).unwrap();
+        std::fs::create_dir(&write).unwrap();
+        let policy = dir.path().join("policy.json");
+        std::fs::write(
+            &policy,
+            br#"{"default":"deny","tiers":{"read":"allow","write":"allow"}}"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&policy, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let (_, reader) = test_parse_reader(
+            vec![
+                "--read-root".into(),
+                read.clone().into(),
+                "--write-root".into(),
+                write.clone().into(),
+                "--policy-file".into(),
+                policy.into(),
+            ],
+            dir.path(),
+        )
+        .unwrap();
+        let notice = reader.unwrap().shared_directory_notice();
+        assert!(notice.contains(&format!("shared read directory {}", read.display())));
+        assert!(notice.contains(&format!("shared write directory {}", write.display())));
+        assert!(notice.contains("writes still need exact owner approval"));
     }
 }
 

@@ -45,6 +45,8 @@ Device tools are `fs_read` (intent `read`), `fs_write` (intent `write`), and any
 
 A good first prompt: *"Using the fintether MCP tools, list my devices, then read hello.txt on my device."*
 
+Do that read only after the device, the shared directory, and the tool name `fs_read` are visible. The order, the v0.1.1 pins, and the manual Cursor check are in [first-task.md](first-task.md). Type `fs_read` on the consent page. Do not grant every tool to finish the first read.
+
 ## Cursor (desktop and Cursor CLI)
 
 Tested with the Cursor CLI on Linux (Cursor CLI 2026.11.22). The desktop app reads the same `mcp.json`; its sign-in button has not been tested yet.

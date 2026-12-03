@@ -14,15 +14,15 @@ Run **one skill per machine**. Paste the skill into the agent that is working **
 ## What to hand your agent
 
 1. Read this page once yourself.
-2. **Binaries and installers (pin tag `v0.1.0` today):** set `FINTETHER_VERSION=0.1.0` so the agent downloads release archives, `SHA256SUMS`, and tagged `install.sh` / `install-gateway.sh` from [GitHub Releases](https://github.com/finogeeks/fintether/releases). Those files exist on the `v0.1.0` tag. Do **not** use `main` for installer URLs unless you accept drift.
-3. **Skills and verify scripts (not on `v0.1.0`):** the published `v0.1.0` tag does **not** include `skills/` or `scripts/fintether-*-verify.sh`. Until a **new** release tag ships those paths, pass skills from **`main`** after this tree lands there (or use a local checkout). `main` moves — re-read the skill if you upgrade the repo.
+2. **Pin tag `v0.1.1` for binaries, installers, and skills.** Set `FINTETHER_VERSION=0.1.1`. Release archives, `SHA256SUMS`, and tagged `install.sh` / `install-gateway.sh` are on [GitHub Releases](https://github.com/finogeeks/fintether/releases/tag/v0.1.1). The `v0.1.1` tag also contains `skills/` and `scripts/fintether-*-verify.sh`. Do **not** use `main` for installer URLs unless you accept drift.
+3. **Skill text inside the v0.1.1 tag still says `FINTETHER_VERSION=0.1.0`.** Override that to `0.1.1` when you follow the tagged skill. This tree's skill files already say `0.1.1`.
 
-   | Paste into the agent on… | Skill URL on `main` (after merge) |
+   | Paste into the agent on… | Skill URL |
    |---|---|
-   | Gateway Linux host | `https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintether-gateway-setup/SKILL.md` |
-   | Device Mac or Linux | `https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintetherd-setup/SKILL.md` |
+   | Gateway Linux host | `https://raw.githubusercontent.com/finogeeks/fintether/v0.1.1/skills/fintether-gateway-setup/SKILL.md` |
+   | Device Mac or Linux | `https://raw.githubusercontent.com/finogeeks/fintether/v0.1.1/skills/fintetherd-setup/SKILL.md` |
 
-   Fetch verify scripts from the same ref as the skill (today: `main`), e.g. `scripts/fintether-gateway-verify.sh` and `scripts/fintether-device-verify.sh`. When a future tag (for example `v0.2.0`) includes these files, pin **that tag** for skills and verify scripts the same way you pin binaries.
+   Fetch verify scripts from the same tag, e.g. `scripts/fintether-gateway-verify.sh` and `scripts/fintether-device-verify.sh`. The first read of a fixture file is [first-task.md](first-task.md), not the source-build quickstart.
 
 You do **not** need Rust, `cargo`, `rustup`, or Xcode Command Line Tools for this path. Installers fetch **unsigned** release archives and verify each download against the matching line in `SHA256SUMS` (integrity check against the release manifest — not a separate cryptographic signature file).
 
@@ -41,7 +41,7 @@ Tell the device skill the gateway **owner origin** (for example `https://gw.exam
 | Gateway advertises MCP | `scripts/fintether-gateway-verify.sh` (well-known OAuth resource JSON) |
 | Device paired and connected | `scripts/fintether-device-verify.sh` (`pairing.json`, connect log line) |
 | Audit chain (gateway) | `fintether-cli audit-verify` on gateway audit log (included in gateway verify when CLI is present) |
-| End-to-end read (optional) | Register an agent and `fs_read` a fixture — see [connect-an-agent.md](connect-an-agent.md) |
+| End-to-end read | `fs_read` of `hello.txt` — [first-task.md](first-task.md). Controllable script: `scripts/first-task-check.sh` (Linux x86_64, release binaries, scripted client). Manual Cursor check is on that page and is not implied by the script. |
 
 ## What agents must **never** do
 
@@ -54,7 +54,7 @@ Tell the device skill the gateway **owner origin** (for example `https://gw.exam
 - Overwrite existing **`/etc/fintether/gateway.env`**, TLS PEMs, shell rc, LaunchAgents, or another install’s data directory.
 - Omit **`--data-dir`** on `fintetherd` (default is `./fintetherd-data` in the current directory).
 
-## Platform limits at v0.1.0
+## Platform limits at v0.1.1
 
 | Asset | Available | Not available |
 |---|---|---|
@@ -66,7 +66,7 @@ If a platform has no published binary, the skill **stops** and says so. There is
 
 ## Optional: same-machine trial (Linux x64 only)
 
-You may run gateway and device on **one** Linux x64 machine for learning. This is **not** the default two-machine layout. macOS cannot run a release gateway binary in v0.1.0 — there is no same-machine Mac trial with binaries only. For a developer compile walkthrough, see [standard-quickstart.md](standard-quickstart.md) (Rust required — not an agent path).
+You may run gateway and device on **one** Linux x64 machine for learning. This is **not** the default two-machine layout. macOS cannot run a release gateway binary in v0.1.1 — there is no same-machine Mac trial with binaries only. For a developer compile walkthrough, see [standard-quickstart.md](standard-quickstart.md) (Rust required — not an agent path). The supported first read is [first-task.md](first-task.md).
 
 ## Rollback
 
