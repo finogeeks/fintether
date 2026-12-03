@@ -1,6 +1,6 @@
 [English](README.md) · **简体中文** · [繁體中文](README.zh-Hant.md)
 
-# FinTether
+# FinTether - 给你的智能体一个遥控器
 
 ## 把云端或一台电脑上的智能体，连接到另一台电脑上的数据与工具——安全由你掌控。
 
