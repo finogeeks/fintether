@@ -1,6 +1,6 @@
 **English** · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md)
 
-# FinTether
+# FinTether - Give Your Agent A Remote Control
 
 ## Connect AI agents, in the cloud or on one computer, to data and tools on another — with security you control.
 
