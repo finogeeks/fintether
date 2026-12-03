@@ -1,6 +1,6 @@
 [English](README.md) · [简体中文](README.zh-Hans.md) · **繁體中文**
 
-# FinTether
+# FinTether - 给您的AI代理一个遥控器
 
 ## 把雲端或一台電腦上的 AI 代理，連接到另一台電腦上的資料與工具——安全由你掌控。
 
