@@ -559,6 +559,9 @@ async fn connect_once(
             (false, false) => "tool access is not enabled",
         }
     );
+    if let Some(r) = reader.as_ref() {
+        println!("{}", r.shared_directory_notice());
+    }
     std::io::stdout().flush()?;
     let _environment_connection =
         crate::environment_service::ConnectionGuard(environments.cloned());

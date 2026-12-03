@@ -1,7 +1,7 @@
 ---
 name: fintether-gateway-setup
 description: Install and verify the FinTether gateway on a Linux server (x64 or arm64) using release binaries and install-gateway.sh. Pauses for human TLS, DNS, owner password, and privileged commands. No Rust.
-version: 0.1.0
+version: 0.1.1
 platforms:
   - linux-x64
   - linux-arm64
@@ -16,7 +16,7 @@ Human overview: [docs/agent-setup.md](../../docs/agent-setup.md). Operator detai
 ## Pin version
 
 ```sh
-export FINTETHER_VERSION=0.1.0   # or newer tag; never use "latest" unpinned
+export FINTETHER_VERSION=0.1.1   # or a newer tag you mean; never use "latest" unpinned
 export REPO=finogeeks/fintether
 ```
 
@@ -89,4 +89,4 @@ Tell the human the **owner origin URL** for the device skill on the other machin
 
 ## After gateway verify
 
-The **device machine** needs [skills/fintetherd-setup/SKILL.md](../fintetherd-setup/SKILL.md) with this gateway URL.
+The **device machine** needs [skills/fintetherd-setup/SKILL.md](../fintetherd-setup/SKILL.md) with this gateway URL. The first read is [docs/first-task.md](../../docs/first-task.md).
