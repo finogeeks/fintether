@@ -18,11 +18,41 @@ use std::{
 };
 use tokio::sync::{watch, Semaphore};
 
+/// The only implemented preparation/workspace execution mode: programs run
+/// as the daemon OS account. Path validation is not an OS sandbox.
+pub const ACCOUNT_PERMISSIONS_MODE: &str = "os_account_permissions";
+/// Guarded (FinShield-backed) workspace execution. Deferred: recognized only
+/// so that selecting it is refused instead of running with account permissions.
+pub const GUARDED_MODE: &str = "finsafe";
+pub const GUARDED_MODE_UNSUPPORTED: &str =
+    "workspace isolation mode finsafe is not supported; refusing without account-permission fallback";
+pub const ISOLATION_MODE_UNKNOWN: &str =
+    "unknown workspace isolation mode; refusing without account-permission fallback";
+pub const ISOLATION_BANNER: &str = "Workspace execution: os_account_permissions (programs run as the daemon OS account; not an OS sandbox; guarded mode finsafe unsupported)";
+
+/// Capability report shared by discovery and workspace inspection. It must
+/// describe the path that actually runs programs, never a requested one.
+pub fn isolation_report() -> Value {
+    json!({
+        "selected_mode": ACCOUNT_PERMISSIONS_MODE,
+        "effective_mode": ACCOUNT_PERMISSIONS_MODE,
+        "execution_backend": "builtin",
+        "os_sandbox": false,
+        "owner_acknowledged": true,
+        "supported_modes": [ACCOUNT_PERMISSIONS_MODE],
+        "unsupported_modes": [{"mode": GUARDED_MODE, "status": "deferred"}],
+    })
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Policy {
     allowed_recipes: Vec<String>,
     allow_account_permissions: bool,
+    /// Normalized to `None` after validation so an explicit
+    /// `os_account_permissions` keeps the omitted-field policy digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    isolation_mode: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     workspace_execution: Option<workspace::ExecutionPolicy>,
 }
@@ -62,6 +92,13 @@ fn policy(path: &Path) -> Result<(Policy, String)> {
         fs::read_to_string(path)?
     };
     let mut p: Policy = serde_json::from_str(&text)?;
+    // Checked before account-permission consent: a guarded selection must
+    // never be reinterpreted as consent to run with account permissions.
+    match p.isolation_mode.take().as_deref() {
+        None | Some(ACCOUNT_PERMISSIONS_MODE) => {}
+        Some(GUARDED_MODE) => anyhow::bail!(GUARDED_MODE_UNSUPPORTED),
+        Some(_) => anyhow::bail!(ISOLATION_MODE_UNKNOWN),
+    }
     p.allowed_recipes.sort();
     ensure!(
         !p.allowed_recipes.windows(2).any(|w| w[0] == w[1]),
@@ -352,7 +389,7 @@ impl Service {
                 let environments_truncated = ready.len() > DISCOVERY_READY_LIMIT;
                 ready.truncate(DISCOVERY_READY_LIMIT);
                 Ok(
-                    json!({"execution_api_available":true,"platform":{"os":std::env::consts::OS,"arch":std::env::consts::ARCH},"providers":providers,"environments":ready,"environments_truncated":environments_truncated,"protection":"os_account_permissions","limits":{"concurrent_preparations":2,"job_timeout_seconds":600,"authorization_lease_ms":wire::LEASE_MS,"authorization_lease_skew_ms":wire::LEASE_SKEW_MS}}),
+                    json!({"execution_api_available":true,"platform":{"os":std::env::consts::OS,"arch":std::env::consts::ARCH},"providers":providers,"environments":ready,"environments_truncated":environments_truncated,"protection":ACCOUNT_PERMISSIONS_MODE,"isolation":isolation_report(),"limits":{"concurrent_preparations":2,"job_timeout_seconds":600,"authorization_lease_ms":wire::LEASE_MS,"authorization_lease_skew_ms":wire::LEASE_SKEW_MS}}),
                 )
             }
             Operation::CreateWorkspace { idempotency_key } => {
@@ -1257,6 +1294,132 @@ mod tests {
         assert!(reply.matches(&request));
         assert_eq!(reply.value.as_ref().unwrap()["environments"], json!([]));
         assert_eq!(reply.value.unwrap()["environments_truncated"], json!(true));
+    }
+    fn write_policy(path: &Path, policy: Value) {
+        fs::write(path, serde_json::to_vec(&policy).unwrap()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+    }
+    #[tokio::test]
+    async fn guarded_or_unknown_isolation_modes_refuse_startup_without_fallback() {
+        let t = tempfile::tempdir().unwrap();
+        let path = t.path().join("policy.json");
+        for (mode, acknowledged, expected) in [
+            (json!("finsafe"), true, GUARDED_MODE_UNSUPPORTED),
+            (json!("finsafe"), false, GUARDED_MODE_UNSUPPORTED),
+            (json!("sandbox"), true, ISOLATION_MODE_UNKNOWN),
+            (json!("FinSafe"), true, ISOLATION_MODE_UNKNOWN),
+            (json!(""), true, ISOLATION_MODE_UNKNOWN),
+        ] {
+            write_policy(
+                &path,
+                json!({"allowed_recipes":["python"],"allow_account_permissions":acknowledged,"isolation_mode":mode}),
+            );
+            let error = Service::open(t.path(), path.clone()).err().unwrap();
+            assert_eq!(error.to_string(), expected, "{mode}");
+        }
+        write_policy(
+            &path,
+            json!({"allowed_recipes":["python"],"allow_account_permissions":true,"isolation_mode":{"mode":"finsafe"}}),
+        );
+        assert!(Service::open(t.path(), path.clone()).is_err());
+        // Selecting account-permission execution still needs the owner acknowledgement.
+        write_policy(
+            &path,
+            json!({"allowed_recipes":["python"],"allow_account_permissions":false,"isolation_mode":"os_account_permissions"}),
+        );
+        assert!(Service::open(t.path(), path).is_err());
+    }
+    #[tokio::test]
+    async fn explicit_account_mode_keeps_the_policy_digest() {
+        let (_temp, _s, path) = setup();
+        let omitted = policy(&path).unwrap().1;
+        write_policy(
+            &path,
+            json!({"allowed_recipes":["python","node","python-pptx","node-pptx"],"allow_account_permissions":true,"isolation_mode":"os_account_permissions"}),
+        );
+        assert_eq!(policy(&path).unwrap().1, omitted);
+    }
+    #[tokio::test]
+    async fn guarded_selection_after_startup_denies_admission() {
+        let (_temp, s, path) = setup();
+        write_policy(
+            &path,
+            json!({"allowed_recipes":["python"],"allow_account_permissions":true,"isolation_mode":"finsafe"}),
+        );
+        for operation in [
+            Operation::Discover {},
+            Operation::CreateWorkspace {
+                idempotency_key: uuid::Uuid::new_v4().to_string(),
+            },
+        ] {
+            let reply = s.handle(&call(binding("grant-a"), operation));
+            assert!(reply.value.is_none());
+            assert_eq!(
+                reply.error_code.as_deref(),
+                Some("environment_policy_denied")
+            );
+        }
+        assert!(s.stored_jobs().unwrap().is_empty());
+    }
+    #[tokio::test]
+    async fn discovery_reports_the_effective_account_mode_and_unsupported_guard() {
+        let (_temp, s, _) = setup();
+        let found = value(&s, Operation::Discover {});
+        let isolation = &found["isolation"];
+        assert_eq!(found["protection"], json!(ACCOUNT_PERMISSIONS_MODE));
+        assert_eq!(isolation["effective_mode"], found["protection"]);
+        assert_eq!(isolation["selected_mode"], isolation["effective_mode"]);
+        assert_eq!(isolation["execution_backend"], json!("builtin"));
+        assert_eq!(isolation["os_sandbox"], json!(false));
+        assert_eq!(
+            isolation["supported_modes"],
+            json!([ACCOUNT_PERMISSIONS_MODE])
+        );
+        assert_eq!(
+            isolation["unsupported_modes"],
+            json!([{"mode":GUARDED_MODE,"status":"deferred"}])
+        );
+    }
+
+    /// A line that mentions sandboxing must say what is *not* provided.
+    fn sandbox_wording_problems(name: &str, text: &str) -> Vec<String> {
+        const NEGATIONS: [&str; 7] = [
+            "not ",
+            "no ",
+            "never",
+            "unsupported",
+            "deferred",
+            "n't",
+            "false",
+        ];
+        text.lines()
+            .filter(|line| line.to_lowercase().contains("sandbox"))
+            .filter(|line| {
+                let lower = line.to_lowercase();
+                lower.contains("hardened sandbox") && !lower.contains("not")
+                    || !NEGATIONS.iter().any(|n| lower.contains(n))
+            })
+            .map(|line| format!("{name}: {line}"))
+            .collect()
+    }
+    #[test]
+    fn operator_text_and_docs_never_call_account_execution_a_sandbox() {
+        let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+        let mut problems = sandbox_wording_problems("banner", ISOLATION_BANNER);
+        for doc in [
+            "workspace-execution.md",
+            "environment-preparation.md",
+            "design/2026-12-04_workspace-execution-isolation-modes.md",
+        ] {
+            let text = fs::read_to_string(docs.join(doc)).unwrap();
+            problems.extend(sandbox_wording_problems(doc, &text));
+        }
+        assert!(problems.is_empty(), "{problems:#?}");
+        assert!(ISOLATION_BANNER.contains("not an OS sandbox"));
     }
     #[tokio::test]
     async fn expired_unused_plans_are_reclaimed_before_the_quota() {

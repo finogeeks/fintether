@@ -43,6 +43,8 @@ Removing consent, changing the policy, expiry, gateway authorization lease expir
 
 Execution uses the daemon's OS account. Arbitrary programs can access other files, credentials and networks available to that account. Workspace path validation protects the file-transfer interface; it is not an OS sandbox for programs. This implementation does not wire Standard execution to FinShield. Select a dedicated OS account/device when that is the intended boundary. Existing per-operation file-tool approval behavior is unchanged; these new scopes and task consent do not reinterpret legacy write permissions.
 
+The only supported isolation mode is `os_account_permissions`. Guarded (FinShield-backed, `finsafe`) workspace execution is deferred and unsupported: a policy with `"isolation_mode": "finsafe"` or an unknown mode is refused at startup and on every later operation, and never falls back to account permissions. `inspect_device_workspace` and `get_device_environments` return an `isolation` object (`effective_mode`, `execution_backend: "builtin"`, `os_sandbox: false`, supported and unsupported modes). See the [isolation modes design](design/2026-12-04_workspace-execution-isolation-modes.md) for the residual reach of account-permission execution and the work required before guarded execution can be offered.
+
 ## Effective access and denied operations
 
 Three layers must all allow a workspace operation, in this order. Each one enforces its own decision on the execution path; nothing here is a permission editor.
