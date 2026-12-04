@@ -4,7 +4,7 @@
 
 **Your agent runs in the cloud. Your files, repos and command-line tools are on your computer. FinTether connects the two, and never opens a port on your home or office network.**
 
-Think of FinTether as a remote control for your AI agent, but not one with a few fixed buttons. It is more like letting the agent pick up a screwdriver on one of your computers: it can use the tools there and run commands there, and those can be virtually anything. You decide which tools and commands it may use and which actions wait for your OK, every action is written down, and you can add FinShield on that computer to protect it.
+Think of FinTether as a remote control for your AI agent. Through it, the agent can use the tools and run commands on one of your computers, and those can be virtually anything. You decide which tools and commands it may use and which actions wait for your OK, every action is written down, and you can add FinShield on that computer to protect it.
 
 | What you can let the agent do | What happens |
 |---|---|
