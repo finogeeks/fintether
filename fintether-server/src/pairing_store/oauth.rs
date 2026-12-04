@@ -121,6 +121,13 @@ impl McpAuthorization {
     pub(crate) fn device(&self) -> &PairedDevice {
         &self.device
     }
+    pub(crate) fn scopes(&self) -> &[String] {
+        &self.claims.scope
+    }
+    /// Access-token expiry in Unix seconds. The grant can still be revoked earlier.
+    pub(crate) fn token_exp(&self) -> i64 {
+        self.claims.exp
+    }
 }
 #[derive(Deserialize, Serialize)]
 struct Code {
