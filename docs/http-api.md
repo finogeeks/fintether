@@ -631,6 +631,12 @@ match echoes the client's `protocolVersion`; an unknown value falls back to
 **2025-06-18** (missing `protocolVersion` is rejected). Duplicate or non-UTF-8
 `MCP-Protocol-Version` request headers return **400**
 `invalid_mcp_protocol_header`; a single supported header value is honored.
+Request `params` may carry the MCP-reserved `_meta` object (for example
+`{"progressToken":…}`) on every method; it is accepted and ignored, never
+forwarded to the device, and no progress notifications are sent. Any other
+extra field in `tools/call` params is `-32602 invalid_tool_arguments`, and in
+`tools/list` or `notifications/initialized` params is refused. `_meta` inside
+`arguments` is a tool argument and is refused by the tool's strict schema.
 - `initialize`, `notifications/initialized` (202), and `tools/list`.
 - `tools/call` `list_devices` with empty arguments: only the grant's singleton
   device. `online` requires authenticated WSS; `callable` also requires its

@@ -309,3 +309,75 @@ async fn owner_signed_read_is_a_supported_resource_method_not_inventory_only() {
         "signed read resource adapter absent"
     );
 }
+
+#[tokio::test]
+async fn owner_mcp_adapter_accepts_request_meta_but_still_rejects_bad_tool_arguments() {
+    let (_dir, app, _) = make();
+    provision(&app).await;
+    let x = grant_device(&app, 95);
+    let owner = app.state.lock().owner.clone().unwrap();
+    let issued = {
+        let mut s = app.pairing_store.lock();
+        register_reference(&mut s, &owner);
+        let code = consent_code(&mut s, &owner, &x.device.device_id, 1_000_000);
+        s.token_oauth(&owner, exchange_request(&code), 1_000_000)
+            .unwrap()
+    };
+    let send = |method: &'static str, params: serde_json::Value| {
+        let request = rpc(&issued.access_token, method, params);
+        let app = &app;
+        async move {
+            let response = app.route(Context::PublicTls, peer(), request).await;
+            let status = response.status();
+            let body: serde_json::Value = serde_json::from_str(response.body()).unwrap();
+            (status, body)
+        }
+    };
+    let meta = serde_json::json!({"progressToken": "cursor-progress-1"});
+    let (_, list) = send("tools/list", serde_json::json!({"_meta": meta})).await;
+    assert!(
+        list["result"]["tools"]
+            .as_array()
+            .is_some_and(|t| !t.is_empty()),
+        "tools/list with _meta: {list}"
+    );
+    let (_, devices) = send(
+        "tools/call",
+        serde_json::json!({"name":"list_devices","arguments":{},"_meta":meta}),
+    )
+    .await;
+    assert_eq!(devices["result"]["isError"], false, "{devices}");
+    let read = serde_json::json!({"device_id":x.device.device_id,"tool":"fs_read","args":{"path":"hello.txt"},"intent":"read"});
+    let (_, accepted) = send(
+        "tools/call",
+        serde_json::json!({"name":"call_device_tool","arguments":read,"_meta":meta}),
+    )
+    .await;
+    assert!(
+        accepted.get("error").is_none() && accepted["result"]["content"].is_array(),
+        "call_device_tool with _meta.progressToken reaches dispatch: {accepted}"
+    );
+    for bad in [
+        serde_json::json!({"name":"call_device_tool","arguments":{"device_id":x.device.device_id,"tool":"fs_read","args":{"path":"hello.txt"},"intent":"read","unexpected":true},"_meta":meta}),
+        serde_json::json!({"name":"call_device_tool","arguments":{"device_id":x.device.device_id,"tool":"fs_read","args":"hello.txt","intent":"read"},"_meta":meta}),
+        serde_json::json!({"name":"call_device_tool","arguments":{"device_id":x.device.device_id,"tool":"fs_read","args":{"path":"hello.txt"},"intent":"read","_meta":meta}}),
+        serde_json::json!({"name":"call_device_tool","arguments":read,"_meta":"not-an-object"}),
+        serde_json::json!({"name":"call_device_tool","arguments":read,"progressToken":"top-level"}),
+    ] {
+        let (_, body) = send("tools/call", bad.clone()).await;
+        assert_eq!(body["error"]["code"], -32602, "{bad} -> {body}");
+        assert_eq!(body["error"]["message"], "invalid_tool_arguments", "{bad}");
+    }
+    let (_, body) = send("tools/list", serde_json::json!({"_meta": meta, "extra": 1})).await;
+    assert_eq!(body["error"]["message"], "invalid_params");
+    let mut note = rpc(
+        &issued.access_token,
+        "notifications/initialized",
+        serde_json::json!({"_meta": meta}),
+    );
+    *note.body_mut() = serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized","params":{"_meta":meta}}).to_string();
+    assert_eq!(
+        app.route(Context::PublicTls, peer(), note).await.status(),
+        202
+    );
+}
