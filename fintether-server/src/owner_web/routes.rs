@@ -20,6 +20,8 @@ pub(crate) const BUILTIN_ROUTES: &[(&str, Match)] = &[
     // mod.rs owner API machine route; pairing.rs device list forms post to
     // `/v1/devices/{unpair,revoke}`.
     ("/v1/devices/challenge", Match::Exact),
+    ("/v1/diagnostics/connection", Match::Exact),
+    ("/v1/diagnostics/device", Match::Exact),
     ("/v1/devices/unpair", Match::Exact),
     ("/v1/devices/revoke", Match::Exact),
     // gateway.rs (legacy bearer listener; same names reserved).

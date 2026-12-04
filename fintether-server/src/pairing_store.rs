@@ -13,6 +13,7 @@ pub(crate) use defaults::DefaultAdmission;
 mod oauth;
 pub use grants::{AgentGrant, CreateGrant};
 pub(crate) use oauth::validate_redirect as validate_oauth_redirect;
+pub use oauth::McpAccessState;
 pub(crate) use oauth::McpAuthorization;
 pub use oauth::{AuthorizeRequest, ClientRegistration, ConsentDecision, TokenRequest};
 
@@ -86,7 +87,17 @@ pub struct PairedDevice {
     pub enrolled_at: i64,
     pub connection_count: i64,
 }
-#[derive(Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceCredentialState {
+    Enrolled { enrolled_at_ms: i64 },
+    LeaseExpired { enrolled_at_ms: i64 },
+    Unpaired,
+    Revoked,
+    CredentialMismatch,
+    UnknownDevice,
+}
+
 pub struct ConfirmedDevice {
     pub device: PairedDevice,
     pub device_token: String,
@@ -222,6 +233,70 @@ impl PairingStore {
         owner: &Principal,
     ) -> Result<PairedDevice> {
         lookup_session(&self.connection, id, key, token, owner)
+    }
+
+    /// Read-only device credential inspection for connection diagnostics (I02).
+    pub fn inspect_device_credential(
+        &self,
+        device_id: &str,
+        public_key: &str,
+        token: &str,
+        owner: &Principal,
+        now_ms: i64,
+    ) -> DeviceCredentialState {
+        use subtle::ConstantTimeEq;
+        if token.len() != 64 || !token.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return DeviceCredentialState::CredentialMismatch;
+        }
+        if let Ok(Some(device)) = read_device(&self.connection, device_id) {
+            if device.public_key_hex != public_key || device.owner != *owner {
+                return DeviceCredentialState::CredentialMismatch;
+            }
+            if lookup_session(&self.connection, device_id, public_key, token, owner).is_err() {
+                return DeviceCredentialState::CredentialMismatch;
+            }
+            let lease: Option<i64> = self
+                .connection
+                .query_row(
+                    "SELECT expires FROM pairing_token_leases WHERE device_id=?1",
+                    [device_id],
+                    |r| r.get(0),
+                )
+                .ok();
+            if lease.is_some_and(|e| e < now_ms) {
+                return DeviceCredentialState::LeaseExpired {
+                    enrolled_at_ms: device.enrolled_at,
+                };
+            }
+            return DeviceCredentialState::Enrolled {
+                enrolled_at_ms: device.enrolled_at,
+            };
+        }
+        let row: Option<(String, String, String, String)> = self
+            .connection
+            .query_row(
+                "SELECT public_key,owner,token_hash,reason FROM pairing_terminal WHERE device_id=?1",
+                [device_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        let Some((pk, pinned, hash, reason)) = row else {
+            return DeviceCredentialState::UnknownDevice;
+        };
+        let supplied = hex::encode(Sha256::digest(token.as_bytes()));
+        let owner_ok = owner_json(owner).ok().is_some_and(|o| o == pinned)
+            && bool::from(hash.as_bytes().ct_eq(supplied.as_bytes()))
+            && public_key == pk;
+        if !owner_ok {
+            return DeviceCredentialState::CredentialMismatch;
+        }
+        match reason.as_str() {
+            "device_unpaired" => DeviceCredentialState::Unpaired,
+            "device_revoked" => DeviceCredentialState::Revoked,
+            _ => DeviceCredentialState::CredentialMismatch,
+        }
     }
     /// Credential lookup for notification ONLY; a terminal tombstone never
     /// admits a session or renews counters/leases. Fresh key proof must follow.

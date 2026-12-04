@@ -1,0 +1,407 @@
+//! Local connection diagnostics (`fintetherd diagnose`). Read-only; never pairs or mutates pairing.json.
+
+use super::private_identity;
+use anyhow::{bail, Context, Result};
+use fintether_agent::pairing_state::{PairingPins, PairingStateError};
+use fintether_diagnostics::{
+    CheckStatus, ComponentInfo, DiagnosticCheck, DiagnosticReport, OverallStatus, SCHEMA,
+};
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+#[derive(Debug)]
+struct LocalArgs {
+    data_dir: PathBuf,
+    origin_override: Option<String>,
+    connect_log: Option<PathBuf>,
+    export: bool,
+    json_only: bool,
+}
+
+pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
+    let args = parse_args(values)?;
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_millis()).ok())
+        .unwrap_or(0);
+    let (report, stdout) = collect(&args, now_ms).await?;
+    if args.export {
+        let path = args.data_dir.join("diagnostics-export.json");
+        let export = report.to_support_export();
+        std::fs::write(&path, serde_json::to_vec_pretty(&export)?)?;
+        if !args.json_only {
+            println!("support export written to {}", path.display());
+        }
+    }
+    if args.json_only {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report.to_support_export())?
+        );
+    } else {
+        print_human(&report, &stdout);
+    }
+    if report.overall == OverallStatus::Failed {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+async fn collect(args: &LocalArgs, now_ms: i64) -> Result<(DiagnosticReport, String)> {
+    let mut checks = Vec::new();
+    let mut pairing: Option<PairingPins> = None;
+    let origin = resolve_origin(args, &mut checks, &mut pairing)?;
+    if let Some(origin) = origin {
+        gateway_checks(&origin, &mut checks).await;
+        if let Some(pins) = pairing.as_ref() {
+            remote_device_checks(&origin, pins, now_ms, &mut checks).await?;
+        }
+    }
+    if let Some(log) = &args.connect_log {
+        connect_log_check(log, &mut checks);
+    } else if pairing.is_some() {
+        checks.push(DiagnosticCheck::skip(
+            "device_session",
+            "device_connect_not_running",
+            "Set FINTETHER_CONNECT_LOG or pass --connect-log to verify a live connect session.",
+        ));
+    }
+    let version = env!("CARGO_PKG_VERSION");
+    let report = DiagnosticReport::new(
+        ComponentInfo {
+            name: "fintetherd".into(),
+            version: version.into(),
+            build_id: Some("fintether-local-owner-wss".into()),
+        },
+        now_ms,
+        checks,
+    );
+    Ok((report, pairing_meta(pairing.as_ref())))
+}
+
+fn pairing_meta(pins: Option<&PairingPins>) -> String {
+    match pins {
+        Some(p) => format!(
+            "device_id={} gateway_origin={}",
+            p.device_id(),
+            p.gateway_origin()
+        ),
+        None => String::new(),
+    }
+}
+
+fn resolve_origin(
+    args: &LocalArgs,
+    checks: &mut Vec<DiagnosticCheck>,
+    pairing: &mut Option<PairingPins>,
+) -> Result<Option<String>> {
+    let data_dir = &args.data_dir;
+    if !data_dir.is_dir() {
+        checks.push(DiagnosticCheck::fail(
+            "device_local",
+            "device_not_paired",
+            format!("Data directory does not exist: {}", data_dir.display()),
+        ));
+        return Ok(None);
+    }
+    let path = data_dir.join("pairing.json");
+    if !path.exists() {
+        checks.push(DiagnosticCheck::fail(
+            "device_local",
+            "device_not_paired",
+            format!("No pairing.json in {}", data_dir.display()),
+        ));
+        return Ok(args.origin_override.clone());
+    }
+    let key = private_identity::load_existing(data_dir)?;
+    let pins = match PairingPins::load(&path, &hex::encode(key.signing.verifying_key().to_bytes()))
+    {
+        Ok(p) => p,
+        Err(PairingStateError::Invalid) | Err(PairingStateError::Storage) => {
+            checks.push(DiagnosticCheck::fail(
+                "device_local",
+                "pairing_unreadable",
+                "pairing.json is not a valid FinTether pairing record.",
+            ));
+            return Ok(args.origin_override.clone());
+        }
+        Err(e) => return Err(e.into()),
+    };
+    checks.push(DiagnosticCheck::ok(
+        "device_local",
+        "device_pairing_present",
+        format!(
+            "Device {} is paired to {}.",
+            pins.device_id(),
+            pins.gateway_origin()
+        ),
+    ));
+    let origin = args
+        .origin_override
+        .clone()
+        .unwrap_or_else(|| pins.gateway_origin().to_string());
+    if origin != pins.gateway_origin() {
+        checks.push(DiagnosticCheck::fail(
+            "device_local",
+            "pairing_origin_mismatch",
+            format!(
+                "Requested origin {origin} does not match paired origin {}.",
+                pins.gateway_origin()
+            ),
+        ));
+    }
+    *pairing = Some(pins);
+    Ok(Some(origin))
+}
+
+async fn gateway_checks(origin: &str, checks: &mut Vec<DiagnosticCheck>) {
+    if let Err(e) = fintether_agent::tls_client::require_tls_url(origin) {
+        checks.push(DiagnosticCheck::fail(
+            "client_transport",
+            "client_transport_misconfigured",
+            e.to_string(),
+        ));
+        return;
+    }
+    let client = match http_client() {
+        Ok(c) => c,
+        Err(e) => {
+            checks.push(DiagnosticCheck::fail(
+                "reachability",
+                "gateway_unreachable",
+                e.to_string(),
+            ));
+            return;
+        }
+    };
+    let url = format!(
+        "{}/.well-known/oauth-protected-resource",
+        origin.trim_end_matches('/')
+    );
+    let response = client.get(&url).send().await;
+    match response {
+        Ok(r) => {
+            let status = r.status();
+            let body = r.text().await.unwrap_or_default();
+            if status.as_u16() == 503 && body.contains("Request refused") {
+                checks.push(DiagnosticCheck::fail(
+                    "owner",
+                    "owner_not_provisioned",
+                    "Gateway is refusing work because no owner exists yet.",
+                ));
+            } else if !status.is_success() {
+                checks.push(DiagnosticCheck::fail(
+                    "reachability",
+                    "gateway_metadata_invalid",
+                    format!("Metadata HTTP {}", status),
+                ));
+            } else if !body.contains("/mcp") {
+                checks.push(DiagnosticCheck::fail(
+                    "reachability",
+                    "gateway_metadata_invalid",
+                    "Metadata did not advertise /mcp.",
+                ));
+            } else {
+                checks.push(DiagnosticCheck::ok(
+                    "reachability",
+                    "gateway_metadata_valid",
+                    "OAuth protected-resource metadata is reachable.",
+                ));
+            }
+        }
+        Err(e) => {
+            let msg = e.to_string();
+            let code = if msg.contains("certificate")
+                || msg.contains("Certificate")
+                || msg.contains("TLS")
+                || msg.contains("ssl")
+            {
+                "gateway_tls_failed"
+            } else {
+                "gateway_unreachable"
+            };
+            let layer = if code == "gateway_tls_failed" {
+                "tls"
+            } else {
+                "reachability"
+            };
+            checks.push(DiagnosticCheck::fail(layer, code, msg));
+        }
+    }
+}
+
+async fn remote_device_checks(
+    origin: &str,
+    pins: &PairingPins,
+    now_ms: i64,
+    checks: &mut Vec<DiagnosticCheck>,
+) -> Result<()> {
+    let client = http_client().context("https client")?;
+    let body = serde_json::json!({
+        "device_id": pins.device_id(),
+        "device_public_key": pins.device_public_key(),
+        "owner": pins.owner(),
+    });
+    let url = format!("{}/v1/diagnostics/device", origin.trim_end_matches('/'));
+    let response = client
+        .post(url)
+        .header("Authorization", format!("Bearer {}", pins.device_token()))
+        .json(&body)
+        .send()
+        .await
+        .context("gateway device diagnostics")?;
+    if !response.status().is_success() {
+        checks.push(DiagnosticCheck::fail(
+            "device_enrollment",
+            "gateway_unreachable",
+            format!("Device diagnostics HTTP {}", response.status()),
+        ));
+        return Ok(());
+    }
+    let remote: DiagnosticReport = response.json().await.context("decode diagnostics")?;
+    for check in remote.checks {
+        if check.status != CheckStatus::Skip {
+            checks.push(check);
+        }
+    }
+    let _ = now_ms;
+    Ok(())
+}
+
+fn connect_log_check(log: &PathBuf, checks: &mut Vec<DiagnosticCheck>) {
+    if !log.is_file() {
+        checks.push(DiagnosticCheck::fail(
+            "device_session",
+            "device_connect_not_running",
+            format!("Connect log missing: {}", log.display()),
+        ));
+        return;
+    }
+    let content = std::fs::read_to_string(log).unwrap_or_default();
+    if content.contains("Owner-authenticated WSS connected") {
+        checks.push(DiagnosticCheck::ok(
+            "device_session",
+            "device_session_online",
+            "Connect log shows an owner-authenticated session.",
+        ));
+    } else {
+        checks.push(DiagnosticCheck::fail(
+            "device_session",
+            "device_connect_not_running",
+            "Connect log does not show Owner-authenticated WSS connected.",
+        ));
+    }
+}
+
+fn http_client() -> Result<reqwest::Client> {
+    let mut builder = reqwest::Client::builder();
+    if let Ok(path) = std::env::var("FINTETHER_TLS_CA_FILE") {
+        let pem = std::fs::read(path)?;
+        builder = builder.add_root_certificate(reqwest::Certificate::from_pem(&pem)?);
+    }
+    Ok(builder.build()?)
+}
+
+fn parse_args(values: Vec<OsString>) -> Result<LocalArgs> {
+    let mut data_dir: Option<PathBuf> = None;
+    let mut origin_override = None;
+    let mut connect_log = None;
+    let mut export = false;
+    let mut json_only = false;
+    let mut iter = values.into_iter();
+    while let Some(arg) = iter.next() {
+        let s = arg.to_string_lossy();
+        match s.as_ref() {
+            "--data-dir" => {
+                data_dir = Some(PathBuf::from(
+                    iter.next()
+                        .ok_or_else(|| anyhow::anyhow!("--data-dir needs a path"))?,
+                ));
+            }
+            "--origin" => {
+                origin_override = Some(
+                    iter.next()
+                        .ok_or_else(|| anyhow::anyhow!("--origin needs a value"))?
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+            "--connect-log" => {
+                connect_log =
+                    Some(PathBuf::from(iter.next().ok_or_else(|| {
+                        anyhow::anyhow!("--connect-log needs a path")
+                    })?));
+            }
+            "--export" => export = true,
+            "--json" => json_only = true,
+            "--help" | "-h" => {
+                print_help();
+                std::process::exit(0);
+            }
+            other => bail!("unsupported diagnose argument: {other}"),
+        }
+    }
+    Ok(LocalArgs {
+        data_dir: data_dir.unwrap_or_else(|| PathBuf::from("./fintetherd-data")),
+        origin_override,
+        connect_log: connect_log
+            .or_else(|| std::env::var_os("FINTETHER_CONNECT_LOG").map(PathBuf::from)),
+        export,
+        json_only,
+    })
+}
+
+fn print_help() {
+    println!(
+        "Usage: fintetherd diagnose [--data-dir PATH] [--origin URL] [--connect-log PATH] [--export] [--json]\n\n\
+Read-only connection and authentication diagnostics (I02). Does not pair, enroll, or modify pairing.json.\n\
+Re-run after fixing a failure to confirm the new state.\n\n\
+Environment: FINTETHER_TLS_CA_FILE, FINTETHER_CONNECT_LOG.\n\
+See docs/connection-diagnostics.md."
+    );
+}
+
+fn print_human(report: &DiagnosticReport, meta: &str) {
+    println!("{SCHEMA} correlation_id={}", report.correlation_id);
+    if !meta.is_empty() {
+        println!("{meta}");
+    }
+    for c in &report.checks {
+        let status = match c.status {
+            CheckStatus::Ok => "ok",
+            CheckStatus::Fail => "FAIL",
+            CheckStatus::Skip => "skip",
+        };
+        println!("RESULT {} {} [{}] {}", c.code, status, c.layer, c.summary);
+        if c.status == CheckStatus::Fail {
+            println!("  -> {}", c.remediation);
+        }
+    }
+    println!("overall: {:?}", report.overall);
+}
+
+pub fn subcommand_help(flag: &str) -> Option<&'static str> {
+    if flag == "--help" || flag == "-h" {
+        Some(
+            "Usage: fintetherd diagnose [--data-dir PATH] [--origin URL] [--connect-log PATH] [--export] [--json]\n\n\
+Read-only per-layer connection and authentication checks with stable codes.\n\
+Does not pair or write credentials. See docs/connection-diagnostics.md.",
+        )
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fintether_diagnostics::redact_json;
+
+    #[test]
+    fn export_redacts_device_token_in_summary() {
+        let secret = "d".repeat(64);
+        let raw = serde_json::json!({"device_token": secret, "summary": secret});
+        let out = redact_json(&raw);
+        assert!(!out.to_string().contains(&secret));
+    }
+}

@@ -908,6 +908,96 @@ impl PairingStore {
         let device = read_device(&tx, &claims.device_ids[0])?.ok_or(PairingError::Denied)?;
         Ok(McpAuthorization { claims, device })
     }
+
+    /// Read-only MCP access inspection for connection diagnostics (I02).
+    pub fn inspect_mcp_access(&self, access: &str, now_ms: i64) -> McpAccessState {
+        if access.len() != 64 || !access.bytes().all(|c| c.is_ascii_hexdigit()) {
+            return McpAccessState::AccessUnknown;
+        }
+        let row: Option<(String, i64, bool)> = self
+            .connection
+            .query_row(
+                "SELECT a.claims,a.expires,f.revoked FROM oauth_access a JOIN oauth_families f ON f.id=a.family WHERE a.token_hash=?1",
+                [hash("access", access)],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .ok()
+            .flatten();
+        let Some((data, expires, family_revoked)) = row else {
+            return McpAccessState::AccessUnknown;
+        };
+        if family_revoked {
+            return McpAccessState::FamilyRevoked;
+        }
+        let claims: Claims = match decode(&data) {
+            Ok(c) => c,
+            Err(_) => return McpAccessState::AccessUnknown,
+        };
+        if expires <= now_ms || claims.exp.saturating_mul(1000) <= now_ms {
+            return McpAccessState::AccessExpired;
+        }
+        if claims.iss != self.origin || claims.aud != format!("{}/mcp", self.origin) {
+            return McpAccessState::ResourceMismatch;
+        }
+        let grant = match grants::read(&self.connection, &claims.grant_id, &claims.owner) {
+            Ok(g) => g,
+            Err(_) => return McpAccessState::GrantRevoked,
+        };
+        if grant.revoked_at.is_some() {
+            return McpAccessState::GrantRevoked;
+        }
+        if grant.client_id != claims.client_id
+            || grant.device_ids != claims.device_ids
+            || grant.scope != claims.scope
+        {
+            return McpAccessState::PolicyDenied;
+        }
+        if let Err(_) = live(&self.connection, &claims.owner, &self.origin, &claims) {
+            return McpAccessState::PolicyDenied;
+        }
+        McpAccessState::Valid {
+            grant_id: claims.grant_id,
+            device_id: claims.device_ids.first().cloned().unwrap_or_default(),
+            client_id: claims.client_id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum McpAccessState {
+    Valid {
+        grant_id: String,
+        device_id: String,
+        client_id: String,
+    },
+    AccessExpired,
+    AccessUnknown,
+    GrantRevoked,
+    FamilyRevoked,
+    ResourceMismatch,
+    PolicyDenied,
+}
+
+#[cfg(test)]
+mod inspect_mcp_tests {
+    use super::*;
+    fn store() -> PairingStore {
+        let temp = tempfile::tempdir().unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(temp.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        PairingStore::open(temp.path().join("owner.sqlite3"), "https://gateway.example").unwrap()
+    }
+
+    #[test]
+    fn inspect_unknown_access_token() {
+        let store = store();
+        assert_eq!(
+            store.inspect_mcp_access(&"a".repeat(64), 1_000_000),
+            McpAccessState::AccessUnknown
+        );
+    }
 }
 
 #[cfg(test)]

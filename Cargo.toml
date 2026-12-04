@@ -10,6 +10,7 @@ members = [
     "fintether-cli",
     "fintether-integration",
     "fintether-runtime",
+    "fintether-diagnostics",
 ]
 
 [workspace.package]
@@ -58,6 +59,7 @@ fintether-protocol = { path = "fintether-protocol" }
 fintether-testkit = { path = "fintether-testkit" }
 fintether-agent = { path = "fintether-agent" }
 fintether-server = { path = "fintether-server" }
+fintether-diagnostics = { path = "fintether-diagnostics" }
 
 [profile.release]
 lto = "thin"

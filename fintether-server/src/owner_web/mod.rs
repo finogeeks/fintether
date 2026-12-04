@@ -5,6 +5,7 @@ mod a17_wire_fault;
 mod approvals;
 mod approver_identity;
 mod device_ws;
+mod diagnostics;
 mod environments;
 mod gateway_keys;
 mod grants;
@@ -332,8 +333,14 @@ impl OwnerApp {
                     | "/v1/enroll/direct"
                     | "/v1/grants/default/reenable/request"
             );
-        let oauth_machine =
-            context == Context::PublicTls && matches!(req.uri().path(), "/oauth/token" | "/mcp");
+        let oauth_machine = context == Context::PublicTls
+            && matches!(
+                req.uri().path(),
+                "/oauth/token" | "/mcp" | "/v1/diagnostics/connection"
+            );
+        let device_diagnostics = context == Context::PublicTls
+            && req.method() == "POST"
+            && req.uri().path() == "/v1/diagnostics/device";
         let oauth_authorize = context == Context::PublicTls
             && req.method() == "GET"
             && req.uri().path() == "/oauth/authorize";
@@ -343,7 +350,9 @@ impl OwnerApp {
             && mint_json
             && req.headers().contains_key("authorization");
         if req.headers().contains_key("authorization")
-            && !((oauth_machine && req.uri().path() == "/mcp")
+            && !((oauth_machine
+                && matches!(req.uri().path(), "/mcp" | "/v1/diagnostics/connection"))
+                || device_diagnostics
                 || owner_api_machine
                 || approval_integrator)
         {
@@ -490,6 +499,12 @@ impl OwnerApp {
         }
         if path == "/v1/devices/challenge" {
             return self.owner_api_challenge(req);
+        }
+        if path == "/v1/diagnostics/device" {
+            return diagnostics::device_route(self, req).await;
+        }
+        if path == "/v1/diagnostics/connection" {
+            return diagnostics::mcp_route(self, req).await;
         }
         if path == "/oauth/owner-consent" {
             if req.method() != "POST" {

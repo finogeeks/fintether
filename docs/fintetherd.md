@@ -232,6 +232,7 @@ For a private CA, add an `EnvironmentVariables` dictionary with `FINTETHER_TLS_C
 
 | Command | What it does |
 |---|---|
+| `fintetherd diagnose` | Read-only connection and authentication diagnostics per layer (stable codes, optional redacted export). Does not pair or change `pairing.json`. See [connection-diagnostics.md](connection-diagnostics.md). |
 | `fintetherd env …` | Prepare and check language runtimes on this device (`prepare`, `list`, `check`, `register`, `catalog`). Used with `--environment-policy`. See `fintetherd env --help`. |
 | `fintetherd --version` | **Coming in the next release.** Not available in the current build. |
 | `fintetherd update` | **Coming in the next release.** Until then, see [Updating](updating.md). |

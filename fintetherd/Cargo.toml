@@ -30,6 +30,7 @@ atty = "0.2"
 clap.workspace = true
 fintether-agent.workspace = true
 fintether-protocol.workspace = true
+fintether-diagnostics.workspace = true
 fintether-testkit.workspace = true
 fintether-audit.workspace = true
 fintether-runtime = { path = "../fintether-runtime" }
