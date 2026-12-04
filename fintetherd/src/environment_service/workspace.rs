@@ -556,19 +556,14 @@ impl Service {
             );
             return Ok(self.public_execution(&old));
         }
-        let consent = p
-            .workspace_execution
-            .as_ref()
-            .and_then(|p| {
-                p.authorizations.iter().find(|a| {
-                    a.binding == call.binding
-                        && a.workspace_id == request.workspace_id
-                        && a.expires_at > now_ms()
-                        && a.environment_ids.contains(&request.environment_id)
-                        && request.timeout_seconds <= a.max_timeout_seconds
-                })
-            })
-            .context("workspace_execution_approval_required")?;
+        let consent = task_consent(
+            p,
+            &call.binding,
+            &request.workspace_id,
+            Some((&request.environment_id, request.timeout_seconds)),
+            now_ms(),
+        )
+        .map_err(|code| anyhow::anyhow!(code))?;
         let revision: Revision = read_json(&root.join("revisions").join(&request.revision))
             .context("revision_denied")?;
         ensure!(
@@ -1886,6 +1881,113 @@ mod consent_expiry_tests {
         let done = wait(&s, &w, job["execution_id"].as_str().unwrap()).await;
         assert_eq!(done["state"], "artifact_failed");
         assert_eq!(done["artifact_count"], 0);
+    }
+
+    #[tokio::test]
+    async fn effective_access_agrees_with_enforced_run_admission() {
+        use super::super::tests::{binding, call};
+        let (_temp, s, path) = setup();
+        let w = create(&s);
+        let environment = authorize(&path, &s, &w);
+        let f = upload(&s, &w, b"exit 0\n");
+        let rev = invoke(
+            &s,
+            Op::Publish {
+                workspace_id: w.clone(),
+                base_revision: None,
+                files: vec![f],
+            },
+        );
+        let rev = rev["revision"].as_str().unwrap().to_owned();
+        let inspect = |s: &Service| {
+            invoke(
+                s,
+                Op::Inspect {
+                    workspace_id: w.clone(),
+                },
+            )["effective_access"]
+                .clone()
+        };
+        let attempt = |s: &Service, environment: &str, timeout: u64| {
+            let mut request = run(&w, &rev, environment);
+            request.timeout_seconds = timeout;
+            s.handle(&call(
+                binding("grant-a"),
+                Operation::Workspace {
+                    request: Op::Run { request },
+                },
+            ))
+            .error_code
+        };
+        let edit = |change: &dyn Fn(&mut Authorization)| {
+            let mut p = policy(&path).unwrap().0;
+            change(&mut p.workspace_execution.as_mut().unwrap().authorizations[0]);
+            fs::write(&path, serde_json::to_vec(&p).unwrap()).unwrap();
+        };
+
+        let view = inspect(&s);
+        assert_eq!(view["task_consent"]["state"], "active");
+        assert_eq!(view["binding"]["grant_id"], "grant-a");
+        assert_eq!(view["execution_backend"], "builtin");
+        assert_eq!(view["protection"], "os_account_permissions");
+        assert_eq!(view["directory_limits"]["applies_to"], "file_interface");
+        assert_eq!(view["directory_limits"]["os_execution_boundary"], false);
+        assert_eq!(
+            attempt(&s, &"b".repeat(64), 10).as_deref(),
+            Some(CONSENT_ENVIRONMENT)
+        );
+        assert_eq!(
+            attempt(&s, &environment, 31).as_deref(),
+            Some(CONSENT_TIMEOUT)
+        );
+        let allowed = invoke(
+            &s,
+            Op::Run {
+                request: run(&w, &rev, &environment),
+            },
+        );
+        assert_eq!(
+            wait(&s, &w, allowed["execution_id"].as_str().unwrap()).await["state"],
+            "succeeded"
+        );
+
+        edit(&|a| a.expires_at = now_ms() - 1);
+        assert_eq!(inspect(&s)["task_consent"]["state"], "expired");
+        assert_eq!(inspect(&s)["task_consent"]["denial_code"], CONSENT_EXPIRED);
+        assert_eq!(
+            attempt(&s, &environment, 10).as_deref(),
+            Some(CONSENT_EXPIRED)
+        );
+
+        edit(&|a| {
+            a.expires_at = now_ms() + 60_000;
+            a.binding.grant_id = "grant-revoked-and-replaced".into();
+        });
+        let view = inspect(&s);
+        assert_eq!(view["task_consent"]["state"], "binding_mismatch");
+        assert!(!view.to_string().contains("grant-revoked-and-replaced"));
+        assert_eq!(
+            attempt(&s, &environment, 10).as_deref(),
+            Some(CONSENT_BINDING_MISMATCH)
+        );
+
+        edit(&|a| a.binding.owner.subject = "another-owner".into());
+        let view = inspect(&s);
+        assert_eq!(view["task_consent"]["state"], "missing");
+        assert!(!view.to_string().contains("another-owner"));
+        assert_eq!(
+            attempt(&s, &environment, 10).as_deref(),
+            Some(CONSENT_MISSING)
+        );
+
+        let mut p = policy(&path).unwrap().0;
+        p.workspace_execution = None;
+        fs::write(&path, serde_json::to_vec(&p).unwrap()).unwrap();
+        assert_eq!(inspect(&s)["task_consent"]["state"], "missing");
+        assert_eq!(
+            attempt(&s, &environment, 10).as_deref(),
+            Some(CONSENT_MISSING)
+        );
     }
 
     #[tokio::test]

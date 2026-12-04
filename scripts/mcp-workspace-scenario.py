@@ -171,5 +171,5 @@ p.writeFile({fileName:'artifacts/presentation.pptx'}).then(()=>{console.log('X'.
     policy_path.write_text(json.dumps(policy))
     check(wait(job)['state']=='cancelled','Changed/expired local task consent stops active dynamic code')
     r,v=tool('run_workspace_action',request=dict(request,idempotency_key=str(uuid.uuid4())))
-    check(r['isError'] and 'approval_required' in v.get('error_code',''),'Expired local task consent refuses new execution')
+    check(r['isError'] and v.get('error_code')=='workspace_execution_consent_expired','Expired local task consent refuses new execution')
     h['report']['workspace_workflow']={'status':'passed','languages':['Python','Node.js','C'],'rendered':bool(renderer and rasterizer),'real_agent_client':False}
