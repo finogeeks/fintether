@@ -72,7 +72,7 @@ bash scripts/register-oauth-client.sh \
    }
    ```
 
-3. 登录：CLI 中运行 `agent mcp login fintether`；桌面版在 MCP 设置中使用该服务器的登录控件。打开显示的页面，选择设备，填写工具（例如 `fs_read`），批准。
+3. 登录：CLI 中运行 `agent mcp login fintether`；桌面版在 MCP 设置中使用该服务器的登录控件。打开显示的页面，选择设备，填写工具（例如 `fs_read`），批准。浏览器应离开同意页并打开 `http://localhost:8787/callback`，Cursor 才能完成登录。如果点击批准后页面仍停在「Authorize this client?」，说明网关已经接受决定，但浏览器拦截了回调；请使用允许该已登记回调的网关构建。不要关闭证书校验。
 4. 检查：`agent mcp list` 显示 `fintether: ready`。
 
 说明：

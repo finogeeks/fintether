@@ -304,7 +304,11 @@ Stop the device connect process (Ctrl-C or `kill "$(cat "$FT/daemon.pid")"` if b
   - `login_rate_limited`: wait and retry.
   - `post_origin_missing_or_mismatch` / `host_mismatch`: the URL you used doesn't exactly match `--owner-origin`. Use the same scheme, host and port; no proxies.
   - `login_csrf_mismatch`: resubmitted form.
-  The log also records Origin, Referer origin, Host and Sec-Fetch facts, and yes/no flags for the cookie and CSRF. Passwords, cookies and tokens are never logged.
+  - `consent_session_stale`: password verification is older than 15 minutes. Sign in again, then start the agent's sign-in again.
+  - `consent_pending_rejected`: the approval form is not the one opened by this owner session (including after a new sign-in) or it has expired. Start sign-in from the agent again. Owner, CSRF, and origin checks are unchanged.
+  - `consent_csrf_mismatch`: the form token does not match this session.
+  The log also records Origin, Referer origin, Host and Sec-Fetch facts, and yes/no flags for the cookie and CSRF. A long authorize URL is logged as its origin only. Passwords, cookies, tokens and authorization codes are never logged.
+- **Consent page does not change after Approve**: the gateway may already have issued the code. Chrome blocks the redirect to the agent's callback when the consent page's `form-action` is only `'self'`. The released v0.1.1 binary does this until the gateway is rebuilt. The callback must be the redirect registered for that request; an unregistered one is still refused.
 - **Setup returns 410**: an owner already exists. Use `--owner-reset` offline (see [gateway-setup.md](gateway-setup.md)) only if you lost the password.
 - **`fintetherd` TLS errors**: set `FINTETHER_TLS_CA_FILE` to your private CA's public certificate, or use a publicly trusted certificate. There's no insecure or skip-verify flag.
 - **Device shows paired but the agent can't call it**: the device must be connected (step 9) with `--read-root`/`--policy-file`, and the agent's consent must name that device and tool.

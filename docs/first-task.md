@@ -78,7 +78,7 @@ Gateway install (on the Linux server, as root): download `install-gateway.sh` fr
    - **Shared directory:** the path from step 5. v0.1.1's consent page does not receive it. A gateway build from this tree adds a short reminder on the consent page (`id="first-task-visibility"`) and still does not display the path. Showing the live directory and a content version in the product is [I06](https://github.com/finogeeks/fintether/issues/23), which this journey does not implement.
    - **Access:** type `fs_read` and nothing else. The field is empty until you type. Do not type a wildcard. Do not grant `fs_write` for this task. Approving `fs_read` does not approve a write.
 
-7. **Register and sign in the client.** [connect-an-agent.md](connect-an-agent.md). For the manual check, use the Cursor section and the callback `http://localhost:8787/callback`. Sign in as owner in the browser first. On the consent page, select the device from step 6 and type `fs_read`.
+7. **Register and sign in the client.** [connect-an-agent.md](connect-an-agent.md). For the manual check, use the Cursor section and the callback `http://localhost:8787/callback`. Sign in as owner in the browser first. On the consent page, select the device from step 6 and type `fs_read`. After Approve, the browser must reach that callback. The released v0.1.1 gateway keeps `form-action 'self'` and Chrome will not follow this cross-origin redirect; a gateway rebuilt from this fix will. Do not disable certificate checks to get past it.
 8. **One read.** Ask the agent: *Using the fintether MCP tools, list my devices, then read hello.txt on the device you were shown.* The result should contain `hello from my device`. The path is relative to `--read-root`.
 
 Stop here. The first task is done.

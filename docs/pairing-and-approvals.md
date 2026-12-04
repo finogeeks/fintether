@@ -35,7 +35,7 @@ Either one also blocks every agent grant for that device immediately.
 1. **Register the agent once.** Run `scripts/register-oauth-client.sh` with your gateway address, the agent's callback address and a client ID. It asks for your owner password and prints the `client_id`. ([Connect an agent](connect-an-agent.md) gives the exact values for Cursor and Codex.)
 2. **Sign in as owner in your browser first** (`/owner`). The agent's sign-in link only works while you have an owner session.
 3. **Start sign-in from the agent.** The agent opens your gateway's consent page.
-4. **On the consent page**, pick the device and type the tools this agent may use, separated by spaces, for example `fs_read` or `fs_read fs_write say_hi`. Wildcards are not accepted. Approve.
+4. **On the consent page**, pick the device and type the tools this agent may use, separated by spaces, for example `fs_read` or `fs_read fs_write say_hi`. Wildcards are not accepted. Approve. The browser then opens the agent's registered callback. A new owner sign-in rotates the session, so an approval form opened before that sign-in must be started again from the agent.
 5. The agent receives a token for exactly that device and those tools.
 
 Tokens last 1 hour and the agent refreshes them automatically. After **7 days** the agent must sign in again (repeat steps 2–4).

@@ -911,6 +911,7 @@ One protocol; configuration and tenancy change, not the rules in §§1–6.
 - **Cookies.** Session cookies are `Secure`, `HttpOnly`, `SameSite=Lax` or stricter, host-only (`__Host-` prefix).
 - **CSRF.** Every state-changing owner request authenticated by cookie (decision, mint, grant create/revoke, unpair/revoke, consent submit) requires a per-session anti-CSRF token **and** an `Origin` header equal to the gateway origin. The `request_id` and `args_digest` are known to the agent, so they are not secrets and give no CSRF protection.
 - **Framing.** `Content-Security-Policy: frame-ancestors 'none'` and `X-Frame-Options: DENY` on consent, approval, mint, and device pages (clickjacking).
+- **Form navigation.** Owner pages use `form-action 'self'`. The OAuth consent document and the 303 after approve or deny also list the single redirect URI already validated for that pending request. Chromium enforces `form-action` on the redirect that follows the form POST; `*` is not used, and the authorization code is not placed in the policy.
 - **Explicit gesture.** Decisions require an explicit click on a non-default button. Approve is never the autofocused default, and neither GET nor page load triggers a decision. The same applies to deep links into integrator chrome.
 - **Rendering.** `summary`, `target`, and argument previews are rendered as text, never as HTML or Markdown, so agent-influenced strings cannot spoof UI.
 

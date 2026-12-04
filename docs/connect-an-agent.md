@@ -74,7 +74,7 @@ Tested with the Cursor CLI on Linux (Cursor CLI 2026.11.22). The desktop app rea
    }
    ```
 
-3. Sign in: in the CLI run `agent mcp login fintether`; in the desktop app, use the sign-in control for the server in MCP settings. Open the page it shows, pick the device, type the tools (for example `fs_read`), and approve.
+3. Sign in: in the CLI run `agent mcp login fintether`; in the desktop app, use the sign-in control for the server in MCP settings. Open the page it shows, pick the device, type the tools (for example `fs_read`), and approve. The browser should leave the consent page for `http://localhost:8787/callback` so Cursor can finish sign-in. If the page stays on **Authorize this client?** after Approve, the gateway accepted the decision but the browser blocked the callback; use a gateway build that allows that registered redirect. Do not turn off certificate checks.
 4. Check: `agent mcp list` shows `fintether: ready`.
 
 Notes:

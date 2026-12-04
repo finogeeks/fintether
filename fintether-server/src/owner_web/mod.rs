@@ -498,7 +498,7 @@ impl OwnerApp {
             return self.owner_app_consent(req);
         }
         if oauth::is_path(path) {
-            return self.oauth_route(req).await;
+            return self.oauth_route(req, diag).await;
         }
         if device_pairing {
             if req.headers().contains_key("cookie") {
@@ -865,12 +865,7 @@ fn cookie_present(req: &Request<String>, name: &str) -> bool {
 }
 impl RequestFacts {
     fn capture(req: &Request<String>, context: Context, origin: &str, host: &str) -> Self {
-        let referer_origin = match fact_header(req, "referer").as_str() {
-            v @ ("absent" | "duplicate" | "invalid") => v.to_string(),
-            v => url::Url::parse(v)
-                .map(|u| u.origin().ascii_serialization())
-                .unwrap_or_else(|_| "unparseable".into()),
-        };
+        let referer_origin = referer_origin(req);
         let keys: Vec<String> = url::form_urlencoded::parse(req.body().as_bytes())
             .map(|(k, _)| k.into_owned())
             .collect();
@@ -936,6 +931,33 @@ impl RequestFacts {
             b(c.map(|c| c.source_match)),
             b(c.map(|c| c.csrf_match)),
         )
+    }
+}
+/// Origin of `Referer` only. An OAuth authorize URL is longer than the 128-byte
+/// fact cap and used to be logged as `invalid`; the query is never logged.
+fn referer_origin(req: &Request<String>) -> String {
+    let mut values = req.headers().get_all("referer").iter();
+    match (values.next(), values.next()) {
+        (None, _) => "absent".into(),
+        (_, Some(_)) => "duplicate".into(),
+        (Some(value), None) => match value.to_str() {
+            Ok(value)
+                if value.len() <= 16 * 1024 && value.bytes().all(|b| (0x20..0x7f).contains(&b)) =>
+            {
+                match url::Url::parse(value) {
+                    Ok(url) => {
+                        let origin = url.origin().ascii_serialization();
+                        if origin == "null" {
+                            "unparseable".into()
+                        } else {
+                            origin
+                        }
+                    }
+                    Err(_) => "unparseable".into(),
+                }
+            }
+            _ => "invalid".into(),
+        },
     }
 }
 fn one_header<'a>(req: &'a Request<String>, name: &str) -> Option<&'a str> {
@@ -1012,15 +1034,81 @@ fn form(req: &Request<String>, allowed: &[&str]) -> Result<HashMap<String, Strin
     }
     Ok(fields)
 }
+fn csp_policy(form_action: &str) -> String {
+    format!(
+        "default-src 'none'; base-uri 'none'; form-action {form_action}; frame-ancestors 'none'"
+    )
+}
+/// One CSP host-source for a redirect URI this request already validated.
+/// Rebuilt from parsed components so a path cannot add another directive, and
+/// the query (where the authorization code travels) is omitted.
+pub(super) fn csp_form_action_source(redirect: &str) -> Option<String> {
+    let url = url::Url::parse(redirect).ok()?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return None;
+    }
+    let host = match url.host()? {
+        url::Host::Domain(domain) => {
+            if domain.is_empty()
+                || domain.starts_with('.')
+                || domain.starts_with('-')
+                || domain.ends_with('.')
+                || domain.ends_with('-')
+                || domain.contains("..")
+                || !domain
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+            {
+                return None;
+            }
+            domain.to_string()
+        }
+        url::Host::Ipv4(ip) => ip.to_string(),
+        url::Host::Ipv6(ip) => format!("[{ip}]"),
+    };
+    let mut source = format!("{}://{host}", url.scheme());
+    if let Some(port) = url.port() {
+        source.push(':');
+        source.push_str(&port.to_string());
+    }
+    let path = url.path();
+    let path_safe = path != "/"
+        && path.starts_with('/')
+        && !path.contains("//")
+        && path.bytes().all(|b| {
+            b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'.' | b'_' | b'~' | b'%')
+        });
+    if path_safe {
+        source.push_str(path);
+    }
+    if source
+        .bytes()
+        .any(|b| matches!(b, b';' | b',' | b' ' | b'\'' | b'"' | b'\\'))
+    {
+        return None;
+    }
+    Some(source)
+}
+fn form_action_value(redirect: Option<&str>) -> String {
+    match redirect.and_then(csp_form_action_source) {
+        Some(source) => format!("'self' {source}"),
+        None => "'self'".to_string(),
+    }
+}
 fn response(status: StatusCode, body: &str, content_type: &str) -> Response<String> {
+    response_with_form_action(status, body, content_type, "'self'")
+}
+fn response_with_form_action(
+    status: StatusCode,
+    body: &str,
+    content_type: &str,
+    form_action: &str,
+) -> Response<String> {
     Response::builder()
         .status(status)
         .header("content-type", content_type)
         .header("cache-control", "no-store")
-        .header(
-            "content-security-policy",
-            "default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
-        )
+        .header("content-security-policy", csp_policy(form_action))
         .header("x-frame-options", "DENY")
         .header("x-content-type-options", "nosniff")
         .header("referrer-policy", "no-referrer")
@@ -1028,7 +1116,10 @@ fn response(status: StatusCode, body: &str, content_type: &str) -> Response<Stri
         .expect("static response headers")
 }
 fn html(status: u16, body: &str) -> Response<String> {
-    let mut result = response(StatusCode::from_u16(status).unwrap(),&format!("<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>FinTether owner</title><body>{body}</body></html>"),"text/html; charset=utf-8");
+    html_allowing_redirect(status, body, None)
+}
+fn html_allowing_redirect(status: u16, body: &str, redirect: Option<&str>) -> Response<String> {
+    let mut result = response_with_form_action(StatusCode::from_u16(status).unwrap(),&format!("<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>FinTether owner</title><body>{body}</body></html>"),"text/html; charset=utf-8",&form_action_value(redirect));
     // Fetch navigation-mode forms under no-referrer send Origin: null.
     // Preserve their exact same-origin Origin (still required by the guard),
     // while sending no referrer to cross-origin destinations. Non-HTML
@@ -1037,6 +1128,21 @@ fn html(status: u16, body: &str) -> Response<String> {
         .headers_mut()
         .insert("referrer-policy", "same-origin".parse().unwrap());
     result
+}
+fn see_other_client(location: &str, redirect_uri: &str) -> Result<Response<String>, StatusCode> {
+    let mut result = response_with_form_action(
+        StatusCode::SEE_OTHER,
+        "",
+        "text/plain",
+        &form_action_value(Some(redirect_uri)),
+    );
+    result.headers_mut().insert(
+        "location",
+        location
+            .parse()
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?,
+    );
+    Ok(result)
 }
 fn redirect() -> Response<String> {
     let mut result = response(StatusCode::SEE_OTHER, "", "text/plain");
@@ -1384,6 +1490,10 @@ mod tests {
             .to_str()
             .unwrap()
             .contains("form-action 'self'"));
+        assert_eq!(
+            page.headers()["content-security-policy"].to_str().unwrap(),
+            "default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+        );
         assert_eq!(
             response(StatusCode::OK, "{}", "application/json").headers()["referrer-policy"],
             "no-referrer"
@@ -1991,6 +2101,49 @@ mod tests {
             app.state.lock().owner.is_some(),
             "committed owner must become visible even after caller cancellation"
         );
+    }
+    #[test]
+    fn csp_form_action_source_names_the_redirect_path_and_drops_the_code() {
+        assert_eq!(
+            csp_form_action_source("http://localhost:8787/callback").as_deref(),
+            Some("http://localhost:8787/callback")
+        );
+        let with_code = csp_form_action_source(
+            "http://localhost:8787/callback?code=secretvalue&state=s&iss=https://localhost:18788",
+        )
+        .unwrap();
+        assert_eq!(with_code, "http://localhost:8787/callback");
+        assert!(!with_code.contains("secretvalue"));
+        let injected = csp_form_action_source("http://127.0.0.1:9/cb;default-src%20*").unwrap();
+        assert_eq!(injected, "http://127.0.0.1:9");
+        assert!(!injected.contains(';') && !injected.contains('*'));
+        assert!(csp_form_action_source("javascript:alert(1)").is_none());
+    }
+    #[test]
+    fn long_authorize_referer_is_logged_as_origin_only() {
+        let state = "s".repeat(180);
+        let referer = format!(
+            "{ORIGIN}/oauth/authorize?client_id=https%3A%2F%2Fcursor.local%2Fclient.json&redirect_uri=http%3A%2F%2Flocalhost%3A8787%2Fcallback&state={state}"
+        );
+        assert!(referer.len() > 128);
+        let req = Request::builder()
+            .method("POST")
+            .uri("/oauth/consent")
+            .header("referer", &referer)
+            .header("origin", ORIGIN)
+            .body("csrf=present".into())
+            .unwrap();
+        let facts = RequestFacts::capture(&req, Context::PublicTls, ORIGIN, "owner.example:8844");
+        assert_eq!(facts.referer_origin, ORIGIN);
+        let line = facts.line(
+            "consent_pending_rejected",
+            StatusCode::FORBIDDEN,
+            &Diag::default(),
+        );
+        assert!(line.contains("referer_origin=\"https://owner.example:8844\""));
+        assert!(!line.contains(&state));
+        assert!(!line.contains("cursor.local"));
+        assert!(!line.contains("localhost:8787"));
     }
     #[test]
     fn ipv6_loopback_setup_origin_is_allowed_but_dns_loopback_alias_is_not() {
