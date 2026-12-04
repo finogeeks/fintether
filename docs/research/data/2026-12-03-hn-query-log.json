@@ -1,0 +1,731 @@
+[
+  {
+    "query": "MCP tunnel",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 26,
+    "returned": 26,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP+tunnel&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP gateway",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 139,
+    "returned": 139,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP+gateway&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP remote",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 150,
+    "returned": 150,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP+remote&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP local",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 870,
+    "returned": 870,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP+local&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP OAuth",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 453,
+    "returned": 453,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP+OAuth&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP security",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 367,
+    "returned": 367,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP+security&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "agent remote",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 400,
+    "returned": 400,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=agent+remote&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Claude phone",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 290,
+    "returned": 290,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Claude+phone&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Codex phone",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 448,
+    "returned": 448,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Codex+phone&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Happy Claude",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 725,
+    "returned": 725,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Happy+Claude&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "agent permissions",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 396,
+    "returned": 396,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=agent+permissions&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "agent sandbox",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 884,
+    "returned": 884,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=agent+sandbox&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "AI local files",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 571,
+    "returned": 571,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=AI+local+files&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "agent multi machine",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 115,
+    "returned": 115,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=agent+multi+machine&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "agent Tailscale",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 68,
+    "returned": 68,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=agent+Tailscale&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "mcp-proxy",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 26,
+    "returned": 26,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=mcp-proxy&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Desktop Commander",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 63,
+    "returned": 63,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Desktop+Commander&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "OpenClaw remote",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 43,
+    "returned": 43,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=OpenClaw+remote&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "agent approval",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 1057,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=agent+approval&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "agent approval",
+    "from": 1764720000,
+    "to": 1780531200,
+    "nbHits": 722,
+    "returned": 722,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=agent+approval&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1780531200&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "agent approval",
+    "from": 1780531200,
+    "to": 1796342400,
+    "nbHits": 335,
+    "returned": 335,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=agent+approval&tags=story&numericFilters=created_at_i%3E%3D1780531200%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "cloud local tools",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 349,
+    "returned": 349,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=cloud+local+tools&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "agent credentials",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 341,
+    "returned": 341,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=agent+credentials&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 7192,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1764720000,
+    "to": 1780531200,
+    "nbHits": 4740,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1780531200&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1764720000,
+    "to": 1772625600,
+    "nbHits": 2994,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1772625600&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1764720000,
+    "to": 1768672800,
+    "nbHits": 1212,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1768672800&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1764720000,
+    "to": 1766696400,
+    "nbHits": 556,
+    "returned": 556,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1766696400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1766696400,
+    "to": 1768672800,
+    "nbHits": 656,
+    "returned": 656,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1766696400%2Ccreated_at_i%3C1768672800&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1768672800,
+    "to": 1772625600,
+    "nbHits": 1782,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1768672800%2Ccreated_at_i%3C1772625600&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1768672800,
+    "to": 1770649200,
+    "nbHits": 722,
+    "returned": 722,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1768672800%2Ccreated_at_i%3C1770649200&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1770649200,
+    "to": 1772625600,
+    "nbHits": 1060,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1770649200%2Ccreated_at_i%3C1772625600&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1770649200,
+    "to": 1771637400,
+    "nbHits": 499,
+    "returned": 499,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1770649200%2Ccreated_at_i%3C1771637400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1771637400,
+    "to": 1772625600,
+    "nbHits": 561,
+    "returned": 561,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1771637400%2Ccreated_at_i%3C1772625600&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1772625600,
+    "to": 1780531200,
+    "nbHits": 1746,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1772625600%2Ccreated_at_i%3C1780531200&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1772625600,
+    "to": 1776578400,
+    "nbHits": 1121,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1772625600%2Ccreated_at_i%3C1776578400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1772625600,
+    "to": 1774602000,
+    "nbHits": 745,
+    "returned": 745,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1772625600%2Ccreated_at_i%3C1774602000&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1774602000,
+    "to": 1776578400,
+    "nbHits": 376,
+    "returned": 376,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1774602000%2Ccreated_at_i%3C1776578400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1776578400,
+    "to": 1780531200,
+    "nbHits": 625,
+    "returned": 625,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1776578400%2Ccreated_at_i%3C1780531200&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1780531200,
+    "to": 1796342400,
+    "nbHits": 2452,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1780531200%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1780531200,
+    "to": 1788436800,
+    "nbHits": 1240,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1780531200%2Ccreated_at_i%3C1788436800&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1780531200,
+    "to": 1784484000,
+    "nbHits": 618,
+    "returned": 618,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1780531200%2Ccreated_at_i%3C1784484000&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1784484000,
+    "to": 1788436800,
+    "nbHits": 622,
+    "returned": 622,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1784484000%2Ccreated_at_i%3C1788436800&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1788436800,
+    "to": 1796342400,
+    "nbHits": 1212,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1788436800%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1788436800,
+    "to": 1792389600,
+    "nbHits": 551,
+    "returned": 551,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1788436800%2Ccreated_at_i%3C1792389600&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Hapi",
+    "from": 1792389600,
+    "to": 1796342400,
+    "nbHits": 661,
+    "returned": 661,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Hapi&tags=story&numericFilters=created_at_i%3E%3D1792389600%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "remote control",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 250,
+    "returned": 250,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=remote+control&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "remote coding",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 159,
+    "returned": 159,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=remote+coding&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Claude remote",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 316,
+    "returned": 316,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Claude+remote&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "Codex remote",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 509,
+    "returned": 509,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=Codex+remote&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "agent safehouse",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 3,
+    "returned": 3,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=agent+safehouse&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "agent gateway",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 255,
+    "returned": 255,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=agent+gateway&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1764720000,
+    "to": 1796342400,
+    "nbHits": 9667,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1764720000,
+    "to": 1780531200,
+    "nbHits": 5110,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1780531200&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1764720000,
+    "to": 1772625600,
+    "nbHits": 2639,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1772625600&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1764720000,
+    "to": 1768672800,
+    "nbHits": 1005,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1768672800&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1764720000,
+    "to": 1766696400,
+    "nbHits": 466,
+    "returned": 466,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1764720000%2Ccreated_at_i%3C1766696400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1766696400,
+    "to": 1768672800,
+    "nbHits": 539,
+    "returned": 539,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1766696400%2Ccreated_at_i%3C1768672800&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1768672800,
+    "to": 1772625600,
+    "nbHits": 1634,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1768672800%2Ccreated_at_i%3C1772625600&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1768672800,
+    "to": 1770649200,
+    "nbHits": 636,
+    "returned": 636,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1768672800%2Ccreated_at_i%3C1770649200&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1770649200,
+    "to": 1772625600,
+    "nbHits": 998,
+    "returned": 998,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1770649200%2Ccreated_at_i%3C1772625600&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1772625600,
+    "to": 1780531200,
+    "nbHits": 2471,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1772625600%2Ccreated_at_i%3C1780531200&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1772625600,
+    "to": 1776578400,
+    "nbHits": 1496,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1772625600%2Ccreated_at_i%3C1776578400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1772625600,
+    "to": 1774602000,
+    "nbHits": 889,
+    "returned": 889,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1772625600%2Ccreated_at_i%3C1774602000&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1774602000,
+    "to": 1776578400,
+    "nbHits": 607,
+    "returned": 607,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1774602000%2Ccreated_at_i%3C1776578400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1776578400,
+    "to": 1780531200,
+    "nbHits": 975,
+    "returned": 975,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1776578400%2Ccreated_at_i%3C1780531200&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1780531200,
+    "to": 1796342400,
+    "nbHits": 4557,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1780531200%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1780531200,
+    "to": 1788436800,
+    "nbHits": 2229,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1780531200%2Ccreated_at_i%3C1788436800&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1780531200,
+    "to": 1784484000,
+    "nbHits": 1034,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1780531200%2Ccreated_at_i%3C1784484000&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1780531200,
+    "to": 1782507600,
+    "nbHits": 509,
+    "returned": 509,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1780531200%2Ccreated_at_i%3C1782507600&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1782507600,
+    "to": 1784484000,
+    "nbHits": 525,
+    "returned": 525,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1782507600%2Ccreated_at_i%3C1784484000&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1784484000,
+    "to": 1788436800,
+    "nbHits": 1195,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1784484000%2Ccreated_at_i%3C1788436800&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1784484000,
+    "to": 1786460400,
+    "nbHits": 662,
+    "returned": 662,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1784484000%2Ccreated_at_i%3C1786460400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1786460400,
+    "to": 1788436800,
+    "nbHits": 533,
+    "returned": 533,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1786460400%2Ccreated_at_i%3C1788436800&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1788436800,
+    "to": 1796342400,
+    "nbHits": 2328,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1788436800%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1788436800,
+    "to": 1792389600,
+    "nbHits": 1141,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1788436800%2Ccreated_at_i%3C1792389600&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1788436800,
+    "to": 1790413200,
+    "nbHits": 602,
+    "returned": 602,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1788436800%2Ccreated_at_i%3C1790413200&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1790413200,
+    "to": 1792389600,
+    "nbHits": 539,
+    "returned": 539,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1790413200%2Ccreated_at_i%3C1792389600&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1792389600,
+    "to": 1796342400,
+    "nbHits": 1187,
+    "returned": 1000,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1792389600%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1792389600,
+    "to": 1794366000,
+    "nbHits": 573,
+    "returned": 573,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1792389600%2Ccreated_at_i%3C1794366000&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  },
+  {
+    "query": "MCP",
+    "from": 1794366000,
+    "to": 1796342400,
+    "nbHits": 614,
+    "returned": 614,
+    "url": "https://hn.algolia.com/api/v1/search_by_date?query=MCP&tags=story&numericFilters=created_at_i%3E%3D1794366000%2Ccreated_at_i%3C1796342400&hitsPerPage=1000&page=0",
+    "exhaustive": false
+  }
+]

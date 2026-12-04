@@ -156,6 +156,7 @@ FinTether 决定智能体可以在设备上调用*哪些*工具；FinShield 用�
 | [agent-harnesses.md](docs/agent-harnesses.md) | FinClaw 参考实现与旧版令牌模式（英文） |
 | [workspace-execution.md](docs/workspace-execution.md) · [environment-preparation.md](docs/environment-preparation.md) | 通过 MCP 管理工作区与运行环境（英文） |
 | [production-deployment.md](docs/production-deployment.md) | 审计文件、策略重载、发布产物（英文） |
+| [产品与需求调研](docs/research/README.md) | 带日期的用户调研、证据与建议优先级（英文） |
 
 ## 版本
 

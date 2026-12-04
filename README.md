@@ -159,6 +159,7 @@ Details: [security checklist](docs/gateway-setup.md#security-checklist), [SECURI
 | [agent-harnesses.md](docs/agent-harnesses.md) | FinClaw reference harness and legacy token mode |
 | [workspace-execution.md](docs/workspace-execution.md) · [environment-preparation.md](docs/environment-preparation.md) | Managed workspaces and runtimes over MCP |
 | [production-deployment.md](docs/production-deployment.md) | Audit files, policy reload, release artifacts |
+| [Product and demand research](docs/research/README.md) | Dated user research, evidence and proposed priorities |
 
 ## Editions
 
