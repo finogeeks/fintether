@@ -1,83 +1,95 @@
 **English** · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md)
 
-# FinTether - Give Your Agent A Remote Control
+# FinTether: a remote control for your AI agent, with only the buttons you choose
 
-## Connect AI agents, in the cloud or on one computer, to data and tools on another — with security you control.
+**Your agent runs in the cloud. Your files, repos and command-line tools are on your computer. FinTether connects the two, and never opens a port on your home or office network.**
 
-The agent can run in the cloud or on one computer. The files and tools live on another computer you control. You decide which tools it may use, what needs your approval, and what is recorded.
+You hand someone a TV remote, not a screwdriver. They can change the channel; they cannot open the TV. FinTether gives your AI agent the same kind of remote for one of your computers: it has only the buttons you put on it, some buttons wait for your OK, and every press is written down.
+
+| Button you can give the agent | What happens when it presses it |
+|---|---|
+| **Read files** (`fs_read`) in the one folder you shared | Runs right away, if your policy allows reads |
+| **Run a command you declared** (for example `pytest` or `make build`) | Runs right away if you marked it a harmless read; otherwise waits for your approval |
+| **Write files** (`fs_write`) in the one folder you allowed | Always waits for you to click **Approve** in your browser |
+| Anything else on that computer | There is no button for it |
+
+Every press is recorded in a tamper-evident log on both the gateway and the device.
+
+**Example.** A cloud coding agent fixes a bug, but the integration tests only run on your office workstation. It calls your declared `run_tests` command through FinTether, the agent passes you the approval link, you click **Approve**, and the test output goes back to the agent. The agent never got a shell, and nothing else on the workstation was reachable.
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Works with FinShield](https://img.shields.io/badge/works%20with-FinShield-0a7)](https://finaios.ai/en/products/finshield/)
-
-Pair FinTether with **[FinShield](docs/finshield.md)** to put a security guard around what AI tools can do on each device. Optional, and highly recommended.
 
 https://github.com/user-attachments/assets/bb398df7-f7fa-46fa-a0a5-3e933f0a02b6
 
 *Watch the 47-second overview* — narrated motion graphic, drawn in code and SVG (not generated images, and not a recording of customer or user data). If the player does not load, [download the MP4](docs/media/fintether-explainer.mp4) ([English captions](docs/media/fintether-explainer.srt)).
 
-## What FinTether does, in one minute
+**Next:** [understand the pieces](#how-it-works) · [see the first successful task](docs/first-task.md) · [set it up](#get-started)
 
-You're away from your desk, but the work you need is on a computer at home or in the office: the repo you never pushed, the export still on disk, the command-line tool that only runs locally. FinTether lets you send an agent, running in the cloud or on another computer, to that machine to carry on the work there with its files and tools. It works only when that computer is online, paired with you, and the action is allowed, and it never opens inbound ports on your home or office network.
+## Who holds the remote?
+
+The agent does, and you decide what is on it. That is the opposite direction from phone "remote control" features for coding assistants, where **you** use your phone to drive an agent session running on your computer. FinTether is for the case where the agent runs somewhere else (a cloud agent, a server, another laptop) and needs to reach into **your** machine for a few specific things.
+
+## Why not just SSH, a VPN, or a tunnel?
+
+Those connect machines. FinTether limits what an agent may do once they are connected.
+
+| | SSH key for the agent | VPN or tunnel + your own MCP server | FinTether |
+|---|---|---|---|
+| What the agent can reach | A full shell as that user | Whatever your server exposes | Only the tools you listed, inside the folders you chose |
+| Asks you before a write | No | Only if you build it | Always, with an **Approve** click in the browser |
+| Access per agent, per device, revocable | Per key | Only if you build it | OAuth grant per agent and device; revoke on the owner page |
+| Record of every call | Shell history, if kept | Only if you build it | Hash-chained audit logs on gateway and device |
+| Inbound port on the device's network | Usually, or a VPN | Depends on the tool | None: the device dials out |
+
+## How it works
+
+You're away from your desk, but the work you need is on a computer at home or in the office: the repo you never pushed, the export still on disk, the command-line tool that only runs locally. FinTether lets you send an agent, running in the cloud or on another computer, to that machine to carry on the work there with its files and tools. It works only when that computer is online, paired with you, and the action is allowed.
 
 There are three pieces, and you run all of them yourself:
 
 | Piece | What it is | Where it runs |
 |---|---|---|
-| **Gateway** (`fintether-gateway`) | Your own small server. Agents talk to it, you sign in to it, and devices connect out to it. | A server or cloud VM with a public HTTPS address |
-| **Device daemon** (`fintetherd`) | A background program on the computer that has the files and tools. It dials **out** to your gateway, so nothing needs to be opened on that computer's network. | The Mac or Linux computer you want the agent to reach |
+| **Gateway** (`fintether-gateway`) | Your own small server. Agents talk to it, you sign in to it, and devices connect out to it. | A Linux server or cloud VM with a domain name and an HTTPS certificate |
+| **Device daemon** (`fintetherd`) | A background program on the computer that has the files and tools. It dials **out** to your gateway, so nothing needs to be opened on that computer's network. | The Mac (Apple silicon) or Linux x86_64 computer you want the agent to reach. See [platforms](#v011-at-a-glance) for Windows. |
 | **Your agent** | Any AI agent that speaks [MCP](https://modelcontextprotocol.io/) over HTTPS: Cursor, Codex, your own harness. FinTether does not include a chat app or a model. | Anywhere: the cloud, your laptop, another server |
 
 And one person: **you, the owner**. You set one password on your gateway, pair each device, decide which agent may use which tools, and click **Approve** before anything is written on a device.
-
-## What is open source here?
-
-| Layer | What it is |
-|---|---|
-| **This repository (Apache-2.0)** | `fintether-gateway`, `fintetherd`, MCP/OAuth operator surfaces, built-in execution backend, hash-chained audit |
-| **Optional add-on ([FinShield](docs/finshield.md))** | OS-level confinement for tool runs; separate product and license |
-| **Reference / ecosystem** | [FinClaw harness](docs/agent-harnesses.md) — not required to self-host |
-| **Commercial** | [FinTether Enterprise](docs/editions.md) |
-
-## Architecture
 
 ![FinTether architecture: agents and operators call the gateway; the enrolled device dials out; policy, approval, and allowlisted tools run on-device; optional FinShield execution guard; audit logs are local on gateway and device.](docs/architecture.png)
 
 How a request travels: the agent calls your gateway's MCP address → the gateway checks the agent's permission and forwards the request over the connection the device opened → `fintetherd` checks your local policy, runs the allowed tool inside the folders you chose (optionally inside FinShield), and sends only the result back. Reads you allowed run straight away. Writes wait for your click in the browser. Both the gateway and the device keep their own tamper-evident audit log on disk.
 
-### What you run vs. what's in the repo
+## What you need before you start
 
-Self-hosting needs **two programs from this repository** (release binaries or install scripts). The other top-level `fintether-*` crates are libraries and developer tools.
+- **A Linux server with a domain name and a TLS certificate** for the gateway (a small cloud VM and a free Let's Encrypt certificate are enough). This is the biggest setup step; there is no hosted gateway in the open-source edition.
+- **The device:** a Mac with Apple silicon or a Linux x86_64 computer, which has to be online while the agent works. If it is asleep or `fintetherd connect` is not running, that tool call fails right away; there is no offline queue.
+- **Your own agent and model.** FinTether does not ship a chat UI or a model.
+- **A plan for the limits.** Folders, policy, approvals and FinShield are how you keep the agent's reach small. Connecting two machines does not by itself protect anything.
 
-| You install / run | Built from | Ignore for first-time setup |
-|---|---|---|
-| **`fintether-gateway`** | `fintether-server` crate (`src/bin/fintether-gateway.rs`) | Protocol, audit, and test crates (see [developer guide](docs/developer-guide.md)) |
-| **`fintetherd`** | `fintetherd` crate (uses `fintether-agent`, `fintether-runtime`, …) | `fintether-cli` (audit verify and dev ops), `fintether-testkit` / `fintether-integration` (tests) |
-| **Your MCP agent** | Not in this repo | `fintether-agent` is for embedders, not the chat agent you use daily |
-
-### Trust and session flows
-
-Device **pairing** and the ongoing **outbound WebSocket** are separate from **agent OAuth 2.1 + PKCE**. See the [sequence diagram in Concepts](docs/concepts.md#two-trust-paths).
+## Get started
 
 ### The five steps, at a glance
 
-1. **Gateway:** put `fintether-gateway` on a server that has a domain name and a TLS certificate (for example a free Let's Encrypt certificate). → [gateway-setup](docs/gateway-setup.md)
+1. **Gateway:** put `fintether-gateway` on a server that has a domain name and a TLS certificate. → [gateway-setup](docs/gateway-setup.md)
 2. **Owner:** open the gateway's one-time setup page and choose your owner password. → [gateway-setup § Create the owner](docs/gateway-setup.md#5-create-the-owner-account)
 3. **Device:** on your Mac or Linux computer, run `fintetherd pair`, type the gateway address and the pairing code from your owner page, then keep `fintetherd connect` running with the folders you want to share. → [fintetherd](docs/fintetherd.md)
 4. **Agent:** register your agent with the gateway once, then sign in from the agent and choose which tools it may use. → [connect-an-agent](docs/connect-an-agent.md)
 5. **Work:** the agent reads files you allowed, and asks you before it writes. → [pairing-and-approvals](docs/pairing-and-approvals.md)
 
-### v0.1.1 at a glance
+Install from the release tag, not from `main`, and read each script before you run it:
 
-| | Supported now | Not yet / known limits |
-|---|---|---|
-| **Device** | macOS (Apple silicon), Linux x86_64, Windows x64 | Linux arm64 device, Intel Mac |
-| **Gateway** | Linux x64 and arm64 release tarballs | macOS gateway binary in v0.1.1 |
-| **Connectivity** | Live session while `fintetherd connect` runs | No offline tool-call queue if the device sleeps |
-| **Trust** | [Releases](https://github.com/finogeeks/fintether/releases) ship `SHA256SUMS` | Unsigned binaries (macOS Gatekeeper on first run) |
+```sh
+# Device (Mac with Apple silicon, or Linux x86_64)
+curl -fsSLO https://raw.githubusercontent.com/finogeeks/fintether/v0.1.1/install.sh
+env FINTETHER_VERSION=0.1.1 sh install.sh
 
-## Get started
+# Gateway (Linux server, as root)
+curl -fsSLO https://raw.githubusercontent.com/finogeeks/fintether/v0.1.1/install-gateway.sh
+sudo FINTETHER_VERSION=0.1.1 sh install-gateway.sh
+```
 
-- **Operator (recommended):** release `install.sh` / `install-gateway.sh` and [agent setup overview](docs/agent-setup.md) — no Rust.
+- **Operator (recommended):** the release installers above and the [agent setup overview](docs/agent-setup.md). No Rust needed.
 - **Guided walkthrough:** [getting started](docs/getting-started.md).
 - **Contributor / embedder:** [developer guide](docs/developer-guide.md) · [build from source](docs/build-from-source.md).
 
@@ -91,8 +103,7 @@ Device **pairing** and the ongoing **outbound WebSocket** are separate from **ag
 | Read one fixture file on my device | [First successful task](docs/first-task.md) |
 | Optional same-machine trial (Linux x64 binaries only) | [Getting started → Try it locally](docs/getting-started.md#try-it-on-one-computer-first) |
 | Put a real gateway on a cloud server, with a TLS certificate | [Set up the gateway](docs/gateway-setup.md) |
-| Install `fintetherd` quickly (macOS arm64 / Linux x64) | Pin tag: `curl -fsSL .../v<ver>/install.sh \| env FINTETHER_VERSION=<ver> sh` ([fintetherd guide](docs/fintetherd.md)); `main` URL tracks development |
-| Install the gateway on Linux (root) | [gateway-setup → automated install](docs/gateway-setup.md#automated-install-recommended) (download `install-gateway.sh` from the release tag `v<ver>`, not `main`) |
+| Install the gateway on Linux (root) | [gateway-setup → automated install](docs/gateway-setup.md#automated-install-recommended) |
 | Install and run `fintetherd` on my device, and know every option | [fintetherd guide](docs/fintetherd.md) |
 | Let a device connect to my gateway, and approve what agents do | [Pairing and approvals](docs/pairing-and-approvals.md) |
 
@@ -115,28 +126,6 @@ Device **pairing** and the ongoing **outbound WebSocket** are separate from **ag
 | Update fintetherd or the gateway | [Updating](docs/updating.md) |
 | Compile from source (**developers only** — not for agents) | [Build from source (advanced)](docs/build-from-source.md) |
 
-## Recommended: run with FinShield
-
-[FinShield](https://finaios.ai/en/products/finshield/) sets limits on what AI tools can do on your computer: which files, programs and network connections they may use. It is free to download.
-
-FinTether decides *which* tools an agent may call on a device. FinShield contains *how* those tools run, with operating-system-level confinement. When you turn on the FinShield backend and FinShield is missing or broken, `fintetherd` refuses to run tools instead of running them unguarded.
-
-| | Built-in backend (default) | With FinShield |
-|---|---|---|
-| How tools run | Limited to the folders you chose; writes need your approval. Not a hardened sandbox. | Each tool run is wrapped by FinShield's OS confinement |
-| If the guard is missing | Not applicable | Fails closed: the tool does not run |
-| Install | Nothing extra | Install FinShield, then add `--execution-backend finsafe` to `fintetherd connect` |
-
-Step by step: [docs/finshield.md](docs/finshield.md).
-
-## What to know before you start
-
-- **Bring your own agent and model.** FinTether does not ship a chat UI or a model.
-- **The device has to be online.** If the device is asleep or `fintetherd connect` is not running, that tool call fails right away. There is no offline queue. The agent's other work is not affected.
-- **You design the limits.** Folders, policy, approvals and FinShield are how you keep the agent's reach small. Connecting two machines does not by itself protect anything.
-- **Platforms today:** the device daemon ships for **macOS (Apple silicon)**, **Linux x86_64**, and **Windows x64** (release zip). The production gateway runs on **Linux x64 or arm64**; release tarballs exist for both. There is no macOS gateway binary in v0.1.1.
-- **Release status:** FinTether is pre-1.0. **v0.1.1** is the latest published release on the [Releases page](https://github.com/finogeeks/fintether/releases) with `SHA256SUMS`. Downloads are **unsigned**, so macOS shows a Gatekeeper warning the first time (the [fintetherd guide](docs/fintetherd.md#macos-allow-an-unsigned-download) shows how to allow it). Use tagged `install.sh` / `install-gateway.sh` and the agent skills above — not a Rust compile — for first-time setup. The first read is [docs/first-task.md](docs/first-task.md).
-
 ## Security at a glance
 
 | Control | What happens |
@@ -149,6 +138,58 @@ Step by step: [docs/finshield.md](docs/finshield.md).
 | Records | Hash-chained audit logs on the gateway and on the device; check them with `fintether-cli audit-verify` |
 
 Details: [security checklist](docs/gateway-setup.md#security-checklist), [SECURITY.md](SECURITY.md).
+
+## Recommended: run with FinShield
+
+[FinShield](https://finaios.ai/en/products/finshield/) sets limits on what AI tools can do on your computer: which files, programs and network connections they may use. It is free to download, optional, and highly recommended.
+
+FinTether decides *which* buttons are on the remote. FinShield contains *how* those tools run, with operating-system-level confinement. When you turn on the FinShield backend and FinShield is missing or broken, `fintetherd` refuses to run tools instead of running them unguarded.
+
+| | Built-in backend (default) | With FinShield |
+|---|---|---|
+| How tools run | Limited to the folders you chose; writes need your approval. Not a hardened sandbox. | Each tool run is wrapped by FinShield's OS confinement |
+| If the guard is missing | Not applicable | Fails closed: the tool does not run |
+| Install | Nothing extra | Install FinShield, then add `--execution-backend finsafe` to `fintetherd connect` |
+
+Step by step: [docs/finshield.md](docs/finshield.md).
+
+## Release status and platforms
+
+FinTether is pre-1.0. **v0.1.1** is the latest published release on the [Releases page](https://github.com/finogeeks/fintether/releases), with `SHA256SUMS`. Downloads are **unsigned**, so macOS shows a Gatekeeper warning the first time (the [fintetherd guide](docs/fintetherd.md#macos-allow-an-unsigned-download) shows how to allow it). Use the tagged installers and the agent skills above, not a Rust compile, for first-time setup.
+
+### v0.1.1 at a glance
+
+| | Supported now | Not yet / known limits |
+|---|---|---|
+| **Device** | macOS (Apple silicon), Linux x86_64 | Windows x64: the `fintetherd` binary ships as a release zip, but guided `pair` / `connect` is not supported yet, so use a Mac or Linux device for first-time setup. No Linux arm64 device, no Intel Mac. |
+| **Gateway** | Linux x64 and arm64 release tarballs | No macOS gateway binary |
+| **Connectivity** | Live session while `fintetherd connect` runs | No offline tool-call queue if the device sleeps |
+| **Trust** | [Releases](https://github.com/finogeeks/fintether/releases) ship `SHA256SUMS` | Unsigned binaries (macOS Gatekeeper on first run) |
+
+## For operators and developers
+
+### What is open source here?
+
+| Layer | What it is |
+|---|---|
+| **This repository (Apache-2.0)** | `fintether-gateway`, `fintetherd`, MCP/OAuth operator surfaces, built-in execution backend, hash-chained audit |
+| **Optional add-on ([FinShield](docs/finshield.md))** | OS-level confinement for tool runs; separate product and license |
+| **Reference / ecosystem** | [FinClaw harness](docs/agent-harnesses.md) — not required to self-host |
+| **Commercial** | [FinTether Enterprise](docs/editions.md) |
+
+### What you run vs. what's in the repo
+
+Self-hosting needs **two programs from this repository** (release binaries or install scripts). The other top-level `fintether-*` crates are libraries and developer tools.
+
+| You install / run | Built from | Ignore for first-time setup |
+|---|---|---|
+| **`fintether-gateway`** | `fintether-server` crate (`src/bin/fintether-gateway.rs`) | Protocol, audit, and test crates (see [developer guide](docs/developer-guide.md)) |
+| **`fintetherd`** | `fintetherd` crate (uses `fintether-agent`, `fintether-runtime`, …) | `fintether-cli` (audit verify and dev ops), `fintether-testkit` / `fintether-integration` (tests) |
+| **Your MCP agent** | Not in this repo | `fintether-agent` is for embedders, not the chat agent you use daily |
+
+### Trust and session flows
+
+Device **pairing** and the ongoing **outbound WebSocket** are separate from **agent OAuth 2.1 + PKCE**. See the [sequence diagram in Concepts](docs/concepts.md#two-trust-paths).
 
 ## Reference
 
