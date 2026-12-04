@@ -176,6 +176,8 @@ Implementation: `fintetherd/src/host_tools.rs`.
 
 The device daemon always enforces allowlist, intent tier, approval UI, and gateway signatures regardless of backend.
 
+`read_root` / `sandbox_root` and workspace path rules limit the file tools and file-transfer interface. They are not an OS sandbox for declared commands or workspace programs, which run with the daemon's OS account unless a backend such as `finsafe` confines them. For workspace execution, `inspect_device_workspace` reports the caller's effective access (gateway grant, device policy, task consent, backend), and refused calls include a `denial` layer and reason. See [workspace-execution.md](workspace-execution.md#effective-access-and-denied-operations).
+
 ## Declared tools (`tools.toml`)
 
 Place `tools.toml` in the daemon data directory (mode **0600**, owner-only). Hot-reload matches `policy.json` (debounce, content hash, editor temp+rename safe). Each tool declares `name`, `description`, `kind` (`command` or `mcp_stdio`), `intent`, optional `long_running`, argv template (`{{field}}` placeholders validated against `input_schema`), env allowlist, timeout, output cap, and concurrency limit. Include a literal `--` in `args_template` before user-controlled segments when needed to block flag injection.

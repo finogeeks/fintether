@@ -43,6 +43,50 @@ Removing consent, changing the policy, expiry, gateway authorization lease expir
 
 Execution uses the daemon's OS account. Arbitrary programs can access other files, credentials and networks available to that account. Workspace path validation protects the file-transfer interface; it is not an OS sandbox for programs. This implementation does not wire Standard execution to FinShield. Select a dedicated OS account/device when that is the intended boundary. Existing per-operation file-tool approval behavior is unchanged; these new scopes and task consent do not reinterpret legacy write permissions.
 
+## Effective access and denied operations
+
+Three layers must all allow a workspace operation, in this order. Each one enforces its own decision on the execution path; nothing here is a permission editor.
+
+| Layer (`denial.layer`) | Where it is enforced | What it checks |
+| --- | --- | --- |
+| `gateway_grant` | Gateway, before dispatch and again after the device replies | The caller's live OAuth grant: owner, client, grant, the device in the grant, and the scope the operation needs |
+| `device_policy` / `device_binding` | Device, which reads the policy file again on every call | The local environment policy is present, private and valid; allowed recipes; the workspace or execution belongs to the exact calling binding |
+| `device_task_consent` | Device, run admission only | A matching owner task-consent entry: binding, workspace, environment, expiry, and maximum timeout |
+
+`inspect_device_workspace` returns `effective_access` for the calling client on the named device, computed when the call runs:
+
+- `binding`: the caller's own `device_id`, `client_id` and `grant_id`. `gateway_grant` adds the owner subject, the grant's `scopes`, `access_token_exp` (Unix seconds) and `state: "active"`. The gateway adds this section only after its recheck following the device reply succeeds. A revoked or expired grant returns `authorization_ended` instead, so a stale grant is never shown as effective access.
+- `device_policy`: allowed recipes and `allow_account_permissions` from the policy file the next admission will read.
+- `task_consent.state`: `active`, `expired`, `missing` or `binding_mismatch`, with the refusal code the next run would get (`denial_code`) and the latest expiry configured for this binding. It is computed by the same matcher that admits runs. A run can still be refused for a specific environment or timeout while the state is `active`.
+- `execution_backend: "builtin"` and `protection: "os_account_permissions"`. Standard workspace execution is not wired to FinShield.
+- `directory_limits.applies_to: "file_interface"` and `os_execution_boundary: false`. Workspace path rules limit what the content, manifest and artifact interface reads and writes. They do not confine the programs you run: those run with the daemon's OS account and can reach whatever that account can.
+- `enforcement`: policy is read on every call; running work is rechecked every 1000 ms; gateway leases last `gateway_lease_ms`.
+
+The view is valid as of `checked_at`. Revocation, consent expiry and policy changes take effect on the next call, and stop admitted work within the bounds above.
+
+Refused environment and workspace calls keep their existing `error_code` and add a `denial` object `{layer, reason}`. This object is derived only from the code that the enforcing layer returned:
+
+| `error_code` | `denial.layer` | `denial.reason` |
+| --- | --- | --- |
+| `grant_denied` | `gateway_grant` | `missing_scope` (with `required_scope`), or `binding_mismatch` when the device is not the one in the grant |
+| `authorization_ended` | `gateway_grant` | `grant_revoked_or_expired` |
+| `environment_policy_denied` | `device_policy` | `local_policy_unavailable` |
+| `environment_denied` | `device_policy` | `local_deny` (recipe not allowed locally) |
+| `workspace_denied`, `execution_denied`, `preparation_denied` | `device_binding` | `binding_mismatch` (also used for unknown IDs, so the response cannot be used to probe whether another principal's resources exist) |
+| `workspace_execution_approval_required` | `device_task_consent` | `task_consent_missing` |
+| `workspace_execution_consent_expired` | `device_task_consent` | `task_consent_expired` |
+| `workspace_execution_consent_binding_mismatch` | `device_task_consent` | `binding_mismatch`: consent for this workspace names the same owner and device but another client or grant, for example after re-authorization. The other values are not returned |
+| `workspace_execution_environment_not_consented` | `device_task_consent` | `environment_not_consented` |
+| `workspace_execution_timeout_exceeds_consent` | `device_task_consent` | `timeout_exceeds_consent` |
+
+The last four codes are new. Before this change all of these cases returned `workspace_execution_approval_required`. Consent entries for other owners or devices are never reported; a caller only sees `task_consent_missing`.
+
+### Presets
+
+**Read-only inspection.** Grant only `workspace:read` (plus `environment:read` for discovery), and add no `workspace_execution.authorizations` entry for the binding. The caller can inspect, read content and poll its own executions. Uploads are refused with `missing_scope` and runs with `missing_scope` or `task_consent_missing`. Limitation: "read-only" describes this interface only. Content already downloaded cannot be revoked, and it does not limit any other access the caller has.
+
+**Bounded task.** Grant `workspace:read`, `workspace:write` and `workspace:execute`, then add one consent entry with the exact binding, one workspace, only the environment IDs needed, a short `expires_at` and a small `max_timeout_seconds` (see the policy example above). Limitations: within that interval, any revision of the workspace can run any number of times. Programs run with the daemon's OS account (`os_account_permissions`), which is not a hardened sandbox. Use a dedicated OS account or device when that account must be the boundary.
+
 ## One common MCP development loop
 
 All tools use the authenticated gateway `/mcp` endpoint, normal initialization and `tools/call`. New devices advertise `workspace_execution_v1`; gateways refuse workspace requests to older devices. The existing signed owner-channel RPC carries the additive typed operations. There is one coordinated socket reader/writer.
