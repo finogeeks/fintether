@@ -80,6 +80,18 @@ Omnara emphasized the original environment and phone control in its [February 20
 
 This indicates active supply and a risk of platforms absorbing basic features. Outbound connections, self-hosting, multiple agents and mobile approvals are insufficient differentiators on their own. FinTether needs to demonstrate simpler setup, greater reliability or clearer execution permissions in a specific workflow.
 
+**Clarification (2026-12-04).** The statement above is a messaging warning, not a finding that these products solve the same problem. FinTether overlaps with [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) on one user story: working with files and tools on a stationary machine while away from it, over outbound-only connections. If FinTether is described only as "keep working on your home machine from your phone", that user story is already covered for Claude subscribers without a gateway, domain or TLS certificate. Beyond that story, the two products do different jobs:
+
+| Dimension | Claude Code Remote Control | FinTether |
+| --- | --- | --- |
+| Core job | A web or mobile window into a Claude Code session running on your machine | Lets an agent running elsewhere call a bounded set of tools on an enrolled machine over MCP |
+| Where the agent runs | On the local machine; the phone or browser sends input and shows output | Anywhere: a cloud agent, another computer or a custom harness, while tools run on the device |
+| Agent and model | Claude Code on a Pro, Max, Ultra, Team or Enterprise plan; API keys, Bedrock and other providers are not supported | Any agent that speaks MCP over HTTPS with OAuth (for example Cursor, Codex or a custom harness); model-independent |
+| Relay and control plane | Traffic goes through the Anthropic API | A gateway the owner runs (Apache-2.0), with the owner's own TLS certificate and sign-in |
+| Governance | Claude Code permission modes; Team and Enterprise admin settings; optional Trusted Devices | Per-agent, per-device OAuth grants listing exact tools; folder limits and device policy; browser approval for every write; hash-chained audit logs on gateway and device; optional FinShield OS-level confinement |
+
+Claude projects can also hand a thread to your own computer through Remote Control, but the agent doing the work is still Claude Code running there. Positioning should lead with FinTether's job: any MCP agent, wherever it runs, reaching a private machine through a self-hosted gateway, with per-agent tool grants, approval for writes and a tamper-evident record. Mobile access is a consequence of that design, not the pitch. Source checked: the Remote Control documentation linked above, read on 2026-12-04; not installed or tested.
+
 ### 2.6 Public discussions do not establish a paying market
 
 Some users keep assembling their own tools; others find SSH, official remote control or cloud sessions sufficient. Open-source projects and launch posts show people working on a problem, not stable renewals. Validate task frequency, failure cost, the payer and acceptable operating burden separately. This report does not derive market size, customer proportions or revenue forecasts from post counts.
@@ -241,7 +253,7 @@ The comparison below uses public descriptions. It is not an installation test, p
 
 | Product or approach | Public positioning and overlap | Implication for FinTether | Verification scope |
 | --- | --- | --- | --- |
-| [Claude Remote Control](https://code.claude.com/docs/en/remote-control) | Native remote control of local sessions, retaining local MCP servers, tools and configuration; outbound connections. | Mobile handoff and no inbound ports are insufficient differentiators on their own. | Official documentation checked. Historical reports do not establish current failure rates. |
+| [Claude Remote Control](https://code.claude.com/docs/en/remote-control) | Native remote control of local sessions, retaining local MCP servers, tools and configuration; outbound connections. | Overlaps on the "away from the desk" user story only, so mobile handoff and no inbound ports are insufficient differentiators on their own. It does not let a different agent or model call tools on the machine; see the [2.5 clarification](#25-basic-connectivity-and-mobile-remote-control-already-have-alternatives). | Official documentation checked (again on 2026-12-04). Historical reports do not establish current failure rates. |
 | [HAPI](https://github.com/tiann/hapi) | Multiple agents through mobile, web and native clients, approvals, terminals and an end-to-end encrypted relay. | Open-source options already cover multiple agents, self-hosting and mobile approvals. | Repository and feature descriptions checked; not installed or tested. |
 | [Happy](https://github.com/slopus/happy) | Multi-agent orchestration and remote access using existing subscriptions. | Earlier reliability feedback is an opportunity lead, not a current performance assessment. | Repository descriptions from both research rounds; not tested. |
 | [Omnara](https://github.com/omnara-ai/omnara) | Durable cloud agents with multiple connected device daemons and self-hosting; the October HN post explicitly describes this architecture. | Direct overlap is substantial; it should not be treated merely as a mobile coding app. | Repository and February/October HN posts checked; not tested. |
