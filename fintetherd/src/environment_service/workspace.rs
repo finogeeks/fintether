@@ -184,6 +184,92 @@ fn sha(bytes: &[u8]) -> String {
 fn profile_id(profile: &Profile, binding: &Binding, workspace: &str) -> String {
     digest(&("workspace-profile-v1", profile, binding, workspace))
 }
+pub(super) const CONSENT_MISSING: &str = "workspace_execution_approval_required";
+pub(super) const CONSENT_EXPIRED: &str = "workspace_execution_consent_expired";
+pub(super) const CONSENT_BINDING_MISMATCH: &str = "workspace_execution_consent_binding_mismatch";
+pub(super) const CONSENT_ENVIRONMENT: &str = "workspace_execution_environment_not_consented";
+pub(super) const CONSENT_TIMEOUT: &str = "workspace_execution_timeout_exceeds_consent";
+/// The only task-consent matcher. Run admission and inspection both use it, so
+/// the displayed consent state is the state that admission enforces. Entries
+/// for other owners or devices are never reported.
+fn task_consent<'a>(
+    p: &'a Policy,
+    binding: &Binding,
+    workspace: &str,
+    run: Option<(&str, u64)>,
+    now: i64,
+) -> std::result::Result<&'a Authorization, &'static str> {
+    let entries: Vec<&Authorization> = p
+        .workspace_execution
+        .iter()
+        .flat_map(|e| &e.authorizations)
+        .filter(|a| a.workspace_id == workspace)
+        .collect();
+    let own: Vec<_> = entries.iter().filter(|a| a.binding == *binding).collect();
+    if own.is_empty() {
+        let same_owner_device = entries
+            .iter()
+            .any(|a| a.binding.owner == binding.owner && a.binding.device_id == binding.device_id);
+        return Err(if same_owner_device {
+            CONSENT_BINDING_MISMATCH
+        } else {
+            CONSENT_MISSING
+        });
+    }
+    let live: Vec<_> = own.into_iter().filter(|a| a.expires_at > now).collect();
+    if live.is_empty() {
+        return Err(CONSENT_EXPIRED);
+    }
+    let Some((environment, timeout)) = run else {
+        return Ok(live[0]);
+    };
+    let listed: Vec<_> = live
+        .into_iter()
+        .filter(|a| a.environment_ids.iter().any(|e| e == environment))
+        .collect();
+    if listed.is_empty() {
+        return Err(CONSENT_ENVIRONMENT);
+    }
+    listed
+        .into_iter()
+        .find(|a| timeout <= a.max_timeout_seconds)
+        .copied()
+        .ok_or(CONSENT_TIMEOUT)
+}
+/// Caller-own effective access at this instant. Read from the policy that the
+/// next admission will also read; it grants nothing by being displayed.
+fn effective_access(p: &Policy, binding: &Binding, workspace: &str, now: i64) -> Value {
+    let consent = match task_consent(p, binding, workspace, None, now) {
+        Ok(_) => json!({"state":"active","denial_code":null}),
+        Err(code) => json!({"state":match code {
+            CONSENT_EXPIRED => "expired",
+            CONSENT_BINDING_MISMATCH => "binding_mismatch",
+            _ => "missing",
+        },"denial_code":code}),
+    };
+    let expires_at = p
+        .workspace_execution
+        .iter()
+        .flat_map(|e| &e.authorizations)
+        .filter(|a| a.binding == *binding && a.workspace_id == workspace)
+        .map(|a| a.expires_at)
+        .max();
+    json!({
+        "checked_at": now,
+        "binding": {"device_id": binding.device_id, "client_id": binding.client_id, "grant_id": binding.grant_id},
+        "device_policy": {"state": "loaded", "allowed_recipes": p.allowed_recipes, "allow_account_permissions": p.allow_account_permissions},
+        "task_consent": {"state": consent["state"], "denial_code": consent["denial_code"], "latest_expires_at": expires_at},
+        "execution_backend": "builtin",
+        "protection": "os_account_permissions",
+        "directory_limits": {
+            "applies_to": "file_interface",
+            "os_execution_boundary": false,
+            "paths": "workspace-relative manifest, content and artifact paths; traversal, aliases and links refused",
+            "programs": "run with the daemon OS account; they can reach any file, credential or network that account can"
+        },
+        "enforcement": {"device_policy_read": "every_call", "running_work_check_ms": 1000, "gateway_lease_ms": wire::LEASE_MS}
+    })
+}
 impl Service {
     fn workspace_root(&self, binding: &Binding, id: &str) -> Result<PathBuf> {
         self.workspace(binding, id)?;
@@ -236,9 +322,10 @@ impl Service {
             Op::Inspect { workspace_id } => {
                 let head = load_head(&root)?;
                 let profiles:Vec<Value>=p.workspace_execution.as_ref().map(|p|p.profiles.iter().map(|pr|json!({"profile_id":pr.profile_id,"environment_id":profile_id(pr,&call.binding,workspace_id),"description":pr.description,"actions":pr.actions.iter().map(|a|a.name.as_str()).collect::<Vec<_>>() })).collect()).unwrap_or_default();
-                let authorized:Vec<Value>=p.workspace_execution.as_ref().map(|p|p.authorizations.iter().filter(|a|a.binding==call.binding&&a.workspace_id==*workspace_id&&a.expires_at>now_ms()).map(|a|json!({"environment_ids":a.environment_ids,"expires_at":a.expires_at,"max_timeout_seconds":a.max_timeout_seconds})).collect()).unwrap_or_default();
+                let now = now_ms();
+                let authorized:Vec<Value>=p.workspace_execution.as_ref().map(|p|p.authorizations.iter().filter(|a|a.binding==call.binding&&a.workspace_id==*workspace_id&&a.expires_at>now).map(|a|json!({"environment_ids":a.environment_ids,"expires_at":a.expires_at,"max_timeout_seconds":a.max_timeout_seconds})).collect()).unwrap_or_default();
                 Ok(
-                    json!({"workspace_id":workspace_id,"head":head.as_ref().map(public_revision),"profiles":profiles,"execution_authorizations":authorized,"capability":api::CAPABILITY,"protection":super::ACCOUNT_PERMISSIONS_MODE,"isolation":super::isolation_report(),"limits":{"chunk_bytes":api::CHUNK_BYTES,"content_bytes":api::MAX_CONTENT_BYTES,"workspace_blob_bytes":MAX_STORAGE,"revisions":MAX_REVISIONS,"log_bytes_per_stream":LOG_LIMIT}}),
+                    json!({"workspace_id":workspace_id,"head":head.as_ref().map(public_revision),"profiles":profiles,"execution_authorizations":authorized,"effective_access":effective_access(p,&call.binding,workspace_id,now),"capability":api::CAPABILITY,"protection":super::ACCOUNT_PERMISSIONS_MODE,"isolation":super::isolation_report(),"limits":{"chunk_bytes":api::CHUNK_BYTES,"content_bytes":api::MAX_CONTENT_BYTES,"workspace_blob_bytes":MAX_STORAGE,"revisions":MAX_REVISIONS,"log_bytes_per_stream":LOG_LIMIT}}),
                 )
             }
             Op::PutContent {
