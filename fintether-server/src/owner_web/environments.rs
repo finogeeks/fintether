@@ -70,6 +70,45 @@ pub(super) async fn dispatch(
     name: &str,
     args: Value,
 ) -> Result<Value, &'static str> {
+    let poll = (name == "get_workspace_execution").then(|| args.clone());
+    let result = forward(app, context, access, request_id, name, args).await;
+    match (poll, result) {
+        (Some(args), Err(code)) => unknown_execution(&args, code, app.clock.now_ms()),
+        (_, result) => result,
+    }
+}
+/// Device records are the only source of execution progress. These codes are
+/// produced only after grant and live-authority admission, when the gateway
+/// cannot obtain a device observation; report that gap rather than a failure.
+fn unknown_execution(args: &Value, code: &'static str, now: i64) -> Result<Value, &'static str> {
+    if !matches!(
+        code,
+        "environment_device_unavailable" | "device_unavailable" | "device_busy" | "timed_out"
+    ) {
+        return Err(code);
+    }
+    Ok(json!({
+        "execution_id": args["execution_id"],
+        "workspace_id": args["workspace_id"],
+        "device_id": args["device_id"],
+        "state": "unknown",
+        "reason": code,
+        "liveness": "unknown",
+        "observed_at": now,
+        "observed_by": "gateway",
+        "external_effects": "uncertain",
+        "automatic_retry": false,
+        "diagnostic": "The gateway has no current device observation. Device disconnection requests cancellation of active work. Poll this execution again after the device reconnects; do not start new work to recover it."
+    }))
+}
+async fn forward(
+    app: &OwnerApp,
+    context: &crate::pairing_store::McpAuthorization,
+    access: &str,
+    request_id: &str,
+    name: &str,
+    args: Value,
+) -> Result<Value, &'static str> {
     let mut args = args
         .as_object()
         .cloned()
@@ -179,4 +218,34 @@ pub(super) fn payload(call: &Call) -> EnvelopePayload {
         result: None,
         error: None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unreachable_device_poll_reports_unknown_state_not_failure() {
+        let args = json!({"device_id":"d","workspace_id":"w","execution_id":"e"});
+        for code in [
+            "environment_device_unavailable",
+            "device_unavailable",
+            "device_busy",
+            "timed_out",
+        ] {
+            let v = unknown_execution(&args, code, 7).unwrap();
+            assert_eq!(v["state"], "unknown");
+            assert_eq!(v["reason"], code);
+            assert_eq!(v["execution_id"], "e");
+            assert_eq!(v["observed_by"], "gateway");
+            assert_eq!(v["automatic_retry"], false);
+            assert!(v.get("error_code").is_none());
+        }
+        for code in [
+            "grant_denied",
+            "authorization_ended",
+            "invalid_environment_arguments",
+        ] {
+            assert_eq!(unknown_execution(&args, code, 7), Err(code));
+        }
+    }
 }
