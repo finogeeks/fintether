@@ -71,8 +71,8 @@ Refused environment and workspace calls keep their existing `error_code` and add
 | `grant_denied` | `gateway_grant` | `missing_scope` (with `required_scope`), or `binding_mismatch` when the device is not the one in the grant |
 | `authorization_ended` | `gateway_grant` | `grant_revoked_or_expired` |
 | `environment_policy_denied` | `device_policy` | `local_policy_unavailable` |
-| `environment_denied` | `device_policy` | `local_deny` (recipe not allowed locally) |
-| `workspace_denied`, `execution_denied`, `preparation_denied` | `device_binding` | `binding_mismatch` (also used for unknown IDs, so the response cannot be used to probe whether another principal's resources exist) |
+| `environment_denied` | `device_policy` | `recipe_or_plan_rejected`: the recipe is not allowed, or the saved plan does not match this workspace or binding. The response does not say which |
+| `workspace_denied`, `execution_denied`, `preparation_denied` | `device_binding` | `not_found_or_binding_mismatch`: a missing record and another binding share this code, so the response cannot be used to probe whether another principal's resources exist |
 | `workspace_execution_approval_required` | `device_task_consent` | `task_consent_missing` |
 | `workspace_execution_consent_expired` | `device_task_consent` | `task_consent_expired` |
 | `workspace_execution_consent_binding_mismatch` | `device_task_consent` | `binding_mismatch`: consent for this workspace names the same owner and device but another client or grant, for example after re-authorization. The other values are not returned |

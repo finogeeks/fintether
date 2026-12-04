@@ -215,9 +215,13 @@ pub(super) fn denial(code: &str, gateway: Option<(&str, &str)>) -> Option<Value>
         ("grant_denied", None) => ("gateway_grant", "grant_denied"),
         ("authorization_ended", _) => ("gateway_grant", "grant_revoked_or_expired"),
         ("environment_policy_denied", _) => ("device_policy", "local_policy_unavailable"),
-        ("environment_denied", _) => ("device_policy", "local_deny"),
+        // One device code covers a recipe that is not allowed and a saved plan
+        // that does not match this workspace or binding. Do not claim which.
+        ("environment_denied", _) => ("device_policy", "recipe_or_plan_rejected"),
+        // Missing records and a foreign binding share one device code so a
+        // caller cannot probe whether another principal's resource exists.
         ("workspace_denied" | "execution_denied" | "preparation_denied", _) => {
-            ("device_binding", "binding_mismatch")
+            ("device_binding", "not_found_or_binding_mismatch")
         }
         (c::MISSING, _) => ("device_task_consent", "task_consent_missing"),
         (c::EXPIRED, _) => ("device_task_consent", "task_consent_expired"),
@@ -278,7 +282,12 @@ mod denial_tests {
                 "gateway_grant",
                 "grant_revoked_or_expired",
             ),
-            ("environment_denied", None, "device_policy", "local_deny"),
+            (
+                "environment_denied",
+                None,
+                "device_policy",
+                "recipe_or_plan_rejected",
+            ),
             (
                 "environment_policy_denied",
                 None,
@@ -289,7 +298,19 @@ mod denial_tests {
                 "workspace_denied",
                 None,
                 "device_binding",
-                "binding_mismatch",
+                "not_found_or_binding_mismatch",
+            ),
+            (
+                "execution_denied",
+                None,
+                "device_binding",
+                "not_found_or_binding_mismatch",
+            ),
+            (
+                "preparation_denied",
+                None,
+                "device_binding",
+                "not_found_or_binding_mismatch",
             ),
             (
                 consent::MISSING,
