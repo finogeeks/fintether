@@ -94,7 +94,7 @@ The Standard signed owner transport (`fintetherd pair`, `bootstrap-proof`, `conn
 - Select with `--execution-backend` and/or `FINTETHER_EXECUTION_BACKEND` (exact names; flag and env must agree when both are set).
 - FinShield: `FINSAFE_BIN` / `--finsafe-bin`, wrapper dir `FINSAFE_POLICY_DIR` / `--finsafe-policy-dir` (default `<data-dir>/finsafe-policies`).
 - `pair --execution-backend finsafe` runs the same CLI probe as **preflight only** (nothing persisted).
-- `--environment-policy` with `finsafe` is **unsupported** and refuses startup.
+- `--environment-policy` with `finsafe` is **unsupported** and refuses startup. Guarded workspace execution (`"isolation_mode": "finsafe"` in the environment policy) is likewise refused; see [workspace execution isolation modes](design/2026-12-04_workspace-execution-isolation-modes.md).
 
 **Fail-closed refusals** (message `owner execution backend unavailable; no fallback`; configured secret values are not echoed):
 

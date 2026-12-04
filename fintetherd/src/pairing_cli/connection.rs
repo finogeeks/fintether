@@ -244,6 +244,14 @@ async fn inner(
     let environments = environment_policy
         .map(|p| crate::environment_service::Service::open(&dir, p))
         .transpose()?;
+    if environments.is_some() {
+        eprintln!("{}", crate::environment_service::ISOLATION_BANNER);
+        audit_event(
+            &dir,
+            "workspace_isolation",
+            crate::environment_service::isolation_report(),
+        )?;
+    }
     let ipc = super::bootstrap_ipc::Service::start(&dir, &key.signing, &pins)?;
     let mut retries = 0u32;
     loop {
