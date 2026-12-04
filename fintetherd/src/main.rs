@@ -120,7 +120,13 @@ async fn main() -> anyhow::Result<()> {
     }
     // Dispatch before legacy logging/token/config handling. Do not let generic
     // argument errors echo a mistakenly supplied secret positional value.
-    if matches!(std::env::args_os().nth(1).as_deref(), Some(value) if value=="pair" || value=="connect" || value=="bootstrap-proof")
+    if matches!(
+        std::env::args_os().nth(1).as_deref(),
+        Some(value) if value == "pair"
+            || value == "connect"
+            || value == "bootstrap-proof"
+            || value == "diagnose"
+    )
     {
         #[cfg(unix)]
         let sub = std::env::args_os().nth(1).unwrap_or_default();
@@ -153,6 +159,9 @@ async fn main() -> anyhow::Result<()> {
                 == Some(std::ffi::OsStr::new("bootstrap-proof"))
             {
                 return pairing_cli::bootstrap_proof(rest).await;
+            }
+            if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("diagnose")) {
+                return pairing_cli::diagnose(rest).await;
             }
             return pairing_cli::run(rest).await;
         }

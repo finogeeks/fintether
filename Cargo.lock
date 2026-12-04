@@ -869,6 +869,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "fintether-diagnostics"
+version = "0.1.1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "ulid",
+]
+
+[[package]]
 name = "fintether-integration"
 version = "0.1.1"
 dependencies = [
@@ -949,6 +958,7 @@ dependencies = [
  "ed25519-dalek",
  "fintether-agent",
  "fintether-audit",
+ "fintether-diagnostics",
  "fintether-protocol",
  "fintether-runtime",
  "fintether-testkit",
@@ -1028,6 +1038,7 @@ dependencies = [
  "ed25519-dalek",
  "fintether-agent",
  "fintether-audit",
+ "fintether-diagnostics",
  "fintether-protocol",
  "fintether-runtime",
  "fintether-testkit",

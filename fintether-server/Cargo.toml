@@ -24,6 +24,7 @@ base64.workspace = true
 clap.workspace = true
 ed25519-dalek.workspace = true
 fintether-protocol.workspace = true
+fintether-diagnostics.workspace = true
 fintether-audit.workspace = true
 rustls.workspace = true
 webpki-roots.workspace = true
