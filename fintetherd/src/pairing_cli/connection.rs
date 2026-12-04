@@ -447,6 +447,9 @@ async fn connect_once(
                     .as_mut()
                     .map(|r| r.reconnect_pauses())
                     .unwrap_or_default(),
+                workspace_roots: reader
+                    .as_ref()
+                    .map(read::Reader::workspace_roots_for_hello),
             }),
         ),
         key,

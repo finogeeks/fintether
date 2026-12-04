@@ -445,14 +445,28 @@ impl OwnerApp {
                 };
                 let mut body=format!("<h1>Authorize this client?</h1><p><strong>{}</strong> · {} · {}</p><p>{}. Grant intent does not authorize this request automatically. Select exactly one owned device and explicit tools. Tools and roots remain device-limited. File writes require separate owner approval. Managed environments use environment:read for discovery/status and environment:prepare for installation and verification under the device policy; verification can execute third-party package code. Dynamic task work uses workspace:read for content/results, workspace:write for new code revisions, and workspace:execute for running/cancelling code. Execution additionally requires explicit device-owner consent binding the workspace, environments and expiry; this consent covers changing task code and runs with the daemon OS account permissions.</p><p id=\"first-task-visibility\">Before you approve, confirm three things. The device list is the only machine this grant can call (name and id). The shared folders are the read and write directories from <code>fintetherd connect</code> on that device; a current device build prints a line that starts with \"shared read directory\". This page does not receive those paths, and it does not grant every file on the machine. Type only the tool names this client may call. The first fixture read needs <code>fs_read</code> only. Leave write tools out. Approving here does not approve a file write.</p><form method=\"post\" action=\"/oauth/consent\">{}{}<label>Device <select name=\"device_id\"><option value=\"\">Choose one device</option>",escape(&host),escape(&pending.client.client_name),escape(&pending.client.client_id),identity,hidden("csrf",&session.csrf),hidden("request_id",&pending.request_id));
                 for device in devices {
+                    let roots = self
+                        .live_device_context
+                        .lock()
+                        .get(&device.device_id)
+                        .cloned();
+                    let root_hint = roots
+                        .as_ref()
+                        .map(|r| {
+                            format!(
+                                " · live read {}",
+                                escape(&r.read_root)
+                            )
+                        })
+                        .unwrap_or_default();
                     body.push_str(&format!(
-                        "<option value=\"{}\">{} · {}</option>",
+                        "<option value=\"{}\">{} · {}{root_hint}</option>",
                         escape(&device.device_id),
                         escape(&device.display_name),
                         escape(&device.device_id)
                     ));
                 }
-                body.push_str("</select></label><label>Explicit tool names <input name=\"scope\" maxlength=\"2048\"></label><button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button><button type=\"submit\" name=\"decision\" value=\"approve\">Approve selected device and tools</button></form><p>If password verification is older than15 minutes, re-authenticate from Account and restart this authorization request.</p>");
+                body.push_str("</select></label><label>Explicit tool names <input name=\"scope\" maxlength=\"2048\"></label><button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button><button type=\"submit\" name=\"decision\" value=\"approve\">Approve selected device and tools</button></form><p>Options show live read directories only while that device is connected; an offline device stays listed by id but has no live directory on this page.</p><p>If password verification is older than15 minutes, re-authenticate from Account and restart this authorization request.</p>");
                 let redirect_uri = pending.redirect_uri.clone();
                 Ok(html_allowing_redirect(200, &body, Some(&redirect_uri)))
             }

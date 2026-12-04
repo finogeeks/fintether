@@ -20,7 +20,10 @@ pub use auth::{
 pub use enroll::{DeviceListEntry, DeviceRenameRequest, EnrollRequest, EnrollResponse};
 pub use envelope::{Envelope, SignablePayload, PROTOCOL_VERSION};
 pub use error::{ErrorCode, ProtocolError};
-pub use hello::{DeviceHello, DeviceWelcome, GatewayHello, GatewayWelcome, WS_CLOSE_KEY_COPIED};
+pub use hello::{
+    DeviceHello, DeviceWelcome, DeviceWorkspaceRoots, GatewayHello, GatewayWelcome,
+    WS_CLOSE_KEY_COPIED,
+};
 pub use keys::{device_id_from_public, fingerprint_public_key, verify_signature};
 pub use session_policy::{
     WS_CLOSE_DAEMON_VERSION_UNSUPPORTED, WS_CLOSE_DEVICE_REVOKED, WS_CLOSE_DEVICE_UNPAIRED,

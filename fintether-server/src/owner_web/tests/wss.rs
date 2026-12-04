@@ -240,6 +240,7 @@ impl Fixture {
                     tools: vec![],
                     policy_version: None,
                     paused_request_ids: vec![],
+            workspace_roots: None,
                 }),
             },
             signature: String::new(),

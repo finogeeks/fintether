@@ -70,7 +70,7 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Response<String> {
 }
 
 fn initialize_result(protocol_version: &str) -> Value {
-    json!({"protocolVersion":protocol_version,"capabilities":{"tools":{}},"serverInfo":{"name":"fintether-standard","version":env!("CARGO_PKG_VERSION")},"instructions":"Rooted file operations and explicitly configured managed environments on signed devices. Environment preparation requires environment:prepare scope and local recipe policy; discovery/status requires environment:read. Preparation returns a job ID for polling/cancellation. workspace:read/write/execute scopes support content upload, immutable revisions, asynchronous registered actions, diagnostic logs and artifact retrieval. Dynamic code execution additionally requires explicit local owner task consent; poll execution IDs and retrieve content by digest. Prompt policy returns a durable owner approval link. Exact signed prompted-read continuation and own result polling are supported; configured fs_write requires an explicit matching scope and single-use owner approval; cancel_task cancels only its own live pending approval, not executing or terminal work."})
+    json!({"protocolVersion":protocol_version,"capabilities":{"tools":{}},"serverInfo":{"name":"fintether-standard","version":env!("CARGO_PKG_VERSION")},"instructions":"Rooted file operations on signed devices. Use list_devices before file work for device_id, display_name, online state, and live read/write directories. fs_read returns content_sha256 as the content-version guarantee; mtime_unix_ms is metadata only. fs_write may include expected_content_sha256 to refuse stale overwrites. Tool results are returned to the MCP client and may reach the agent model. Offline or wrong device_id calls fail; the gateway never switches devices. Environment preparation requires environment:prepare scope and environment:read. workspace:read/write/execute support revisions and task execution with separate owner consent. Prompt policy returns a durable owner approval link. configured fs_write requires explicit scope and single-use owner approval; cancel_task cancels only its own live pending approval."})
 }
 pub(super) async fn respond(
     app: &OwnerApp,
@@ -179,8 +179,18 @@ pub(super) async fn respond(
                         return rpc_error(id, -32602, "unsupported_tool_intent");
                     }
                 }
+                if a.device_id != context.device().device_id {
+                    let body = tool_error("grant_denied");
+                    return response(
+                        StatusCode::OK,
+                        &json!({"jsonrpc":"2.0","id":id,"result":body}).to_string(),
+                        "application/json",
+                    );
+                }
+                let tool_name = a.tool.clone();
                 let result =
                     super::signed_read::dispatch(app, &context, access, request_id, a).await;
+                let device = context.device();
                 let body = match result {
                     Ok(r) if r.approval.is_some() => {
                         let a = r.approval.unwrap();
@@ -188,7 +198,14 @@ pub(super) async fn respond(
                     }
                     Ok(r) => match r.result {
                         Some(v) => {
-                            json!({"content":[{"type":"text","text":v.to_string()}],"isError":false})
+                            let text = super::target_provenance::enrich_tool_result(
+                                app,
+                                &device,
+                                &tool_name,
+                                v,
+                            )
+                            .to_string();
+                            json!({"content":[{"type":"text","text":text}],"isError":false})
                         }
                         None => tool_error(r.error_code.as_deref().unwrap_or("read_refused")),
                     },
@@ -286,7 +303,9 @@ pub(super) async fn respond(
                 return rpc_error(id, -32602, "invalid_tool_arguments");
             }
             let device = context.device();
-            let devices = json!([{"device_id":device.device_id,"display_name":device.display_name,"platform":device.platform,"online":app.live_devices.lock().contains(&device.device_id),"callable":app.read_channels.lock().contains_key(&device.device_id)||app.environment_channels.lock().contains_key(&device.device_id),"environment_preparation_available":app.environment_channels.lock().contains_key(&device.device_id),"enrolled_at_ms":device.enrolled_at}]);
+            let devices = json!([super::target_provenance::enrich_list_device(
+                app, device
+            )]);
             json!({"content":[{"type":"text","text":devices.to_string()}],"isError":false})
         }
         "tools/list" => return rpc_error(id, -32602, "invalid_params"),

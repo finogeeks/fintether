@@ -9,7 +9,9 @@ use std::{collections::HashSet, path::PathBuf};
 
 fn classify_tool_error(err: &anyhow::Error) -> &'static str {
     let s = err.to_string().to_ascii_lowercase();
-    if s.contains("symlink") || s.contains("hardlink") || s.contains("escape") {
+    if s.contains("content_stale") {
+        "content_stale"
+    } else if s.contains("symlink") || s.contains("hardlink") || s.contains("escape") {
         "path_refused"
     } else if s.contains("denied") || s.contains("finsafe") || s.contains("policy") {
         "policy_denied"
@@ -20,6 +22,20 @@ fn classify_tool_error(err: &anyhow::Error) -> &'static str {
     } else {
         "tool_failed"
     }
+}
+
+fn directory_root_id(root: &crate::safe_fs::RootDir) -> String {
+    #[cfg(unix)]
+    {
+        if let Ok((dev, ino)) = root.identity() {
+            return format!("unix-devino:{dev:x}:{ino:x}");
+        }
+    }
+  let path = root.path().to_string_lossy();
+    format!(
+        "path-sha256:{}",
+        hex::encode(sha2::Sha256::digest(path.as_bytes()))
+    )
 }
 
 // Result data only, scoped to one authenticated connection. Never execution authority.
@@ -431,6 +447,25 @@ impl Reader {
         }
         Ok(tools)
     }
+    pub(super) fn workspace_roots_for_hello(&self) -> fintether_protocol::DeviceWorkspaceRoots {
+        let read_root = self.provider.read_root.path().display().to_string();
+        let read_root_id = directory_root_id(&self.provider.read_root);
+        let (write_root, write_root_id) = if self.write_enabled {
+            (
+                Some(self.provider.sandbox_root.path().display().to_string()),
+                Some(directory_root_id(&self.provider.sandbox_root)),
+            )
+        } else {
+            (None, None)
+        };
+        fintether_protocol::DeviceWorkspaceRoots {
+            read_root,
+            read_root_id,
+            write_root,
+            write_root_id,
+        }
+    }
+
     /// Paths the owner configured for this process. Printed before any tool call.
     pub(super) fn shared_directory_notice(&self) -> String {
         let read = self.provider.read_root.path().display();
