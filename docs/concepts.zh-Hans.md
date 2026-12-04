@@ -24,7 +24,7 @@
 | **网关**（Gateway） | 位于中间、属于你自己的一台小服务器。它提供所有者页面、为智能体办理登录，并把工具调用转交给设备。 | `fintether-gateway` 程序 |
 | **设备**（Device） | 你希望智能体使用其文件或工具的电脑。 | 运行 `fintetherd` |
 | **fintetherd**（设备守护进程） | 设备上的程序。“守护进程”就是指它在后台一直运行。 | `fintetherd pair`、`fintetherd connect` |
-| **所有者**（Owner） | 就是你。控制网关的唯一一个人。每个网关只有一个所有者密码。 | `/owner` 页面 |
+| **所有者**（Owner） | 就是你。控制网关的唯一一个人。每个网关只有一个所有者密码。你在设置页自己选定它。FinTether 不会发邮件，之后也不会再显示它。 | `/owner` 页面 |
 | **智能体**（Agent） | 调用工具的 AI 程序：Cursor、Codex、Claude、你自己的框架。FinTether 文档中也称为“MCP 客户端”。 | 智能体的 MCP 设置 |
 | **MCP**（Model Context Protocol） | AI 智能体发现和调用工具的通用方式。你的网关提供一个 MCP 地址。 | `https://<你的网关>/mcp` |
 | **fintether-cli** | 给运维和开发者用的辅助工具（例如校验审计日志）。设备上不需要。 | `fintether-cli audit-verify` |

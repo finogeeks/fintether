@@ -78,9 +78,11 @@ Leave it running in this terminal. What the options mean:
 
 ### 3. Choose your owner password
 
-Open **http://127.0.0.1:8790/setup** in a browser on this computer. Choose a password of at least 15 characters. This page works only once.
+Open **http://127.0.0.1:8790/setup** in a browser on this computer. You choose a password of at least 15 characters. FinTether does not generate one, email it, or show it again. This page works only once, then it closes (HTTP 410). This page does not write a password file.
 
-Then open **https://localhost:8788/owner** and sign in. Your browser will warn about the test certificate; continue only for this trial (or import `$FT/tls/ca.pem` into a separate browser profile).
+Then open **https://localhost:8788/owner** and sign in with that same password. Your browser will warn about the test certificate; continue only for this trial (or import `$FT/tls/ca.pem` into a separate browser profile).
+
+**Verify password again** on that page is the same password. It is not a new account and it does not change the password. It refreshes about 15 minutes of freshness for pairing and later approvals.
 
 ### 4. Pair the device
 
@@ -111,7 +113,7 @@ Expect `Owner-authenticated WSS connected`. Leave it running. The **Devices** pa
 
 ### 6. Connect an agent
 
-Pick one: [Cursor](connect-an-agent.md#cursor-desktop-and-cursor-cli), [Codex CLI](connect-an-agent.md#codex-cli), or [any MCP client / curl](connect-an-agent.md#any-other-mcp-client). For the trial, use `https://localhost:8788` as the gateway address and point the agent at your test CA (each section says how).
+Pick one: [Cursor](connect-an-agent.md#cursor-desktop-and-cursor-cli), [Codex CLI](connect-an-agent.md#codex-cli), or [any MCP client / curl](connect-an-agent.md#any-other-mcp-client). For the trial, use `https://localhost:8788` as the gateway address and point the agent at your test CA (each section says how). When the browser asks for a password, it is the owner password from step 3. Sign in at `/owner` before the agent's consent page. Details: [The owner password](connect-an-agent.md#the-owner-password).
 
 ### 7. Ask the agent to work
 
@@ -147,6 +149,6 @@ The most common first-time problems:
 | Device: TLS / certificate error | Private or test certificate | Set `FINTETHER_TLS_CA_FILE` to the CA file on `pair` and `connect` |
 | `fintetherd connect` refuses the policy file | `policy.json` is readable by others | `chmod 600 policy.json` |
 | Agent gets `device_offline` | `fintetherd connect` is not running | Start it again |
-| Approve fails | Your password is more than 15 minutes old | Use **Verify password again** on `/owner`, then retry |
+| Approve fails | Your password check is more than about 15 minutes old | On `/owner`, use **Verify password again** and type the same owner password. That does not create an account or change the password. Then retry |
 
 More: [gateway-setup § Troubleshooting](gateway-setup.md#troubleshooting).

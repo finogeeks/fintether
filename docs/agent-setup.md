@@ -28,7 +28,7 @@ You do **not** need Rust, `cargo`, `rustup`, or Xcode Command Line Tools for thi
 
 ## Order of work
 
-1. **Gateway machine** — DNS (grey-cloud on Cloudflare), TLS PEMs on the server, `install-gateway.sh`, owner setup (human password in browser over SSH tunnel), gateway verification script.
+1. **Gateway machine** — DNS (grey-cloud on Cloudflare), TLS PEMs on the server, `install-gateway.sh`, owner setup (the human chooses a password of at least 15 characters in the browser over an SSH tunnel; FinTether does not generate, email, or redisplay it), gateway verification script.
 2. **Device machine** — `install.sh`, explicit `--data-dir`, policy file, human `fintetherd pair` in a real terminal, `fintetherd connect`, device verification script.
 3. **Agent registration** — [connect-an-agent.md](connect-an-agent.md) (browser OAuth). Optional for “is FinTether working?”; required to attach Cursor/Codex.
 

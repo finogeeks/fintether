@@ -24,11 +24,25 @@ bash scripts/register-oauth-client.sh \
   '<a display name>'
 ```
 
-It asks for your owner password once (not shown, not stored), registers the agent, and prints `client_id` and `redirect_uri`. The client ID is just a unique name in URL form; it does not need to be a real website. The callback address must be the one your agent really uses; the sections below give it for each agent.
+It asks for your owner password once (not shown, not stored by the script), registers the agent, and prints `client_id` and `redirect_uri`. That password is the one you chose at setup, described below. The client ID is just a unique name in URL form; it does not need to be a real website. The callback address must be the one your agent really uses; the sections below give it for each agent.
 
 For a private or test CA, first `export FINTETHER_TLS_CA_FILE=/path/to/ca.pem`.
 
-**Before step 3, sign in at `https://<your-gateway>/owner` in your browser.** The agent's sign-in page only works while you have an owner session.
+## The owner password
+
+You create this password. On the one-time page `http://127.0.0.1:8790/setup`, choose at least 15 characters and confirm. Use an SSH tunnel if the gateway is on another machine. FinTether does not invent a password, email it, or show it again. After you submit, that page closes (HTTP 410).
+
+Use that same password when this script asks, and when the browser asks at `https://<your-gateway>/owner`. Cursor's MCP sign-in opens that page if you are not already signed in.
+
+The normal setup page does not save a password file. A password file exists only if you used the optional terminal steps in [standard-quickstart.md](standard-quickstart.md). Those steps write `$FT/owner-password.txt` (mode 0600). Read that file. Do not paste it into chat.
+
+Sign in at `https://<your-gateway>/owner` before you start the agent's sign-in. The consent page needs that browser session. If the authorization page says **Request refused**, sign in at `/owner`, then start the agent's sign-in again.
+
+On the signed-in owner page, **Verify password again** asks for this same password. It is not a second account and it does not change the password. It refreshes about 15 minutes of freshness. Pairing codes and later approvals need that freshness.
+
+Lost the password? `--owner-reset` sets a new one and revokes every agent grant. It does not look the old password up. See [gateway-setup.md](gateway-setup.md).
+
+Do these in order: choose the owner password at setup, sign in at `/owner`, pair the device, register the agent, start MCP sign-in, then approve one device and the tools you type, such as `fs_read`.
 
 ## What the agent can call
 
@@ -74,7 +88,7 @@ Tested with the Cursor CLI on Linux (Cursor CLI 2026.11.22). The desktop app rea
    }
    ```
 
-3. Sign in: in the CLI run `agent mcp login fintether`; in the desktop app, use the sign-in control for the server in MCP settings. Open the page it shows, pick the device, type the tools (for example `fs_read`), and approve. The browser should leave the consent page for `http://localhost:8787/callback` so Cursor can finish sign-in. If the page stays on **Authorize this client?** after Approve, the gateway accepted the decision but the browser blocked the callback; use a gateway build that allows that registered redirect. Do not turn off certificate checks.
+3. Sign in: in the CLI run `agent mcp login fintether`; in the desktop app, use the sign-in control for the server in MCP settings. If the browser asks for a password, enter the owner password from setup (see [The owner password](#the-owner-password)). You should already be signed in at `https://<your-gateway>/owner`. Open the page it shows, pick one device, type the tools (for example `fs_read`), and approve. The browser should leave the consent page for `http://localhost:8787/callback` so Cursor can finish sign-in. If the page says **Request refused**, sign in at `/owner` and start this sign-in again. If the page stays on **Authorize this client?** after Approve, the gateway accepted the decision but the browser blocked the callback; use a gateway build that allows that registered redirect. Do not turn off certificate checks.
 4. Check: `agent mcp list` shows `fintether: ready`.
 
 Notes:
