@@ -101,6 +101,35 @@ fn unknown_execution(args: &Value, code: &'static str, now: i64) -> Result<Value
         "diagnostic": "The gateway has no current device observation. Device disconnection requests cancellation of active work. Poll this execution again after the device reconnects; do not start new work to recover it."
     }))
 }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn unreachable_device_poll_reports_unknown_state_not_failure() {
+        let args = json!({"device_id":"d","workspace_id":"w","execution_id":"e"});
+        for code in [
+            "environment_device_unavailable",
+            "device_unavailable",
+            "device_busy",
+            "timed_out",
+        ] {
+            let v = unknown_execution(&args, code, 7).unwrap();
+            assert_eq!(v["state"], "unknown");
+            assert_eq!(v["reason"], code);
+            assert_eq!(v["execution_id"], "e");
+            assert_eq!(v["observed_by"], "gateway");
+            assert_eq!(v["automatic_retry"], false);
+            assert!(v.get("error_code").is_none());
+        }
+        for code in [
+            "grant_denied",
+            "authorization_ended",
+            "invalid_environment_arguments",
+        ] {
+            assert_eq!(unknown_execution(&args, code, 7), Err(code));
+        }
+    }
+}
 async fn forward(
     app: &OwnerApp,
     context: &crate::pairing_store::McpAuthorization,
@@ -218,34 +247,4 @@ pub(super) fn payload(call: &Call) -> EnvelopePayload {
         result: None,
         error: None,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn unreachable_device_poll_reports_unknown_state_not_failure() {
-        let args = json!({"device_id":"d","workspace_id":"w","execution_id":"e"});
-        for code in [
-            "environment_device_unavailable",
-            "device_unavailable",
-            "device_busy",
-            "timed_out",
-        ] {
-            let v = unknown_execution(&args, code, 7).unwrap();
-            assert_eq!(v["state"], "unknown");
-            assert_eq!(v["reason"], code);
-            assert_eq!(v["execution_id"], "e");
-            assert_eq!(v["observed_by"], "gateway");
-            assert_eq!(v["automatic_retry"], false);
-            assert!(v.get("error_code").is_none());
-        }
-        for code in [
-            "grant_denied",
-            "authorization_ended",
-            "invalid_environment_arguments",
-        ] {
-            assert_eq!(unknown_execution(&args, code, 7), Err(code));
-        }
-    }
 }
