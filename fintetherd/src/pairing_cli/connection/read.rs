@@ -31,7 +31,7 @@ fn directory_root_id(root: &crate::safe_fs::RootDir) -> String {
             return format!("unix-devino:{dev:x}:{ino:x}");
         }
     }
-  let path = root.path().to_string_lossy();
+    let path = root.path().to_string_lossy();
     format!(
         "path-sha256:{}",
         hex::encode(sha2::Sha256::digest(path.as_bytes()))

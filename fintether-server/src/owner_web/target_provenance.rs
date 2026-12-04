@@ -1,11 +1,11 @@
 //! Live device directory identity and file-result provenance for MCP clients.
 use super::OwnerApp;
 use crate::pairing_store::PairedDevice;
+use fintether_protocol::DeviceWorkspaceRoots;
+use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
-use parking_lot::Mutex;
-use fintether_protocol::DeviceWorkspaceRoots;
 
 pub(crate) type LiveDeviceContexts = Arc<Mutex<HashMap<String, DeviceWorkspaceRoots>>>;
 
@@ -59,7 +59,11 @@ pub(crate) fn enrich_tool_result(
 }
 
 fn target_block(app: &OwnerApp, device: &PairedDevice, tool: &str) -> Option<Value> {
-    let roots = app.live_device_context.lock().get(&device.device_id).cloned()?;
+    let roots = app
+        .live_device_context
+        .lock()
+        .get(&device.device_id)
+        .cloned()?;
     Some(json!({
         "device_id": device.device_id,
         "display_name": device.display_name,

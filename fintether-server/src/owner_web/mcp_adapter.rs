@@ -199,10 +199,7 @@ pub(super) async fn respond(
                     Ok(r) => match r.result {
                         Some(v) => {
                             let text = super::target_provenance::enrich_tool_result(
-                                app,
-                                &device,
-                                &tool_name,
-                                v,
+                                app, device, &tool_name, v,
                             )
                             .to_string();
                             json!({"content":[{"type":"text","text":text}],"isError":false})
@@ -303,9 +300,7 @@ pub(super) async fn respond(
                 return rpc_error(id, -32602, "invalid_tool_arguments");
             }
             let device = context.device();
-            let devices = json!([super::target_provenance::enrich_list_device(
-                app, device
-            )]);
+            let devices = json!([super::target_provenance::enrich_list_device(app, device)]);
             json!({"content":[{"type":"text","text":devices.to_string()}],"isError":false})
         }
         "tools/list" => return rpc_error(id, -32602, "invalid_params"),

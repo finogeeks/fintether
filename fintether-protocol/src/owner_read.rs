@@ -387,7 +387,7 @@ impl ReadResult {
                                 | "read_refused"
                                 | "policy_denied"
                                 | "invalid_request"
-                                |                             "replayed_call"
+                                | "replayed_call"
                                 | "result_too_large"
                                 | "cancelled"
                                 | "content_stale"

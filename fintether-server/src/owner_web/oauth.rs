@@ -452,12 +452,7 @@ impl OwnerApp {
                         .cloned();
                     let root_hint = roots
                         .as_ref()
-                        .map(|r| {
-                            format!(
-                                " · live read {}",
-                                escape(&r.read_root)
-                            )
-                        })
+                        .map(|r| format!(" · live read {}", escape(&r.read_root)))
                         .unwrap_or_default();
                     body.push_str(&format!(
                         "<option value=\"{}\">{} · {}{root_hint}</option>",

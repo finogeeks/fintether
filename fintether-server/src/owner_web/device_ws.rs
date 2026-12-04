@@ -804,9 +804,7 @@ async fn authenticate<T: AsyncRead + AsyncWrite + Unpin>(
     }
     if let EnvelopePayload::Hello(h) = &hello.envelope.payload {
         if let Some(roots) = h.workspace_roots.clone() {
-            app.live_device_context
-                .lock()
-                .insert(id.clone(), roots);
+            app.live_device_context.lock().insert(id.clone(), roots);
         }
     }
     let live = Live {

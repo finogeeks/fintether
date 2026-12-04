@@ -4,7 +4,7 @@ use fintether_protocol::tool::{ToolCallRequest, ToolDescriptor, ToolIntent};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 use tokio::sync::watch;
 
 pub const EMPTY_FILE_SHA256: &str =
@@ -24,13 +24,7 @@ fn normalize_sha256_label(label: &str) -> String {
 fn file_mtime_unix_ms(root: &crate::safe_fs::RootDir, rel: &str) -> Option<i64> {
     let path = root.display_path(rel).ok()?;
     let modified = std::fs::metadata(path).ok()?.modified().ok()?;
-    i64::try_from(
-        modified
-            .duration_since(UNIX_EPOCH)
-            .ok()?
-            .as_millis(),
-    )
-    .ok()
+    i64::try_from(modified.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok()
 }
 
 fn existing_content_sha256(root: &crate::safe_fs::RootDir, rel: &str) -> anyhow::Result<String> {
@@ -530,7 +524,10 @@ mod tests {
         let (_tx, cancel) = watch::channel(false);
         let err = provider.call_tool(&req, cancel).await.unwrap_err();
         assert!(err.to_string().contains("content_stale"));
-        assert_eq!(std::fs::read_to_string(sandbox.join("draft.txt"))?, "current");
+        assert_eq!(
+            std::fs::read_to_string(sandbox.join("draft.txt"))?,
+            "current"
+        );
         Ok(())
     }
 }

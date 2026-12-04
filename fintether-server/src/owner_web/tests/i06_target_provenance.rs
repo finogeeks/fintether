@@ -85,12 +85,10 @@ async fn call_device_tool_refuses_offline_and_foreign_device_without_fallback() 
         )
         .await;
     let offline_body: serde_json::Value = serde_json::from_str(offline.body()).unwrap();
-    assert!(
-        offline_body["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("device_unavailable")
-    );
+    assert!(offline_body["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("device_unavailable"));
     let foreign = app
         .route(
             Context::PublicTls,
@@ -106,10 +104,8 @@ async fn call_device_tool_refuses_offline_and_foreign_device_without_fallback() 
         )
         .await;
     let foreign_body: serde_json::Value = serde_json::from_str(foreign.body()).unwrap();
-    assert!(
-        foreign_body["result"]["content"][0]["text"]
-            .as_str()
-            .unwrap()
-            .contains("grant_denied")
-    );
+    assert!(foreign_body["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("grant_denied"));
 }
