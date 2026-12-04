@@ -184,6 +184,92 @@ fn sha(bytes: &[u8]) -> String {
 fn profile_id(profile: &Profile, binding: &Binding, workspace: &str) -> String {
     digest(&("workspace-profile-v1", profile, binding, workspace))
 }
+pub(super) const CONSENT_MISSING: &str = "workspace_execution_approval_required";
+pub(super) const CONSENT_EXPIRED: &str = "workspace_execution_consent_expired";
+pub(super) const CONSENT_BINDING_MISMATCH: &str = "workspace_execution_consent_binding_mismatch";
+pub(super) const CONSENT_ENVIRONMENT: &str = "workspace_execution_environment_not_consented";
+pub(super) const CONSENT_TIMEOUT: &str = "workspace_execution_timeout_exceeds_consent";
+/// The only task-consent matcher. Run admission and inspection both use it, so
+/// the displayed consent state is the state that admission enforces. Entries
+/// for other owners or devices are never reported.
+fn task_consent<'a>(
+    p: &'a Policy,
+    binding: &Binding,
+    workspace: &str,
+    run: Option<(&str, u64)>,
+    now: i64,
+) -> std::result::Result<&'a Authorization, &'static str> {
+    let entries: Vec<&Authorization> = p
+        .workspace_execution
+        .iter()
+        .flat_map(|e| &e.authorizations)
+        .filter(|a| a.workspace_id == workspace)
+        .collect();
+    let own: Vec<_> = entries.iter().filter(|a| a.binding == *binding).collect();
+    if own.is_empty() {
+        let same_owner_device = entries
+            .iter()
+            .any(|a| a.binding.owner == binding.owner && a.binding.device_id == binding.device_id);
+        return Err(if same_owner_device {
+            CONSENT_BINDING_MISMATCH
+        } else {
+            CONSENT_MISSING
+        });
+    }
+    let live: Vec<_> = own.into_iter().filter(|a| a.expires_at > now).collect();
+    if live.is_empty() {
+        return Err(CONSENT_EXPIRED);
+    }
+    let Some((environment, timeout)) = run else {
+        return Ok(live[0]);
+    };
+    let listed: Vec<_> = live
+        .into_iter()
+        .filter(|a| a.environment_ids.iter().any(|e| e == environment))
+        .collect();
+    if listed.is_empty() {
+        return Err(CONSENT_ENVIRONMENT);
+    }
+    listed
+        .into_iter()
+        .find(|a| timeout <= a.max_timeout_seconds)
+        .map(|a| *a)
+        .ok_or(CONSENT_TIMEOUT)
+}
+/// Caller-own effective access at this instant. Read from the policy that the
+/// next admission will also read; it grants nothing by being displayed.
+fn effective_access(p: &Policy, binding: &Binding, workspace: &str, now: i64) -> Value {
+    let consent = match task_consent(p, binding, workspace, None, now) {
+        Ok(_) => json!({"state":"active","denial_code":null}),
+        Err(code) => json!({"state":match code {
+            CONSENT_EXPIRED => "expired",
+            CONSENT_BINDING_MISMATCH => "binding_mismatch",
+            _ => "missing",
+        },"denial_code":code}),
+    };
+    let expires_at = p
+        .workspace_execution
+        .iter()
+        .flat_map(|e| &e.authorizations)
+        .filter(|a| a.binding == *binding && a.workspace_id == workspace)
+        .map(|a| a.expires_at)
+        .max();
+    json!({
+        "checked_at": now,
+        "binding": {"device_id": binding.device_id, "client_id": binding.client_id, "grant_id": binding.grant_id},
+        "device_policy": {"state": "loaded", "allowed_recipes": p.allowed_recipes, "allow_account_permissions": p.allow_account_permissions},
+        "task_consent": {"state": consent["state"], "denial_code": consent["denial_code"], "latest_expires_at": expires_at},
+        "execution_backend": "builtin",
+        "protection": "os_account_permissions",
+        "directory_limits": {
+            "applies_to": "file_interface",
+            "os_execution_boundary": false,
+            "paths": "workspace-relative manifest, content and artifact paths; traversal, aliases and links refused",
+            "programs": "run with the daemon OS account; they can reach any file, credential or network that account can"
+        },
+        "enforcement": {"device_policy_read": "every_call", "running_work_check_ms": 1000, "gateway_lease_ms": wire::LEASE_MS}
+    })
+}
 impl Service {
     fn workspace_root(&self, binding: &Binding, id: &str) -> Result<PathBuf> {
         self.workspace(binding, id)?;
@@ -236,9 +322,10 @@ impl Service {
             Op::Inspect { workspace_id } => {
                 let head = load_head(&root)?;
                 let profiles:Vec<Value>=p.workspace_execution.as_ref().map(|p|p.profiles.iter().map(|pr|json!({"profile_id":pr.profile_id,"environment_id":profile_id(pr,&call.binding,workspace_id),"description":pr.description,"actions":pr.actions.iter().map(|a|a.name.as_str()).collect::<Vec<_>>() })).collect()).unwrap_or_default();
-                let authorized:Vec<Value>=p.workspace_execution.as_ref().map(|p|p.authorizations.iter().filter(|a|a.binding==call.binding&&a.workspace_id==*workspace_id&&a.expires_at>now_ms()).map(|a|json!({"environment_ids":a.environment_ids,"expires_at":a.expires_at,"max_timeout_seconds":a.max_timeout_seconds})).collect()).unwrap_or_default();
+                let now = now_ms();
+                let authorized:Vec<Value>=p.workspace_execution.as_ref().map(|p|p.authorizations.iter().filter(|a|a.binding==call.binding&&a.workspace_id==*workspace_id&&a.expires_at>now).map(|a|json!({"environment_ids":a.environment_ids,"expires_at":a.expires_at,"max_timeout_seconds":a.max_timeout_seconds})).collect()).unwrap_or_default();
                 Ok(
-                    json!({"workspace_id":workspace_id,"head":head.as_ref().map(public_revision),"profiles":profiles,"execution_authorizations":authorized,"capability":api::CAPABILITY,"protection":"os_account_permissions","limits":{"chunk_bytes":api::CHUNK_BYTES,"content_bytes":api::MAX_CONTENT_BYTES,"workspace_blob_bytes":MAX_STORAGE,"revisions":MAX_REVISIONS,"log_bytes_per_stream":LOG_LIMIT}}),
+                    json!({"workspace_id":workspace_id,"head":head.as_ref().map(public_revision),"profiles":profiles,"execution_authorizations":authorized,"effective_access":effective_access(p,&call.binding,workspace_id,now),"capability":api::CAPABILITY,"protection":"os_account_permissions","limits":{"chunk_bytes":api::CHUNK_BYTES,"content_bytes":api::MAX_CONTENT_BYTES,"workspace_blob_bytes":MAX_STORAGE,"revisions":MAX_REVISIONS,"log_bytes_per_stream":LOG_LIMIT}}),
                 )
             }
             Op::PutContent {
@@ -469,19 +556,14 @@ impl Service {
             );
             return Ok(self.public_execution(&old));
         }
-        let consent = p
-            .workspace_execution
-            .as_ref()
-            .and_then(|p| {
-                p.authorizations.iter().find(|a| {
-                    a.binding == call.binding
-                        && a.workspace_id == request.workspace_id
-                        && a.expires_at > now_ms()
-                        && a.environment_ids.contains(&request.environment_id)
-                        && request.timeout_seconds <= a.max_timeout_seconds
-                })
-            })
-            .context("workspace_execution_approval_required")?;
+        let consent = task_consent(
+            p,
+            &call.binding,
+            &request.workspace_id,
+            Some((&request.environment_id, request.timeout_seconds)),
+            now_ms(),
+        )
+        .map_err(|code| anyhow::anyhow!(code))?;
         let revision: Revision = read_json(&root.join("revisions").join(&request.revision))
             .context("revision_denied")?;
         ensure!(
@@ -1786,6 +1868,113 @@ mod consent_expiry_tests {
         let done = wait(&s, &w, job["execution_id"].as_str().unwrap()).await;
         assert_eq!(done["state"], "artifact_failed");
         assert_eq!(done["artifact_count"], 0);
+    }
+
+    #[tokio::test]
+    async fn effective_access_agrees_with_enforced_run_admission() {
+        use super::super::tests::{binding, call};
+        let (_temp, s, path) = setup();
+        let w = create(&s);
+        let environment = authorize(&path, &s, &w);
+        let f = upload(&s, &w, b"exit 0\n");
+        let rev = invoke(
+            &s,
+            Op::Publish {
+                workspace_id: w.clone(),
+                base_revision: None,
+                files: vec![f],
+            },
+        );
+        let rev = rev["revision"].as_str().unwrap().to_owned();
+        let inspect = |s: &Service| {
+            invoke(
+                s,
+                Op::Inspect {
+                    workspace_id: w.clone(),
+                },
+            )["effective_access"]
+                .clone()
+        };
+        let attempt = |s: &Service, environment: &str, timeout: u64| {
+            let mut request = run(&w, &rev, environment);
+            request.timeout_seconds = timeout;
+            s.handle(&call(
+                binding("grant-a"),
+                Operation::Workspace {
+                    request: Op::Run { request },
+                },
+            ))
+            .error_code
+        };
+        let edit = |change: &dyn Fn(&mut Authorization)| {
+            let mut p = policy(&path).unwrap().0;
+            change(&mut p.workspace_execution.as_mut().unwrap().authorizations[0]);
+            fs::write(&path, serde_json::to_vec(&p).unwrap()).unwrap();
+        };
+
+        let view = inspect(&s);
+        assert_eq!(view["task_consent"]["state"], "active");
+        assert_eq!(view["binding"]["grant_id"], "grant-a");
+        assert_eq!(view["execution_backend"], "builtin");
+        assert_eq!(view["protection"], "os_account_permissions");
+        assert_eq!(view["directory_limits"]["applies_to"], "file_interface");
+        assert_eq!(view["directory_limits"]["os_execution_boundary"], false);
+        assert_eq!(
+            attempt(&s, &"b".repeat(64), 10).as_deref(),
+            Some(CONSENT_ENVIRONMENT)
+        );
+        assert_eq!(
+            attempt(&s, &environment, 31).as_deref(),
+            Some(CONSENT_TIMEOUT)
+        );
+        let allowed = invoke(
+            &s,
+            Op::Run {
+                request: run(&w, &rev, &environment),
+            },
+        );
+        assert_eq!(
+            wait(&s, &w, allowed["execution_id"].as_str().unwrap()).await["state"],
+            "succeeded"
+        );
+
+        edit(&|a| a.expires_at = now_ms() - 1);
+        assert_eq!(inspect(&s)["task_consent"]["state"], "expired");
+        assert_eq!(inspect(&s)["task_consent"]["denial_code"], CONSENT_EXPIRED);
+        assert_eq!(
+            attempt(&s, &environment, 10).as_deref(),
+            Some(CONSENT_EXPIRED)
+        );
+
+        edit(&|a| {
+            a.expires_at = now_ms() + 60_000;
+            a.binding.grant_id = "grant-revoked-and-replaced".into();
+        });
+        let view = inspect(&s);
+        assert_eq!(view["task_consent"]["state"], "binding_mismatch");
+        assert!(!view.to_string().contains("grant-revoked-and-replaced"));
+        assert_eq!(
+            attempt(&s, &environment, 10).as_deref(),
+            Some(CONSENT_BINDING_MISMATCH)
+        );
+
+        edit(&|a| a.binding.owner.subject = "another-owner".into());
+        let view = inspect(&s);
+        assert_eq!(view["task_consent"]["state"], "missing");
+        assert!(!view.to_string().contains("another-owner"));
+        assert_eq!(
+            attempt(&s, &environment, 10).as_deref(),
+            Some(CONSENT_MISSING)
+        );
+
+        let mut p = policy(&path).unwrap().0;
+        p.workspace_execution = None;
+        fs::write(&path, serde_json::to_vec(&p).unwrap()).unwrap();
+        assert_eq!(inspect(&s)["task_consent"]["state"], "missing");
+        assert_eq!(
+            attempt(&s, &environment, 10).as_deref(),
+            Some(CONSENT_MISSING)
+        );
     }
 
     #[tokio::test]
