@@ -126,8 +126,7 @@ async fn main() -> anyhow::Result<()> {
             || value == "connect"
             || value == "bootstrap-proof"
             || value == "diagnose"
-    )
-    {
+    ) {
         #[cfg(unix)]
         let sub = std::env::args_os().nth(1).unwrap_or_default();
         #[cfg(unix)]

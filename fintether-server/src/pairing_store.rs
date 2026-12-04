@@ -12,8 +12,8 @@ pub use approvals::ApprovalRecord;
 pub(crate) use defaults::DefaultAdmission;
 mod oauth;
 pub use grants::{AgentGrant, CreateGrant};
-pub use oauth::McpAccessState;
 pub(crate) use oauth::validate_redirect as validate_oauth_redirect;
+pub use oauth::McpAccessState;
 pub(crate) use oauth::McpAuthorization;
 pub use oauth::{AuthorizeRequest, ClientRegistration, ConsentDecision, TokenRequest};
 
@@ -286,9 +286,7 @@ impl PairingStore {
             return DeviceCredentialState::UnknownDevice;
         };
         let supplied = hex::encode(Sha256::digest(token.as_bytes()));
-        let owner_ok = owner_json(owner)
-            .ok()
-            .is_some_and(|o| o == pinned)
+        let owner_ok = owner_json(owner).ok().is_some_and(|o| o == pinned)
             && bool::from(hash.as_bytes().ct_eq(supplied.as_bytes()))
             && public_key == pk;
         if !owner_ok {

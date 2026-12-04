@@ -84,7 +84,11 @@ pub struct DiagnosticReport {
 }
 
 impl DiagnosticReport {
-    pub fn new(component: ComponentInfo, generated_at_ms: i64, checks: Vec<DiagnosticCheck>) -> Self {
+    pub fn new(
+        component: ComponentInfo,
+        generated_at_ms: i64,
+        checks: Vec<DiagnosticCheck>,
+    ) -> Self {
         let overall = overall_from_checks(&checks);
         Self {
             schema: SCHEMA.into(),
@@ -102,12 +106,8 @@ impl DiagnosticReport {
 }
 
 pub fn overall_from_checks(checks: &[DiagnosticCheck]) -> OverallStatus {
-    let any_fail = checks
-        .iter()
-        .any(|c| c.status == CheckStatus::Fail);
-    let any_ok = checks
-        .iter()
-        .any(|c| c.status == CheckStatus::Ok);
+    let any_fail = checks.iter().any(|c| c.status == CheckStatus::Fail);
+    let any_ok = checks.iter().any(|c| c.status == CheckStatus::Ok);
     if any_fail {
         OverallStatus::Failed
     } else if any_ok {
@@ -215,7 +215,9 @@ fn extract_credential_bearing_fragments(s: &str) -> Vec<String> {
             found.push(word.to_string());
         }
     }
-    if s.contains("://") && (s.contains("code=") || s.contains("token=") || s.contains("access_token=")) {
+    if s.contains("://")
+        && (s.contains("code=") || s.contains("token=") || s.contains("access_token="))
+    {
         found.push(s.to_string());
     }
     found

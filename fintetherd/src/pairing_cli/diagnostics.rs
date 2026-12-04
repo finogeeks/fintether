@@ -35,7 +35,10 @@ pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
         }
     }
     if args.json_only {
-        println!("{}", serde_json::to_string_pretty(&report.to_support_export())?);
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report.to_support_export())?
+        );
     } else {
         print_human(&report, &stdout);
     }
@@ -93,7 +96,7 @@ fn resolve_origin(
     checks: &mut Vec<DiagnosticCheck>,
     pairing: &mut Option<PairingPins>,
 ) -> Result<Option<String>> {
-  let data_dir = &args.data_dir;
+    let data_dir = &args.data_dir;
     if !data_dir.is_dir() {
         checks.push(DiagnosticCheck::fail(
             "device_local",
@@ -112,10 +115,8 @@ fn resolve_origin(
         return Ok(args.origin_override.clone());
     }
     let key = private_identity::load_existing(data_dir)?;
-    let pins = match PairingPins::load(
-        &path,
-        &hex::encode(key.signing.verifying_key().to_bytes()),
-    ) {
+    let pins = match PairingPins::load(&path, &hex::encode(key.signing.verifying_key().to_bytes()))
+    {
         Ok(p) => p,
         Err(PairingStateError::Invalid) | Err(PairingStateError::Storage) => {
             checks.push(DiagnosticCheck::fail(
@@ -245,10 +246,7 @@ async fn remote_device_checks(
     let url = format!("{}/v1/diagnostics/device", origin.trim_end_matches('/'));
     let response = client
         .post(url)
-        .header(
-            "Authorization",
-            format!("Bearer {}", pins.device_token()),
-        )
+        .header("Authorization", format!("Bearer {}", pins.device_token()))
         .json(&body)
         .send()
         .await
@@ -317,7 +315,8 @@ fn parse_args(values: Vec<OsString>) -> Result<LocalArgs> {
         match s.as_ref() {
             "--data-dir" => {
                 data_dir = Some(PathBuf::from(
-                    iter.next().ok_or_else(|| anyhow::anyhow!("--data-dir needs a path"))?,
+                    iter.next()
+                        .ok_or_else(|| anyhow::anyhow!("--data-dir needs a path"))?,
                 ));
             }
             "--origin" => {
@@ -329,10 +328,10 @@ fn parse_args(values: Vec<OsString>) -> Result<LocalArgs> {
                 );
             }
             "--connect-log" => {
-                connect_log = Some(PathBuf::from(
-                    iter.next()
-                        .ok_or_else(|| anyhow::anyhow!("--connect-log needs a path"))?,
-                ));
+                connect_log =
+                    Some(PathBuf::from(iter.next().ok_or_else(|| {
+                        anyhow::anyhow!("--connect-log needs a path")
+                    })?));
             }
             "--export" => export = true,
             "--json" => json_only = true,
@@ -346,9 +345,8 @@ fn parse_args(values: Vec<OsString>) -> Result<LocalArgs> {
     Ok(LocalArgs {
         data_dir: data_dir.unwrap_or_else(|| PathBuf::from("./fintetherd-data")),
         origin_override,
-        connect_log: connect_log.or_else(|| {
-            std::env::var_os("FINTETHER_CONNECT_LOG").map(PathBuf::from)
-        }),
+        connect_log: connect_log
+            .or_else(|| std::env::var_os("FINTETHER_CONNECT_LOG").map(PathBuf::from)),
         export,
         json_only,
     })
@@ -375,10 +373,7 @@ fn print_human(report: &DiagnosticReport, meta: &str) {
             CheckStatus::Fail => "FAIL",
             CheckStatus::Skip => "skip",
         };
-        println!(
-            "RESULT {} {} [{}] {}",
-            c.code, status, c.layer, c.summary
-        );
+        println!("RESULT {} {} [{}] {}", c.code, status, c.layer, c.summary);
         if c.status == CheckStatus::Fail {
             println!("  -> {}", c.remediation);
         }

@@ -351,10 +351,7 @@ impl OwnerApp {
             && req.headers().contains_key("authorization");
         if req.headers().contains_key("authorization")
             && !((oauth_machine
-                && matches!(
-                    req.uri().path(),
-                    "/mcp" | "/v1/diagnostics/connection"
-                ))
+                && matches!(req.uri().path(), "/mcp" | "/v1/diagnostics/connection"))
                 || device_diagnostics
                 || owner_api_machine
                 || approval_integrator)
