@@ -2155,6 +2155,8 @@ mod interruption_recovery_tests {
         let mut p = policy(&path).unwrap().0;
         p.workspace_execution.as_mut().unwrap().authorizations[0].expires_at = now_ms() - 1;
         fs::write(&path, serde_json::to_vec(&p).unwrap()).unwrap();
+        let view = effective_access(&p, &binding("grant-a"), &w, now_ms());
+        assert_eq!(view["task_consent"]["state"], "expired");
         let mut rerun = request.clone();
         rerun.idempotency_key = uuid::Uuid::new_v4().to_string();
         let refused = s.handle(&call(
