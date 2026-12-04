@@ -238,7 +238,7 @@ impl Service {
                 let profiles:Vec<Value>=p.workspace_execution.as_ref().map(|p|p.profiles.iter().map(|pr|json!({"profile_id":pr.profile_id,"environment_id":profile_id(pr,&call.binding,workspace_id),"description":pr.description,"actions":pr.actions.iter().map(|a|a.name.as_str()).collect::<Vec<_>>() })).collect()).unwrap_or_default();
                 let authorized:Vec<Value>=p.workspace_execution.as_ref().map(|p|p.authorizations.iter().filter(|a|a.binding==call.binding&&a.workspace_id==*workspace_id&&a.expires_at>now_ms()).map(|a|json!({"environment_ids":a.environment_ids,"expires_at":a.expires_at,"max_timeout_seconds":a.max_timeout_seconds})).collect()).unwrap_or_default();
                 Ok(
-                    json!({"workspace_id":workspace_id,"head":head.as_ref().map(public_revision),"profiles":profiles,"execution_authorizations":authorized,"capability":api::CAPABILITY,"protection":"os_account_permissions","limits":{"chunk_bytes":api::CHUNK_BYTES,"content_bytes":api::MAX_CONTENT_BYTES,"workspace_blob_bytes":MAX_STORAGE,"revisions":MAX_REVISIONS,"log_bytes_per_stream":LOG_LIMIT}}),
+                    json!({"workspace_id":workspace_id,"head":head.as_ref().map(public_revision),"profiles":profiles,"execution_authorizations":authorized,"capability":api::CAPABILITY,"protection":super::ACCOUNT_PERMISSIONS_MODE,"isolation":super::isolation_report(),"limits":{"chunk_bytes":api::CHUNK_BYTES,"content_bytes":api::MAX_CONTENT_BYTES,"workspace_blob_bytes":MAX_STORAGE,"revisions":MAX_REVISIONS,"log_bytes_per_stream":LOG_LIMIT}}),
                 )
             }
             Op::PutContent {
@@ -1225,6 +1225,19 @@ mod tests {
             .as_str()
             .unwrap()
             .into()
+    }
+    #[tokio::test]
+    async fn inspection_reports_the_effective_account_mode() {
+        let (_temp, s, _) = setup();
+        let w = create(&s);
+        let found = invoke(&s, Op::Inspect { workspace_id: w });
+        assert_eq!(
+            found["protection"],
+            json!(super::super::ACCOUNT_PERMISSIONS_MODE)
+        );
+        assert_eq!(found["isolation"], super::super::isolation_report());
+        assert_eq!(found["isolation"]["effective_mode"], found["protection"]);
+        assert_eq!(found["isolation"]["os_sandbox"], json!(false));
     }
     #[tokio::test]
     async fn chunks_revisions_binary_integrity_and_foreign_binding() {

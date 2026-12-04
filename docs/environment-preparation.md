@@ -36,6 +36,8 @@ The recommended client grant contains both. These colon-namespaced permissions a
 
 `allow_account_permissions` acknowledges actual execution: interpreter probes, project installation tools and dependency imports run as the daemon OS account. Package hooks are disabled, but importing a package still executes third-party code. Private storage and dependency separation do not provide syscall/filesystem/network isolation from that account. This implementation uses the builtin backend; it does not add a FinShield integration or advertise an OS sandbox.
 
+The policy may state the mode explicitly with `"isolation_mode": "os_account_permissions"`; omitting it means the same thing, and `allow_account_permissions: true` is required either way. `"isolation_mode": "finsafe"` (guarded execution) is deferred and refused, as is any unknown value. Startup fails, and if the policy changes while connected, operations reply `environment_policy_denied` and running work is cancelled. There is no fallback to account permissions. When the policy loads, `connect` prints a `Workspace execution: os_account_permissions …` line and records a `workspace_isolation` audit event. Discovery replies include the matching `isolation` object. See the [isolation modes design](design/2026-12-04_workspace-execution-isolation-modes.md).
+
 ## MCP flow
 
 All requests below use normal authenticated `tools/call` on the gateway's `/mcp` endpoint. JSON-RPC initialization, OAuth and tool discovery follow the Standard gateway contract. The gateway forwards typed operations through the existing pinned, signed device connection. It does not spawn a shell or wrap the local environment CLI.
