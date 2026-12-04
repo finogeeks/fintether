@@ -12,7 +12,7 @@ You run one owner-protected gateway and one or more paired `fintetherd` device d
 
 ## Known `v0.1.0` limits
 
-User-facing limits (unsigned binaries, Windows device support not available yet) are in [README — What to know before you start](../README.md#what-to-know-before-you-start). This scripted path also still notes: **L5 / 1-hour soak waived** for `v0.1.0`, ZAP baseline **unauthenticated-only**, and no **live external IdP** login. FinShield on owner `connect` is **optional** (`builtin` by default); see [finsafe-backend.md](finsafe-backend.md#paired-owner-standard-transport-pair--connect).
+User-facing limits (unsigned binaries, Windows device support not available yet) are in [README — Release status and platforms](../README.md#release-status-and-platforms). This scripted path also still notes: **L5 / 1-hour soak waived** for `v0.1.0`, ZAP baseline **unauthenticated-only**, and no **live external IdP** login. FinShield on owner `connect` is **optional** (`builtin` by default); see [finsafe-backend.md](finsafe-backend.md#paired-owner-standard-transport-pair--connect).
 
 Commands are written for `bash`/`zsh`. **Run every step from the repository root** (the directory that contains `docs/` and `Cargo.toml`) after you clone—see below.
 
