@@ -168,6 +168,11 @@ struct Execution {
     logs_truncated: bool,
     artifacts: Vec<Artifact>,
     diagnostic: Option<String>,
+    #[serde(default)]
+    created_at: i64,
+    /// Machine-readable cause for `cancelled` and `interrupted` records.
+    #[serde(default)]
+    reason: Option<String>,
 }
 #[derive(Clone)]
 struct Resolved {
@@ -284,6 +289,7 @@ impl Service {
             let mut record: Execution = read_json(&path)?;
             if record.state == "running" {
                 record.state = "interrupted".into();
+                record.reason = Some("daemon_restarted".into());
                 record.diagnostic=Some("Daemon restarted; external side effects may have occurred. This request will not be executed again.".into());
                 self.save_execution(&record)?;
             }
@@ -308,7 +314,22 @@ impl Service {
         Ok(j)
     }
     fn public_execution(&self, j: &Execution) -> Value {
-        json!({"execution_id":j.execution_id,"workspace_id":j.request.workspace_id,"revision":j.request.revision,"environment_id":j.request.environment_id,"authorization_digest":j.authorization_digest,"state":j.state,"updated_at":j.updated_at,"steps":j.steps,"stdout":j.stdout,"stderr":j.stderr,"logs_truncated":j.logs_truncated,"artifact_count":j.artifacts.len(),"diagnostic":j.diagnostic,"protection":"os_account_permissions"})
+        // A running record is only progress while this daemon holds its live
+        // authority lease; otherwise report the gap instead of implying work.
+        let (liveness, lease_expires_at) = if j.state == "running" {
+            match self.0.active.lock().get(&j.execution_id) {
+                Some(a) => ("leased", Some(a.lease.min(a.hard_expiry))),
+                None => ("unknown", None),
+            }
+        } else {
+            ("terminal", None)
+        };
+        let external_effects = match j.state.as_str() {
+            "running" => "in_progress",
+            "succeeded" | "program_failed" | "artifact_failed" => "completed",
+            _ => "uncertain",
+        };
+        json!({"execution_id":j.execution_id,"device_id":j.binding.device_id,"workspace_id":j.request.workspace_id,"revision":j.request.revision,"environment_id":j.request.environment_id,"action":j.request.action,"authorization_digest":j.authorization_digest,"state":j.state,"reason":j.reason,"liveness":liveness,"lease_expires_at":lease_expires_at,"created_at":(j.created_at>0).then_some(j.created_at),"updated_at":j.updated_at,"observed_at":now_ms(),"observed_by":"device","external_effects":external_effects,"automatic_retry":false,"retry_requires":"new_idempotency_key","steps":j.steps,"stdout":j.stdout,"stderr":j.stderr,"logs_truncated":j.logs_truncated,"artifact_count":j.artifacts.len(),"diagnostic":j.diagnostic,"protection":"os_account_permissions"})
     }
     pub(super) fn workspace_operation(
         &self,
@@ -510,7 +531,7 @@ impl Service {
             } => {
                 let j = self.execution(&call.binding, workspace_id, execution_id)?;
                 if let Some(a) = self.0.active.lock().get(execution_id) {
-                    let _ = a.cancel.send(true);
+                    self.0.request_cancel(execution_id, a, "cancel_requested");
                 }
                 Ok(
                     json!({"execution_id":execution_id,"state":j.state,"cancellation_requested":j.state=="running"}),
@@ -554,7 +575,9 @@ impl Service {
                 old.authorization_digest == authorization_digest,
                 "execution_identity_conflict"
             );
-            return Ok(self.public_execution(&old));
+            let mut existing = self.public_execution(&old);
+            existing["idempotent_replay"] = json!(true);
+            return Ok(existing);
         }
         let consent = task_consent(
             p,
@@ -594,6 +617,8 @@ impl Service {
             request: request.clone(),
             state: "running".into(),
             updated_at: now_ms(),
+            created_at: now_ms(),
+            reason: None,
             steps: vec![],
             stdout: None,
             stderr: None,
@@ -647,6 +672,15 @@ impl Service {
                 }
             }
             done.updated_at = now_ms();
+            if done.state == "cancelled" {
+                done.reason = service
+                    .0
+                    .cancel_reasons
+                    .lock()
+                    .get(&done.execution_id)
+                    .map(|r| (*r).to_owned())
+                    .or_else(|| Some("authorization_ended".into()));
+            }
             if serde_json::to_vec(&done).is_ok_and(|bytes| bytes.len() > 32768) {
                 // Bound metadata as well as file bytes. Keep the original
                 // request digest for exact retry fencing even when a very
@@ -659,9 +693,12 @@ impl Service {
             // Fail closed: a terminal state is persisted before relinquishing its lease.
             if service.save_execution(&done).is_ok() {
                 service.0.active.lock().remove(&done.execution_id);
+                service.0.cancel_reasons.lock().remove(&done.execution_id);
             }
         });
-        Ok(self.public_execution(&record))
+        let mut started = self.public_execution(&record);
+        started["idempotent_replay"] = json!(false);
+        Ok(started)
     }
     fn resolve_profile(&self, binding: &Binding, request: &Run, p: &Policy) -> Result<Resolved> {
         if let Some(profile) = p.workspace_execution.as_ref().and_then(|p| {
@@ -849,13 +886,24 @@ impl Service {
                     .lock()
                     .get(&record.execution_id)
                     .map(|a| (a.policy_digest.clone(), a.hard_expiry));
-                let (expected, expiry) = active.context("execution_authorization_ended")?;
-                ensure!(
-                    current_digest == expected
-                        && now_ms() < expiry
-                        && current.workspace_execution.is_some(),
-                    "execution_authorization_ended"
-                );
+                let ended = match active {
+                    None => Some("authorization_ended"),
+                    Some((expected, _))
+                        if current_digest != expected || current.workspace_execution.is_none() =>
+                    {
+                        Some("policy_changed")
+                    }
+                    Some((_, expiry)) if now_ms() >= expiry => Some("consent_expired"),
+                    Some(_) => None,
+                };
+                if let Some(reason) = ended {
+                    self.0
+                        .cancel_reasons
+                        .lock()
+                        .entry(record.execution_id.clone())
+                        .or_insert(reason);
+                    anyhow::bail!("execution_authorization_ended");
+                }
                 let remaining = record
                     .request
                     .timeout_seconds
@@ -1459,6 +1507,15 @@ mod tests {
         let _ = s;
         id
     }
+    /// Drop per-observation fields so durable results compare exactly.
+    #[cfg(unix)]
+    pub(super) fn stable(mut v: Value) -> Value {
+        if let Some(o) = v.as_object_mut() {
+            o.remove("observed_at");
+            o.remove("idempotent_replay");
+        }
+        v
+    }
     #[cfg(unix)]
     pub(super) async fn wait(s: &Service, w: &str, id: &str) -> Value {
         for _ in 0..200 {
@@ -1676,9 +1733,9 @@ mod tests {
             );
             assert!(diagnostic.contains("workspace_content_limit"), "{done}");
             let saved = s.execution(&binding("grant-a"), &w, id).unwrap();
-            assert_eq!(s.public_execution(&saved), done);
+            assert_eq!(stable(s.public_execution(&saved)), stable(done.clone()));
             s.recover_executions().unwrap();
-            assert_eq!(invoke(&s, Op::Run { request }), done);
+            assert_eq!(stable(invoke(&s, Op::Run { request })), stable(done));
         }
     }
 
@@ -1753,9 +1810,9 @@ mod tests {
         assert_eq!(artifacts["artifacts"][0]["path"], "build.txt");
         assert_eq!(artifacts["artifacts"][0]["sha256"], sha(b"built output"));
         let saved = s.execution(&binding("grant-a"), &w, id).unwrap();
-        assert_eq!(s.public_execution(&saved), done);
+        assert_eq!(stable(s.public_execution(&saved)), stable(done.clone()));
         s.recover_executions().unwrap();
-        assert_eq!(invoke(&s, Op::Run { request }), done);
+        assert_eq!(stable(invoke(&s, Op::Run { request })), stable(done));
     }
 
     #[cfg(unix)]
@@ -2013,10 +2070,9 @@ mod consent_expiry_tests {
         let mut p = policy(&path).unwrap().0;
         p.workspace_execution.as_mut().unwrap().authorizations[0].expires_at = now_ms() - 1;
         fs::write(&path, serde_json::to_vec(&p).unwrap()).unwrap();
-        assert_eq!(
-            wait(&s, &w, job["execution_id"].as_str().unwrap()).await["state"],
-            "cancelled"
-        );
+        let done = wait(&s, &w, job["execution_id"].as_str().unwrap()).await;
+        assert_eq!(done["state"], "cancelled");
+        assert_eq!(done["reason"], "policy_changed");
     }
 }
 
@@ -2032,5 +2088,229 @@ mod executable_link_tests {
         fs::hard_link(&original, temp.path().join("alias")).unwrap();
         assert!(checked_read(&original, 100).is_err());
         assert_eq!(checked_executable(&original, 100).unwrap(), bytes);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod interruption_recovery_tests {
+    use super::super::tests::{binding, call, setup};
+    use super::tests::{authorize, create, invoke, run, upload, wait};
+    use super::*;
+
+    fn publish(s: &Service, w: &str, script: &[u8]) -> String {
+        let f = upload(s, w, script);
+        invoke(
+            s,
+            Op::Publish {
+                workspace_id: w.into(),
+                base_revision: None,
+                files: vec![f],
+            },
+        )["revision"]
+            .as_str()
+            .unwrap()
+            .into()
+    }
+    fn get(s: &Service, w: &str, id: &str) -> Value {
+        invoke(
+            s,
+            Op::GetExecution {
+                workspace_id: w.into(),
+                execution_id: id.into(),
+            },
+        )
+    }
+
+    #[tokio::test]
+    async fn disconnect_revocation_and_lease_expiry_cancel_with_distinct_reasons() {
+        let (_temp, s, path) = setup();
+        let w = create(&s);
+        let environment = authorize(&path, &s, &w);
+        let rev = publish(&s, &w, b"printf 'started\\n';sleep 30\n");
+
+        let request = run(&w, &rev, &environment);
+        let started = invoke(
+            &s,
+            Op::Run {
+                request: request.clone(),
+            },
+        );
+        assert_eq!(started["idempotent_replay"], false);
+        let id = started["execution_id"].as_str().unwrap().to_owned();
+        let live = get(&s, &w, &id);
+        assert_eq!(live["state"], "running");
+        assert_eq!(live["liveness"], "leased");
+        assert!(live["lease_expires_at"].as_i64().unwrap() > now_ms());
+        assert_eq!(live["device_id"], binding("grant-a").device_id);
+        assert!(live["created_at"].as_i64().unwrap() > 0);
+        assert_eq!(live["external_effects"], "in_progress");
+        assert_eq!(live["observed_by"], "device");
+        assert!(live["reason"].is_null());
+
+        s.stop_connection();
+        let done = wait(&s, &w, &id).await;
+        assert_eq!(done["state"], "cancelled");
+        assert_eq!(done["reason"], "connection_lost");
+        assert_eq!(done["liveness"], "terminal");
+        assert_eq!(done["external_effects"], "uncertain");
+        assert_eq!(done["automatic_retry"], false);
+        assert_eq!(done["retry_requires"], "new_idempotency_key");
+        // Reconnecting and replaying the exact request reports the original
+        // execution; it neither resumes nor restarts the program.
+        let replay = invoke(&s, Op::Run { request });
+        assert_eq!(replay["execution_id"], id.as_str());
+        assert_eq!(replay["idempotent_replay"], true);
+        assert_eq!(replay["state"], "cancelled");
+        assert_eq!(replay["reason"], "connection_lost");
+
+        let revoked = invoke(
+            &s,
+            Op::Run {
+                request: run(&w, &rev, &environment),
+            },
+        );
+        let revoked_id = revoked["execution_id"].as_str().unwrap().to_owned();
+        s.lease(Lease {
+            binding: binding("grant-a"),
+            preparation_id: revoked_id.clone(),
+            plan_digest: revoked["authorization_digest"].as_str().unwrap().into(),
+            valid_until: 0,
+        })
+        .unwrap();
+        let done = wait(&s, &w, &revoked_id).await;
+        assert_eq!(done["state"], "cancelled");
+        assert_eq!(done["reason"], "authority_revoked");
+
+        let expired = invoke(
+            &s,
+            Op::Run {
+                request: run(&w, &rev, &environment),
+            },
+        );
+        let expired_id = expired["execution_id"].as_str().unwrap().to_owned();
+        s.0.active.lock().get_mut(&expired_id).unwrap().lease = now_ms() - 1;
+        let done = wait(&s, &w, &expired_id).await;
+        assert_eq!(done["state"], "cancelled");
+        assert_eq!(done["reason"], "authority_lease_expired");
+
+        let explicit = invoke(
+            &s,
+            Op::Run {
+                request: run(&w, &rev, &environment),
+            },
+        );
+        let explicit_id = explicit["execution_id"].as_str().unwrap().to_owned();
+        invoke(
+            &s,
+            Op::CancelExecution {
+                workspace_id: w.clone(),
+                execution_id: explicit_id.clone(),
+            },
+        );
+        let done = wait(&s, &w, &explicit_id).await;
+        assert_eq!(done["reason"], "cancel_requested");
+        assert!(s.0.cancel_reasons.lock().is_empty());
+    }
+
+    #[tokio::test]
+    async fn restart_reports_interrupted_and_never_replays_without_a_new_authorized_key() {
+        let (temp, s, path) = setup();
+        let w = create(&s);
+        let environment = authorize(&path, &s, &w);
+        let marker = temp.path().join("effects.log");
+        let rev = publish(&s, &w, b"printf x >> \"$1\"\n");
+        let mut request = run(&w, &rev, &environment);
+        request.args = vec![marker.to_str().unwrap().into()];
+        let id = invoke(
+            &s,
+            Op::Run {
+                request: request.clone(),
+            },
+        )["execution_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert_eq!(wait(&s, &w, &id).await["state"], "succeeded");
+        assert_eq!(fs::read(&marker).unwrap(), b"x");
+
+        // Simulate a crash after the effect but before the terminal write.
+        let record_path = s.0.root.join("executions").join(&id);
+        let mut record: Execution = read_json(&record_path).unwrap();
+        record.state = "running".into();
+        write_json(&s.0.root.join("tmp"), &record_path, &record).unwrap();
+        let stale = get(&s, &w, &id);
+        assert_eq!(stale["state"], "running");
+        assert_eq!(stale["liveness"], "unknown");
+        drop(s);
+        let s = Service::open(temp.path(), path.clone()).unwrap();
+
+        let after = get(&s, &w, &id);
+        assert_eq!(after["state"], "interrupted");
+        assert_eq!(after["reason"], "daemon_restarted");
+        assert_eq!(after["external_effects"], "uncertain");
+        assert_eq!(after["liveness"], "terminal");
+        assert_eq!(after["automatic_retry"], false);
+
+        let replay = invoke(
+            &s,
+            Op::Run {
+                request: request.clone(),
+            },
+        );
+        assert_eq!(replay["execution_id"], id.as_str());
+        assert_eq!(replay["idempotent_replay"], true);
+        assert_eq!(replay["state"], "interrupted");
+        let mut changed = request.clone();
+        changed.timeout_seconds += 1;
+        let conflict = s.handle(&call(
+            binding("grant-a"),
+            Operation::Workspace {
+                request: Op::Run { request: changed },
+            },
+        ));
+        assert_eq!(
+            conflict.error_code.as_deref(),
+            Some("execution_identity_conflict")
+        );
+
+        let mut p = policy(&path).unwrap().0;
+        p.workspace_execution.as_mut().unwrap().authorizations[0].expires_at = now_ms() - 1;
+        fs::write(&path, serde_json::to_vec(&p).unwrap()).unwrap();
+        let view = effective_access(&p, &binding("grant-a"), &w, now_ms());
+        assert_eq!(view["task_consent"]["state"], "expired");
+        let mut rerun = request.clone();
+        rerun.idempotency_key = uuid::Uuid::new_v4().to_string();
+        let refused = s.handle(&call(
+            binding("grant-a"),
+            Operation::Workspace {
+                request: Op::Run {
+                    request: rerun.clone(),
+                },
+            },
+        ));
+        assert_eq!(
+            refused.error_code.as_deref(),
+            Some("workspace_execution_consent_expired")
+        );
+        // An expired grant still may not read results through another binding.
+        let foreign = s.handle(&call(
+            binding("grant-b"),
+            Operation::Workspace {
+                request: Op::GetExecution {
+                    workspace_id: w.clone(),
+                    execution_id: id.clone(),
+                },
+            },
+        ));
+        assert!(foreign.error_code.is_some());
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        assert_eq!(fs::read(&marker).unwrap(), b"x");
+
+        authorize(&path, &s, &w);
+        let fresh = invoke(&s, Op::Run { request: rerun });
+        assert_ne!(fresh["execution_id"], id.as_str());
+        let done = wait(&s, &w, fresh["execution_id"].as_str().unwrap()).await;
+        assert_eq!(done["state"], "succeeded");
+        assert_eq!(fs::read(&marker).unwrap(), b"xx");
     }
 }

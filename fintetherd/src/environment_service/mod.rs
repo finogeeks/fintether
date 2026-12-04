@@ -184,12 +184,23 @@ struct Inner {
     root: PathBuf,
     policy: PathBuf,
     active: Mutex<HashMap<String, Active>>,
+    /// First cancellation cause per active job; lock only after `active`.
+    cancel_reasons: Mutex<HashMap<String, &'static str>>,
     /// Serializes quota checks with the record write they authorize.
     records: Mutex<()>,
     permits: Arc<Semaphore>,
     audit: fintether_audit::ChainedJsonl,
     runtime_jobs: [tokio::sync::Mutex<()>; 2],
     snapshot_jobs: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+}
+impl Inner {
+    fn request_cancel(&self, id: &str, active: &Active, reason: &'static str) {
+        self.cancel_reasons
+            .lock()
+            .entry(id.to_owned())
+            .or_insert(reason);
+        let _ = active.cancel.send(true);
+    }
 }
 #[derive(Clone)]
 pub struct Service(Arc<Inner>);
@@ -228,6 +239,7 @@ impl Service {
             root,
             policy: policy_path,
             active: Mutex::new(HashMap::new()),
+            cancel_reasons: Mutex::new(HashMap::new()),
             records: Mutex::new(()),
             permits: Arc::new(Semaphore::new(2)),
             audit,
@@ -249,12 +261,18 @@ impl Service {
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                 let current = policy(&monitor.0.policy).ok().map(|(_, d)| d);
-                for active in monitor.0.active.lock().values() {
-                    if now_ms() >= active.lease.min(active.hard_expiry)
-                        || current.as_ref() != Some(&active.policy_digest)
-                    {
-                        let _ = active.cancel.send(true);
-                    }
+                for (id, active) in monitor.0.active.lock().iter() {
+                    let now = now_ms();
+                    let reason = if current.as_ref() != Some(&active.policy_digest) {
+                        "policy_changed"
+                    } else if now >= active.hard_expiry {
+                        "consent_expired"
+                    } else if now >= active.lease {
+                        "authority_lease_expired"
+                    } else {
+                        continue;
+                    };
+                    monitor.0.request_cancel(id, active, reason);
                 }
                 // Release the monitor when only its own reference remains.
                 if Arc::strong_count(&monitor.0) == 1 {
@@ -293,8 +311,8 @@ impl Service {
         .collect()
     }
     pub fn stop_connection(&self) {
-        for a in self.0.active.lock().values() {
-            let _ = a.cancel.send(true);
+        for (id, a) in self.0.active.lock().iter() {
+            self.0.request_cancel(id, a, "connection_lost");
         }
     }
     pub fn lease(&self, lease: Lease) -> Result<()> {
@@ -305,7 +323,8 @@ impl Service {
                 "lease binding mismatch"
             );
             if lease.valid_until == 0 {
-                let _ = a.cancel.send(true);
+                self.0
+                    .request_cancel(&lease.preparation_id, a, "authority_revoked");
             } else {
                 let now = now_ms();
                 ensure!(
@@ -597,6 +616,7 @@ impl Service {
                     done.updated_at = now_ms();
                     let _ = service.save_job(&done);
                     service.0.active.lock().remove(&done.preparation_id);
+                    service.0.cancel_reasons.lock().remove(&done.preparation_id);
                 });
                 self.public_job(&job)
             }
@@ -606,7 +626,7 @@ impl Service {
             Operation::Cancel { preparation_id } => {
                 let j = self.load_job(&call.binding, preparation_id)?;
                 if let Some(a) = self.0.active.lock().get(preparation_id) {
-                    let _ = a.cancel.send(true);
+                    self.0.request_cancel(preparation_id, a, "cancel_requested");
                 }
                 Ok(
                     json!({"preparation_id":preparation_id,"cancellation_requested":j.state=="running","state":j.state}),

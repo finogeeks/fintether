@@ -153,11 +153,37 @@ Owner-defined argument templates support exact `{entrypoint}`, `{workspace}` and
 
 States distinguish `running`, `succeeded`, `program_failed`, `launch_failed`, `timed_out`, `cancelled`, `interrupted` and `artifact_failed`. Process results include per-step exit code, duration, timeout and cancellation. Program failure is a structured observation, not a permission error. These new tools preserve the existing `get_task`, `cancel_task` and legacy declared-command result contracts. Logs are available after completion, capped at 128 KiB per stream across all steps; `logs_truncated` explicitly reports discarded bytes. All retained bytes can be paged through the content API. Live log streaming and retrieving bytes discarded beyond that limit are not implemented.
 
+### Execution status, reasons and liveness
+
+`run_workspace_action` and `get_workspace_execution` return one execution view. The device's durable record is the only source of execution progress:
+
+| Field | Meaning |
+| --- | --- |
+| `execution_id`, `device_id`, `workspace_id`, `revision`, `environment_id`, `action` | Stable identity and target. The execution ID is derived from the binding, workspace and idempotency key. |
+| `created_at`, `updated_at` | Device milliseconds for admission and the last durable transition. Records written before this field existed report `created_at: null`. |
+| `observed_at`, `observed_by` | When and where this answer was produced: `device`, or `gateway` if the device could not be reached. |
+| `state` | One of the states above, or `unknown` from the gateway. |
+| `reason` | Why a record is `cancelled` or `interrupted`; `null` otherwise. |
+| `liveness` | `leased`: `running` and the daemon holds a live authority lease until `lease_expires_at`. `unknown`: the record says `running` but no live job backs it. `terminal`: no further transitions. |
+| `external_effects` | `in_progress`, `completed` when the program ran to exit (`succeeded`, `program_failed`, `artifact_failed`), otherwise `uncertain`. FinTether never claims exactly-once effects or rollback. |
+| `automatic_retry`, `retry_requires` | Always `false` and `new_idempotency_key`. |
+| `idempotent_replay` | Run responses only: `true` when an exact retry returned an existing execution. |
+
+Cancellation reasons: `cancel_requested` (`cancel_workspace_execution`), `connection_lost` (the paired connection ended), `authority_revoked` (gateway lease revocation, for example grant or token revocation), `authority_lease_expired` (the gateway stopped renewing), `consent_expired` (local task consent expired), `policy_changed` (local policy semantics changed or consent was removed) and `authorization_ended` (no live authority remained for another reason). The first cause observed is kept. Interrupted records use `daemon_restarted`.
+
+Approval waits never appear as execution states. A run without matching local consent is refused with `workspace_execution_approval_required` and creates no record; legacy `get_task` approval polling is a separate surface. Gateway connectivity and device presence are not task progress. When `get_workspace_execution` passes grant and live-authority checks but the device cannot be reached (`environment_device_unavailable`, `device_unavailable`, `device_busy`, `timed_out`), the gateway returns `state: unknown` with that code as `reason`, `liveness: unknown` and `external_effects: uncertain`. It never invents a terminal state. Expired or revoked authority still returns an error and no execution data.
+
+### Reconnecting and retrying
+
+After a client or device reconnects, poll the saved `execution_id`, or repeat the exact `run_workspace_action` request with the same idempotency key. Both return the original execution and any available results; neither creates new work. Disconnection requests cancellation, so work active at that moment normally reports `cancelled` with `connection_lost`. Work unfinished when the daemon stopped reports `interrupted` with `daemon_restarted` after restart. Neither is resumed or replayed. If `external_effects` is `uncertain`, inspect the target before deciding to rerun; a rerun is an explicit new request with a fresh key under currently valid OAuth authority and local consent.
+
 An idempotency key binds the complete run request and binding. Exact retries return the saved job, including terminal/interrupted results. Changed source/environment/action/argv with the same key is refused. A fresh key intentionally starts new work. Recovery marks unfinished records `interrupted` and never automatically re-executes them. A hard crash can leave external side effects or escaped processes uncertain; account-permission execution cannot promise exactly-once effects or universal containment. Cancellation/timeout kill the runner's supported Unix process group or Windows Job Object; programs deliberately escaping those mechanisms are outside the builtin isolation contract.
 
 Current storage bounds are 16 MiB per content/revision and collected output set, 64 MiB combined blob/upload bytes per workspace, 512 content/upload records per workspace, 64 files per manifest, 32 revisions per workspace, 64 executions per binding, two concurrent device preparation/execution jobs, and at most 600 seconds requested run time (further limited by consent). There is no eviction API yet; quota exhaustion requires a new workspace or owner-managed cleanup after stopping the daemon. These are protocol/collection bounds, not hard OS disk/memory/network quotas for arbitrary code. Artifact pages contain at most eight entries. Durable execution records are capped at 32 KiB; oversized artifact metadata returns `artifact_failed` instead of leaving a successful-looking unrecorded result. Existing gateway HTTP/signed-frame size limits still apply; use small manifests and argument arrays when they exceed a single request's transport budget. Large source/log/artifact contents use chunking.
 
 ## Verification and remaining acceptance
+
+Unit tests in `fintetherd/src/environment_service/workspace.rs` (`interruption_recovery_tests`) cover connection loss, gateway revocation, lease expiry, explicit cancellation, a restart after an effect, exact replay, a changed request and a refused rerun under expired consent. A marker file shows no unauthorized replay. `fintether-server/src/owner_web/environments.rs` tests the gateway's `unknown` mapping.
 
 Run `FINTETHER_WORKSPACE_SMOKE=1 python3 scripts/mcp-environment-smoke.py` with its normal gateway/daemon prerequisites. The controller generates source at run time, transports it only through MCP, deliberately fails and fixes Python/Node/C programs, downloads artifacts and verifies bytes. Set `FINTETHER_WORKSPACE_SMOKE_COMPILER` for another installed C compiler. Set both `FINTETHER_WORKSPACE_SMOKE_RENDERER` and `FINTETHER_WORKSPACE_SMOKE_RASTERIZER` to real native LibreOffice and pdftoppm executables for the presentation/image feedback loop. Wrapper scripts requiring additional PATH entries are not sufficient.
 
