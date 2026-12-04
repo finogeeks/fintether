@@ -649,9 +649,17 @@ extra field in `tools/call` params is `-32602 invalid_tool_arguments`, and in
   `intent=read`. `fs_write` requires `intent=write`, matching live grant scope,
   an explicit device `--write-root`, and required `content` of at most2048 characters.
   Writes always need single-use owner approval; an absent write root admits no
-  write. Result is MCP text containing the actual bounded device result, a
-  static error, or `needs_approval` with `request_id` and
-  `approval_url` `{origin}/approvals/{request_id}`.
+  write. Optional `args.expected_content_sha256` on `fs_write` refuses a write
+  when on-disk content no longer matches (error `content_stale`). Result is MCP
+  text containing the actual bounded device result, a static error, or
+  `needs_approval` with `request_id` and `approval_url`
+  `{origin}/approvals/{request_id}`. Successful file-tool JSON may also include
+  `content_sha256` (content-version guarantee), `mtime_unix_ms` (metadata
+  only), `target` (device id, display name, live workspace roots from the
+  connected session), and `data_provenance` (notes that tool bytes may reach the
+  agent model). `list_devices` includes `workspace_roots` while the device WSS is
+  up. Wrong or offline `device_id` values return `grant_denied` or
+  `device_unavailable`; the gateway does not switch devices.
 - `tools/call` `get_task` with `{"request_id":"…"}` polls this client/grant's
   durable approval and signed file-operation result. A `pending` record is
   returned as `state:"pending_approval"`. `approved` alone never means executed;

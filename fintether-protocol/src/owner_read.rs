@@ -10,6 +10,10 @@ pub struct ReadArguments {
     pub path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
+    /// When set on `fs_write`, the device requires the on-disk file to match this digest
+    /// (or be absent with the empty-file digest) before applying the write.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_content_sha256: Option<String>,
     /// Additional declared-tool arguments. Empty for builtin file tools.
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
     #[schemars(default, skip)]
@@ -21,6 +25,7 @@ impl Default for ReadArguments {
         Self {
             path: String::new(),
             content: None,
+            expected_content_sha256: None,
             extras: serde_json::Map::new(),
         }
     }
@@ -30,6 +35,7 @@ impl ReadArguments {
         Self {
             path: path.into(),
             content,
+            expected_content_sha256: None,
             extras: serde_json::Map::new(),
         }
     }
@@ -45,6 +51,7 @@ impl ReadArguments {
         Self {
             path,
             content,
+            expected_content_sha256: None,
             extras,
         }
     }
@@ -223,6 +230,11 @@ impl ApprovalDecision {
             && self.decided_at <= a.expires_at
     }
 }
+fn valid_content_sha256(label: &str) -> bool {
+    let hex = label.strip_prefix("sha256:").unwrap_or(label);
+    hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
 fn digest<T: Serialize>(v: &T) -> Result<String, serde_json::Error> {
     Ok(format!(
         "sha256:{}",
@@ -285,9 +297,14 @@ impl ReadCall {
         {
             return false;
         }
-        match (self.tool.as_str(), self.intent, &self.arguments.content) {
-            ("fs_read", ToolIntent::Read, None) => true,
-            ("fs_write", ToolIntent::Write, Some(content)) => {
+        match (
+            self.tool.as_str(),
+            self.intent,
+            &self.arguments.content,
+            &self.arguments.expected_content_sha256,
+        ) {
+            ("fs_read", ToolIntent::Read, None, None) => true,
+            ("fs_write", ToolIntent::Write, Some(content), expected) => {
                 content.len() <= 2048
                     && !content
                         .chars()
@@ -298,6 +315,10 @@ impl ReadCall {
                         .path
                         .split('/')
                         .all(|s| !s.is_empty() && s != "." && s != "..")
+                    && expected
+                        .as_ref()
+                        .map(|s| valid_content_sha256(s))
+                        .unwrap_or(true)
             }
             _ => false,
         }
@@ -369,6 +390,7 @@ impl ReadResult {
                                 | "replayed_call"
                                 | "result_too_large"
                                 | "cancelled"
+                                | "content_stale"
                         )
                     })))
             && serde_json::to_vec(self).is_ok_and(|b| b.len() <= 8192)

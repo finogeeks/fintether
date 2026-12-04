@@ -18,6 +18,7 @@ mod pairing;
 pub(crate) mod routes;
 mod session;
 mod signed_read;
+mod target_provenance;
 mod throttle;
 mod transport;
 mod workspace;
@@ -83,6 +84,7 @@ pub struct OwnerApp {
     pairing_store: Arc<Mutex<PairingStore>>,
     pairing_jobs: Arc<Semaphore>,
     live_devices: Arc<Mutex<std::collections::HashSet<String>>>,
+    live_device_context: target_provenance::LiveDeviceContexts,
     read_channels: signed_read::Channels,
     read_jobs: Arc<Semaphore>,
     environment_channels: environments::Channels,
@@ -190,6 +192,7 @@ impl OwnerApp {
             pairing_jobs: Arc::new(Semaphore::new(2)),
             default_devices: Arc::new(Mutex::new(HashMap::new())),
             live_devices: Arc::new(Mutex::new(std::collections::HashSet::new())),
+            live_device_context: Arc::new(Mutex::new(std::collections::HashMap::new())),
             read_channels: Arc::new(Mutex::new(std::collections::HashMap::new())),
             read_jobs: Arc::new(Semaphore::new(16)),
             environment_channels: Arc::new(Mutex::new(HashMap::new())),
@@ -2181,6 +2184,7 @@ mod tests {
     mod a17_l1;
     mod approvals;
     mod cimd;
+    mod i06_target_provenance;
     mod mcp;
     mod operator_hooks;
     mod owner_app;

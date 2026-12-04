@@ -832,6 +832,7 @@ async fn list_devices_policy_version_and_gateway_audit_taxonomy() -> anyhow::Res
                 tools: vec![],
                 policy_version: None,
                 paused_request_ids: vec![],
+                workspace_roots: None,
             }),
         };
         bad_ws

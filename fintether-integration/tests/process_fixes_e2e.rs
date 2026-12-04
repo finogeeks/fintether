@@ -391,6 +391,7 @@ async fn key_copied_close_4403_observed_by_client() -> anyhow::Result<()> {
             tools: vec![],
             policy_version: None,
             paused_request_ids: vec![],
+            workspace_roots: None,
         };
         let env = Envelope {
             v: PROTOCOL_VERSION,

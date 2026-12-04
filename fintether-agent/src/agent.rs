@@ -236,6 +236,7 @@ impl Agent {
             tools,
             policy_version,
             paused_request_ids: vec![],
+            workspace_roots: None,
         };
         self.send_payload(EnvelopePayload::Hello(hello), ulid::Ulid::new().to_string())
             .await?;

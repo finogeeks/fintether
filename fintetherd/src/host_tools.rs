@@ -2,8 +2,50 @@ use async_trait::async_trait;
 use fintether_agent::hosts::ToolProvider;
 use fintether_protocol::tool::{ToolCallRequest, ToolDescriptor, ToolIntent};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::path::PathBuf;
+use std::time::UNIX_EPOCH;
 use tokio::sync::watch;
+
+pub const EMPTY_FILE_SHA256: &str =
+    "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+
+pub fn content_sha256_label(bytes: &[u8]) -> String {
+    format!("sha256:{}", hex::encode(Sha256::digest(bytes)))
+}
+
+fn normalize_sha256_label(label: &str) -> String {
+    label
+        .strip_prefix("sha256:")
+        .map(|hex| format!("sha256:{hex}"))
+        .unwrap_or_else(|| format!("sha256:{label}"))
+}
+
+fn file_mtime_unix_ms(root: &crate::safe_fs::RootDir, rel: &str) -> Option<i64> {
+    let path = root.display_path(rel).ok()?;
+    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+    i64::try_from(modified.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok()
+}
+
+fn existing_content_sha256(root: &crate::safe_fs::RootDir, rel: &str) -> anyhow::Result<String> {
+    if crate::safe_fs::file_size(root, rel).is_ok() {
+        let content = crate::safe_fs::read_capped(root, rel)?;
+        Ok(content_sha256_label(content.as_bytes()))
+    } else {
+        Ok(EMPTY_FILE_SHA256.into())
+    }
+}
+
+fn read_payload(root: &crate::safe_fs::RootDir, rel: &str, content: String) -> Value {
+    let content_sha256 = content_sha256_label(content.as_bytes());
+    json!({
+        "path": rel,
+        "content": content,
+        "content_sha256": content_sha256,
+        "content_version": content_sha256,
+        "mtime_unix_ms": file_mtime_unix_ms(root, rel),
+    })
+}
 
 pub struct HostToolProvider {
     pub read_root: crate::safe_fs::RootDir,
@@ -204,7 +246,7 @@ impl ToolProvider for HostToolProvider {
                 crate::safe_fs::normalize_relative(rel).map_err(|e| anyhow::anyhow!("{e}"))?;
                 if let Some(fs) = &self.finsafe_fs {
                     let (content, out) = fs.read_file(&self.read_root, rel, cancel).await?;
-                    let mut val = json!({ "path": rel, "content": content });
+                    let mut val = read_payload(&self.read_root, rel, content);
                     fs.attach_exec(
                         &mut val,
                         &out,
@@ -215,7 +257,7 @@ impl ToolProvider for HostToolProvider {
                 }
                 let content = crate::safe_fs::read_capped(&self.read_root, rel)
                     .map_err(|e| anyhow::anyhow!("{e}"))?;
-                Ok(json!({ "path": rel, "content": content }))
+                Ok(read_payload(&self.read_root, rel, content))
             }
             "fs_write" => {
                 let rel = request
@@ -228,6 +270,16 @@ impl ToolProvider for HostToolProvider {
                     .get("content")
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
+                if let Some(expected) = request
+                    .arguments
+                    .get("expected_content_sha256")
+                    .and_then(|v| v.as_str())
+                {
+                    let actual = existing_content_sha256(&self.sandbox_root, rel)?;
+                    if actual != normalize_sha256_label(expected) {
+                        anyhow::bail!("content_stale");
+                    }
+                }
                 crate::safe_fs::normalize_relative(rel).map_err(|e| anyhow::anyhow!("{e}"))?;
                 if let Some(fs) = &self.finsafe_fs {
                     let out = fs
@@ -415,6 +467,66 @@ mod tests {
                 || err.to_string().contains("not a directory")
                 || err.to_string().contains("Not a directory"),
             "{err}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn fs_read_returns_content_sha256_and_updates_after_local_edit() -> anyhow::Result<()> {
+        let tmp = TempDir::new()?;
+        let read_root = tmp.path().join("read");
+        std::fs::create_dir_all(&read_root)?;
+        std::fs::write(read_root.join("fixture.txt"), "version-a")?;
+        let provider = HostToolProvider::new(read_root.clone(), read_root.clone())?;
+        let req = fintether_protocol::tool::ToolCallRequest {
+            call_id: uuid::Uuid::new_v4().to_string(),
+            tool: "fs_read".into(),
+            arguments: json!({ "path": "fixture.txt" }),
+            intent: fintether_protocol::tool::ToolIntent::Read,
+            deadline_unix_ms: None,
+            tenant: None,
+            caller_user_id: None,
+            report_task_on_deny: false,
+        };
+        let (_tx, cancel) = watch::channel(false);
+        let first = provider.call_tool(&req, cancel.clone()).await?;
+        let hash_a = first["content_sha256"].as_str().unwrap();
+        assert_eq!(first["content"], "version-a");
+        std::fs::write(read_root.join("fixture.txt"), "version-b")?;
+        let second = provider.call_tool(&req, cancel).await?;
+        let hash_b = second["content_sha256"].as_str().unwrap();
+        assert_eq!(second["content"], "version-b");
+        assert_ne!(hash_a, hash_b);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn fs_write_rejects_stale_expected_content_sha256() -> anyhow::Result<()> {
+        let tmp = TempDir::new()?;
+        let sandbox = tmp.path().join("write");
+        std::fs::create_dir_all(&sandbox)?;
+        std::fs::write(sandbox.join("draft.txt"), "current")?;
+        let provider = HostToolProvider::new(sandbox.clone(), sandbox.clone())?;
+        let req = fintether_protocol::tool::ToolCallRequest {
+            call_id: uuid::Uuid::new_v4().to_string(),
+            tool: "fs_write".into(),
+            arguments: json!({
+                "path": "draft.txt",
+                "content": "next",
+                "expected_content_sha256": EMPTY_FILE_SHA256,
+            }),
+            intent: fintether_protocol::tool::ToolIntent::Write,
+            deadline_unix_ms: None,
+            tenant: None,
+            caller_user_id: None,
+            report_task_on_deny: false,
+        };
+        let (_tx, cancel) = watch::channel(false);
+        let err = provider.call_tool(&req, cancel).await.unwrap_err();
+        assert!(err.to_string().contains("content_stale"));
+        assert_eq!(
+            std::fs::read_to_string(sandbox.join("draft.txt"))?,
+            "current"
         );
         Ok(())
     }

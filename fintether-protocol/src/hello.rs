@@ -2,6 +2,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::tool::ToolDescriptor;
 
+/// Owner-configured directory roots for the current `fintetherd connect` session.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceWorkspaceRoots {
+    pub read_root: String,
+    /// Stable directory identity for the read root (for example `unix-devino:…`).
+    pub read_root_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_root: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_root_id: Option<String>,
+}
+
 /// WebSocket close code when the gateway rejects a device due to copied/replayed key material.
 pub const WS_CLOSE_KEY_COPIED: u16 = 4403;
 
@@ -30,6 +43,8 @@ pub struct DeviceHello {
     pub policy_version: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub paused_request_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_roots: Option<DeviceWorkspaceRoots>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema)]

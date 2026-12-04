@@ -157,6 +157,7 @@ struct Live {
     channels: super::signed_read::Channels,
     environment_channels: super::environments::Channels,
     defaults: Arc<Mutex<std::collections::HashMap<String, crate::pairing_store::DefaultAdmission>>>,
+    contexts: super::target_provenance::LiveDeviceContexts,
 }
 impl Drop for Live {
     fn drop(&mut self) {
@@ -164,6 +165,7 @@ impl Drop for Live {
         self.environment_channels.lock().remove(&self.id);
         self.defaults.lock().remove(&self.id);
         self.ids.lock().remove(&self.id);
+        self.contexts.lock().remove(&self.id);
     }
 }
 /// Per-session flow control for terminal ACK replay. A confirm already on the
@@ -800,11 +802,17 @@ async fn authenticate<T: AsyncRead + AsyncWrite + Unpin>(
         anyhow::ensure!(!ids.contains(&id), "duplicate device session");
         ids.insert(id.clone());
     }
+    if let EnvelopePayload::Hello(h) = &hello.envelope.payload {
+        if let Some(roots) = h.workspace_roots.clone() {
+            app.live_device_context.lock().insert(id.clone(), roots);
+        }
+    }
     let live = Live {
         ids: app.live_devices.clone(),
         channels: app.read_channels.clone(),
         environment_channels: app.environment_channels.clone(),
         defaults: app.default_devices.clone(),
+        contexts: app.live_device_context.clone(),
         id: id.clone(),
     };
     let build = hello.daemon.clone();
