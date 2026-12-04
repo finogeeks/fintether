@@ -264,6 +264,7 @@ impl OwnerApp {
             "Owner API only: owner.enroll owner.grants. This is privileged owner enrollment/grant authority, not MCP access or approval authority. Only authorize an app you operate and trust. Defaults require an already enrolled live admitted device and fresh key proof; disabled defaults cannot be re-enabled by this consent."
         };
         let body=format!("<h1>Authorize trusted owner app?</h1><p>{}</p><p>{}</p><form method=\"post\" action=\"/oauth/owner-consent\">{}{}<button name=\"decision\" value=\"deny\">Deny</button><button name=\"decision\" value=\"approve\">Authorize owner app</button></form>",escape(&r.client_id),copy,hidden("csrf",&s.csrf),hidden("request_id",&key));
+        let redirect_uri = r.redirect_uri.clone();
         api.pending.insert(
             key,
             Pending {
@@ -276,7 +277,7 @@ impl OwnerApp {
                 issued: now,
             },
         );
-        Ok(html(200, &body))
+        Ok(html_allowing_redirect(200, &body, Some(&redirect_uri)))
     }
     pub(super) fn owner_app_consent(
         &self,
@@ -308,6 +309,7 @@ impl OwnerApp {
             .pending
             .remove(&f["request_id"])
             .ok_or(StatusCode::BAD_REQUEST)?;
+        let redirect_uri = p.request.redirect_uri.clone();
         self.owner_audit
             .owner_app(
                 "owner_app_consent",
@@ -337,15 +339,7 @@ impl OwnerApp {
                 .query_pairs_mut()
                 .append_pair("error", "access_denied");
         }
-        let mut result = response(StatusCode::SEE_OTHER, "", "text/plain");
-        result.headers_mut().insert(
-            "location",
-            redirect
-                .as_str()
-                .parse()
-                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?,
-        );
-        Ok(result)
+        see_other_client(redirect.as_str(), &redirect_uri)
     }
     pub(super) fn owner_app_token(&self, r: TokenRequest) -> Result<Response<String>, StatusCode> {
         let TokenRequest::Code {

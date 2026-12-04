@@ -113,6 +113,7 @@ impl OwnerApp {
     pub(super) async fn oauth_route(
         &self,
         req: Request<String>,
+        diag: &Diag,
     ) -> Result<Response<String>, StatusCode> {
         let path = req.uri().path();
         match (req.method().as_str(), path) {
@@ -452,14 +453,37 @@ impl OwnerApp {
                     ));
                 }
                 body.push_str("</select></label><label>Explicit tool names <input name=\"scope\" maxlength=\"2048\"></label><button type=\"submit\" name=\"decision\" value=\"deny\">Deny</button><button type=\"submit\" name=\"decision\" value=\"approve\">Approve selected device and tools</button></form><p>If password verification is older than15 minutes, re-authenticate from Account and restart this authorization request.</p>");
-                Ok(html(200, &body))
+                let redirect_uri = pending.redirect_uri.clone();
+                Ok(html_allowing_redirect(200, &body, Some(&redirect_uri)))
             }
             ("POST", "/oauth/consent") => {
-                let id = cookie_value(&req, OWNER_COOKIE)?.ok_or(StatusCode::UNAUTHORIZED)?;
+                let id = cookie_value(&req, OWNER_COOKIE)?.ok_or_else(|| {
+                    diag.deny(StatusCode::UNAUTHORIZED, "consent_session_missing")
+                })?;
                 let f = form(
                     &req,
                     &["csrf", "request_id", "device_id", "scope", "decision"],
-                )?;
+                )
+                .map_err(|status| {
+                    diag.deny(
+                        status,
+                        if status == StatusCode::FORBIDDEN {
+                            "consent_csrf_missing"
+                        } else {
+                            "consent_form_invalid"
+                        },
+                    )
+                })?;
+                let now = self.clock.now();
+                let session = self.state.lock().sessions.get(&id, now).ok_or_else(|| {
+                    diag.deny(StatusCode::UNAUTHORIZED, "consent_session_missing")
+                })?;
+                if !session.fresh(now) {
+                    return Err(diag.deny(StatusCode::UNAUTHORIZED, "consent_session_stale"));
+                }
+                if !session::secret_eq(&session.csrf, &f["csrf"]) {
+                    return Err(diag.deny(StatusCode::FORBIDDEN, "consent_csrf_mismatch"));
+                }
                 let decision = ConsentDecision {
                     session_id: id.clone(),
                     request_id: f["request_id"].clone(),
@@ -476,15 +500,24 @@ impl OwnerApp {
                         }),
                         move |store, owner, now| store.consent_oauth(&owner, decision, now),
                     )
-                    .await?;
-                let mut r = response(StatusCode::SEE_OTHER, "", "text/plain");
-                r.headers_mut().insert(
-                    "location",
-                    location
-                        .parse()
-                        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?,
-                );
-                Ok(r)
+                    .await
+                    .map_err(|status| {
+                        diag.deny(
+                            status,
+                            match status {
+                                StatusCode::FORBIDDEN => "consent_pending_rejected",
+                                StatusCode::UNAUTHORIZED => "consent_session_rejected",
+                                StatusCode::BAD_REQUEST => "consent_request_invalid",
+                                StatusCode::TOO_MANY_REQUESTS => "consent_limited",
+                                StatusCode::SERVICE_UNAVAILABLE => "consent_unavailable",
+                                _ => "consent_refused",
+                            },
+                        )
+                    })?;
+                // Chromium applies the consent document's form-action to this
+                // redirect. The source is derived from the URI without its query,
+                // so the authorization code stays out of the policy header.
+                see_other_client(&location, &location)
             }
             _ => Err(StatusCode::METHOD_NOT_ALLOWED),
         }

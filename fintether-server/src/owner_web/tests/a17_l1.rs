@@ -27,11 +27,24 @@ where
     ) -> T,
     T: Future<Output = Result<World>>,
 {
+    in_world_for(observe, Duration::from_secs(90), test).await
+}
+
+/// Same as [`in_world`], with an explicit real-time budget. One lifecycle test
+/// polls for up to 120s after a partition heal, so 90s cannot cover that wait.
+async fn in_world_for<F, T>(observe: bool, budget: Duration, test: F) -> Result<()>
+where
+    F: FnOnce(
+        World,
+        Option<tokio::sync::mpsc::UnboundedReceiver<crate::pairing_cli::a17_support::Checkpoint>>,
+    ) -> T,
+    T: Future<Output = Result<World>>,
+{
     let strict = StrictFixture::install();
     let mut world = World::new().await?;
     let checkpoints = observe.then(|| world.observe_checkpoints());
     world.start_daemon().await?;
-    let world = tokio::time::timeout(Duration::from_secs(90), test(world, checkpoints))
+    let world = tokio::time::timeout(budget, test(world, checkpoints))
         .await
         .map_err(|_| anyhow::anyhow!("A-17 test exceeded its real-time budget"))??;
     world.shutdown().await?;

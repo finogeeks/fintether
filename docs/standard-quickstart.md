@@ -117,9 +117,9 @@ Alternative: run the same command **without** `nohup`/`&` in this terminal and l
 
 In the **operator** terminal (`cd` repo root; `source scripts/standard-quickstart-env.sh` and helpers as needed).
 
-In a browser **on the gateway machine**, open `http://127.0.0.1:8790/setup`. Choose a password of at least 15 characters, confirm it and submit. From another machine, use `ssh -L 127.0.0.1:8790:127.0.0.1:8790 you@gateway` and open the same URL. Setup closes permanently (HTTP 410) once the owner exists.
+In a browser **on the gateway machine**, open `http://127.0.0.1:8790/setup`. You choose a password of at least 15 characters, confirm it and submit. From another machine, use `ssh -L 127.0.0.1:8790:127.0.0.1:8790 you@gateway` and open the same URL. Setup closes permanently (HTTP 410) once the owner exists. FinTether does not email or display that password later. The browser page does not write a password file.
 
-Equivalent terminal steps. The password lives only in a 0600 file and is never echoed:
+The terminal steps below are optional. Only they create `$FT/owner-password.txt`. The password lives only in that 0600 file and is never echoed:
 
 ```sh
 (umask 077; openssl rand -base64 24 | tr -d '\n' > "$FT/owner-password.txt")
@@ -134,7 +134,7 @@ curl -sS -o /dev/null -w 'setup: %{http_code}\n' -H 'Origin: http://127.0.0.1:87
 
 ## 5. Sign in as owner over HTTPS
 
-Browser: open `https://localhost:8788/owner` and enter the password. You have about **5 minutes** from loading the sign-in page to submitting it; after that, reload the page. For the test CA, trust it only in a disposable browser profile.
+Browser: open `https://localhost:8788/owner` and enter the password you chose at setup. If you used the terminal steps above, that password is `$FT/owner-password.txt`. You have about **5 minutes** from loading the sign-in page to submitting it; after that, reload the page. For the test CA, trust it only in a disposable browser profile. **Verify password again** on the signed-in page is this same password. It refreshes about 15 minutes of freshness. It does not change the password.
 
 Terminal equivalent (an owner session in a private cookie jar):
 
@@ -235,7 +235,7 @@ oc -H 'Content-Type: application/json' -H "X-CSRF-Token: $OCSRF" \
 DEV=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["device_id"])' "$FT/device/pairing.json")
 ```
 
-10b. Authorize. The agent sends you to `/oauth/authorize`. In the browser you see **Authorize this client?**; pick the device, type the tool names (`fs_read`, or `fs_write` for a write client) and choose **Approve selected device and tools**. The gateway redirects to the agent's `redirect_uri` with `code`, `state` and `iss`. Terminal equivalent for a read-only client (`authorize` is provided by `scripts/standard-quickstart-helpers.sh`):
+10b. Authorize. Sign in at `/owner` first, with the owner password from setup (or `$FT/owner-password.txt` if you used the terminal generator). The agent sends you to `/oauth/authorize`. If that page says **Request refused**, sign in at `/owner` and start the agent's sign-in again. In the browser you see **Authorize this client?**; pick one device, type the tool names (`fs_read`, or `fs_write` for a write client) and choose **Approve selected device and tools**. The gateway redirects to the agent's `redirect_uri` with `code`, `state` and `iss`. Terminal equivalent for a read-only client (`authorize` is provided by `scripts/standard-quickstart-helpers.sh`):
 
 ```sh
 source scripts/standard-quickstart-helpers.sh   # if not already
@@ -304,8 +304,12 @@ Stop the device connect process (Ctrl-C or `kill "$(cat "$FT/daemon.pid")"` if b
   - `login_rate_limited`: wait and retry.
   - `post_origin_missing_or_mismatch` / `host_mismatch`: the URL you used doesn't exactly match `--owner-origin`. Use the same scheme, host and port; no proxies.
   - `login_csrf_mismatch`: resubmitted form.
-  The log also records Origin, Referer origin, Host and Sec-Fetch facts, and yes/no flags for the cookie and CSRF. Passwords, cookies and tokens are never logged.
-- **Setup returns 410**: an owner already exists. Use `--owner-reset` offline (see [gateway-setup.md](gateway-setup.md)) only if you lost the password.
+  - `consent_session_stale`: password verification is older than 15 minutes. Sign in again, then start the agent's sign-in again.
+  - `consent_pending_rejected`: the approval form is not the one opened by this owner session (including after a new sign-in) or it has expired. Start sign-in from the agent again. Owner, CSRF, and origin checks are unchanged.
+  - `consent_csrf_mismatch`: the form token does not match this session.
+  The log also records Origin, Referer origin, Host and Sec-Fetch facts, and yes/no flags for the cookie and CSRF. A long authorize URL is logged as its origin only. Passwords, cookies, tokens and authorization codes are never logged.
+- **Consent page does not change after Approve**: the gateway may already have issued the code. Chrome blocks the redirect to the agent's callback when the consent page's `form-action` is only `'self'`. The released v0.1.1 binary does this until the gateway is rebuilt. The callback must be the redirect registered for that request; an unregistered one is still refused.
+- **Setup returns 410**: an owner already exists. Sign in at `/owner` with the password you chose. FinTether does not display it. Use `--owner-reset` offline (see [gateway-setup.md](gateway-setup.md)) only if you lost the password. Reset revokes every agent grant. It is not a way to look the password up.
 - **`fintetherd` TLS errors**: set `FINTETHER_TLS_CA_FILE` to your private CA's public certificate, or use a publicly trusted certificate. There's no insecure or skip-verify flag.
 - **Device shows paired but the agent can't call it**: the device must be connected (step 9) with `--read-root`/`--policy-file`, and the agent's consent must name that device and tool.
 - **`upgrade_required`**: the daemon is older than the gateway's supported version. Update `fintetherd`; pairing is preserved.

@@ -205,11 +205,11 @@ On your laptop, open an SSH tunnel to the setup page:
 ssh -L 127.0.0.1:8790:127.0.0.1:8790 you@gw.example.com
 ```
 
-Open **http://127.0.0.1:8790/setup** in your laptop's browser, choose a password of at least 15 characters, and confirm. The setup page then closes forever (HTTP 410).
+Open **http://127.0.0.1:8790/setup** in your laptop's browser. You choose a password of at least 15 characters and confirm it. FinTether does not generate a password, email it, or show it again. The setup page then closes forever (HTTP 410). It does not write a password file.
 
-Sign in at **https://gw.example.com:8788/owner**. You will use this page to create pairing codes, approve agents and writes, and revoke access. Keep it bookmarked.
+Sign in at **https://gw.example.com:8788/owner** with that same password. You will use this page to create pairing codes, approve agents and writes, and revoke access. Keep it bookmarked. When an agent later asks for a password in the browser, it is this password. **Verify password again** on this page is the same password. It does not create another account and it does not change the password. It refreshes about 15 minutes of freshness for pairing and approvals.
 
-**Lost the password?** Stop the gateway, then on the server:
+**Lost the password?** This is not a lookup. Reset sets a new password and revokes every agent grant. Stop the gateway, then on the server:
 
 ```sh
 sudo systemctl stop fintether-gateway
@@ -266,7 +266,7 @@ Back up `/var/lib/fintether/gateway-data` (especially `gateway-signing.key`) and
 | `owner setup must bind an explicit loopback address` | `--owner-setup-bind` is not `127.0.0.1` | Use `127.0.0.1:8790` |
 | `forwarded_header_forbidden` (403) | A reverse proxy or Cloudflare orange cloud | Connect directly; grey-cloud DNS |
 | `host_mismatch` / `post_origin_missing_or_mismatch` | URL used ≠ `--owner-origin` | Same scheme, host and port everywhere |
-| `/setup` returns 410 | Owner already exists | Sign in at `/owner`, or use `--owner-reset` |
+| `/setup` returns 410 | Owner already exists. The password is the one you chose then. It is not shown again | Sign in at `/owner`. Use `--owner-reset` only if that password is lost. Reset revokes every agent grant |
 | Every page says "Request refused" and the log shows `owner_not_provisioned` | No owner yet | Create the owner (step 5) |
 | Clients fail TLS right after renewal | Gateway not restarted | `systemctl restart fintether-gateway` |
 | Data appears "lost" after a restart | A relative `--data-dir` | Use an absolute path |

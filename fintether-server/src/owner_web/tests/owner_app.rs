@@ -54,6 +54,10 @@ async fn owner_app_pkce_issues_role_separated_bearer_and_challenge() {
         "allowlisted owner-app consent must not use MCP device/tool authorization"
     );
     assert!(page.body().contains("owner.enroll"));
+    assert!(page.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .contains("form-action 'self' https://owner-app.invalid/callback"));
     let id = hidden(page.body(), "request_id");
     let csrf = hidden(page.body(), "csrf");
     let consent = app
@@ -74,8 +78,13 @@ async fn owner_app_pkce_issues_role_separated_bearer_and_challenge() {
         )
         .await;
     assert_eq!(consent.status(), 303);
+    let consent_csp = consent.headers()["content-security-policy"]
+        .to_str()
+        .unwrap();
+    assert!(consent_csp.contains("form-action 'self' https://owner-app.invalid/callback"));
     let location = url::Url::parse(consent.headers()["location"].to_str().unwrap()).unwrap();
     let pairs: std::collections::HashMap<_, _> = location.query_pairs().into_owned().collect();
+    assert!(!consent_csp.contains(pairs["code"].as_str()));
     assert_eq!(pairs["iss"], ORIGIN);
     assert_eq!(pairs["state"], "owner-state-1234567890");
     let token_req = || {

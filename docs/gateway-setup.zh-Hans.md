@@ -180,11 +180,11 @@ journalctl -u fintether-gateway -f      # 日志时间为 UTC
 ssh -L 127.0.0.1:8790:127.0.0.1:8790 you@gw.example.com
 ```
 
-在笔记本浏览器中打开 **http://127.0.0.1:8790/setup**，设置至少 15 个字符的密码并确认。之后设置页面永久关闭（HTTP 410）。
+在笔记本浏览器中打开 **http://127.0.0.1:8790/setup**。你自己设定至少 15 个字符的密码并确认。FinTether 不会生成密码，不会发邮件，之后也不会再显示它。设置页面随后永久关闭（HTTP 410）。它不会写出密码文件。
 
-在 **https://gw.example.com:8788/owner** 登录。你会在这里生成配对码、批准智能体和写入、撤销访问。建议收藏。
+用这同一个密码在 **https://gw.example.com:8788/owner** 登录。你会在这里生成配对码、批准智能体和写入、撤销访问。建议收藏。之后智能体在浏览器里要密码时，就是这个密码。该页面上的 **Verify password again**（重新验证密码）要的也是这个密码。它不是另一个账号，也不会改密码。它把新鲜度刷新大约 15 分钟，配对和审批需要这段时间。
 
-**忘记密码？**先停止网关，然后在服务器上：
+**忘记密码？**这不是查询。重置会设一个新密码，并撤销所有智能体授权。先停止网关，然后在服务器上：
 
 ```sh
 sudo systemctl stop fintether-gateway
@@ -241,7 +241,7 @@ sudo certbot renew --dry-run
 | `owner setup must bind an explicit loopback address` | `--owner-setup-bind` 不是 `127.0.0.1` | 使用 `127.0.0.1:8790` |
 | `forwarded_header_forbidden`（403） | 有反向代理或 Cloudflare 橙色云 | 直接连接；DNS 用灰色云 |
 | `host_mismatch` / `post_origin_missing_or_mismatch` | 使用的地址 ≠ `--owner-origin` | 所有地方使用相同的协议、主机名和端口 |
-| `/setup` 返回 410 | 所有者已存在 | 在 `/owner` 登录，或使用 `--owner-reset` |
+| `/setup` 返回 410 | 所有者已存在。密码是你当时自己设定的，之后不会再显示 | 在 `/owner` 登录。只有密码丢了才用 `--owner-reset`。重置会撤销所有智能体授权 |
 | 所有页面都显示 “Request refused”，日志为 `owner_not_provisioned` | 还没有所有者 | 创建所有者（第 5 步） |
 | 续期后客户端 TLS 失败 | 网关没有重启 | `systemctl restart fintether-gateway` |
 | 重启后数据像是“丢了” | `--data-dir` 用了相对路径 | 改用绝对路径 |

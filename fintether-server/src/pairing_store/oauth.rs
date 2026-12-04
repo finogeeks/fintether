@@ -49,6 +49,8 @@ pub struct ConsentPage {
     pub request_id: String,
     pub client: ClientRegistration,
     pub unverified: bool,
+    /// Redirect URI already validated for this pending request.
+    pub redirect_uri: String,
 }
 #[derive(Deserialize, Serialize)]
 struct Pending {
@@ -570,6 +572,7 @@ impl PairingStore {
             return Err(PairingError::Limited);
         }
         let id = secret();
+        let redirect_uri = request.redirect_uri.clone();
         let pending = Pending {
             owner: owner.clone(),
             session_hash: hash("session", session),
@@ -589,6 +592,7 @@ impl PairingStore {
             request_id: id,
             client: registration,
             unverified,
+            redirect_uri,
         })
     }
     pub fn consent_oauth(

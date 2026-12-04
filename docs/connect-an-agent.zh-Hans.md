@@ -24,11 +24,25 @@ bash scripts/register-oauth-client.sh \
   '<显示名称>'
 ```
 
-它会要求输入一次所有者密码（不显示、不保存），完成登记，并打印 `client_id` 和 `redirect_uri`。client ID 只是一个网址形式的唯一名字，不需要是真实网站。回调地址必须是智能体实际使用的那个；下面各小节给出了每种智能体的值。
+它会要求输入一次所有者密码（不显示，脚本也不保存），完成登记，并打印 `client_id` 和 `redirect_uri`。这个密码就是你在设置页自己选定的那个，见下文。client ID 只是一个网址形式的唯一名字，不需要是真实网站。回调地址必须是智能体实际使用的那个；下面各小节给出了每种智能体的值。
 
 使用私有或测试 CA 时，先 `export FINTETHER_TLS_CA_FILE=/path/to/ca.pem`。
 
-**进行第 3 步之前，先在浏览器中登录 `https://<你的网关>/owner`。**只有在你有所有者会话时，智能体的登录页面才有效。
+## 所有者密码
+
+这个密码是你自己创建的。在一次性页面 `http://127.0.0.1:8790/setup` 上设定至少 15 个字符并确认。网关在另一台机器上时，用 SSH 隧道打开该页面。FinTether 不会生成密码，不会发邮件，之后也不会再显示它。提交后该页面关闭（HTTP 410）。
+
+登记脚本要密码时，以及浏览器在 `https://<你的网关>/owner` 要密码时，都填这同一个密码。Cursor 的 MCP 登录如果发现你还没登录，就会打开这个页面。
+
+普通设置页不会保存密码文件。只有当你使用了 [standard-quickstart.md](standard-quickstart.md) 里可选的终端步骤时，才会有 `$FT/owner-password.txt`（权限 0600）。去读那个文件。不要把它贴进聊天。
+
+先在浏览器打开 `https://<你的网关>/owner` 并登录，再从智能体发起登录。同意页需要这个浏览器会话。如果授权页显示 **Request refused**，先在 `/owner` 登录，然后重新从智能体发起登录。
+
+已登录的所有者页面上，**Verify password again**（重新验证密码）要的是这同一个密码。它不是第二个账号，也不会改密码。它把“密码新鲜度”刷新大约 15 分钟。创建配对码和之后的审批需要这段新鲜度。
+
+密码丢了？`--owner-reset` 会设一个新密码，并撤销所有智能体授权。它不能用来查回旧密码。见 [gateway-setup.zh-Hans.md](gateway-setup.zh-Hans.md)。
+
+按这个顺序做：在设置页设定所有者密码，在 `/owner` 登录，配对设备，登记智能体，发起 MCP 登录，然后批准一台设备和你填写的工具，例如 `fs_read`。
 
 ## 智能体可以调用什么
 
@@ -72,7 +86,7 @@ bash scripts/register-oauth-client.sh \
    }
    ```
 
-3. 登录：CLI 中运行 `agent mcp login fintether`；桌面版在 MCP 设置中使用该服务器的登录控件。打开显示的页面，选择设备，填写工具（例如 `fs_read`），批准。
+3. 登录：CLI 中运行 `agent mcp login fintether`；桌面版在 MCP 设置中使用该服务器的登录控件。如果浏览器要密码，填写设置时选定的所有者密码（见[所有者密码](#所有者密码)）。你应该已经在 `https://<你的网关>/owner` 登录。打开显示的页面，选择一台设备，填写工具（例如 `fs_read`），批准。浏览器应离开同意页并打开 `http://localhost:8787/callback`，Cursor 才能完成登录。如果页面显示 **Request refused**，先在 `/owner` 登录，再重新发起这次登录。如果点击批准后页面仍停在「Authorize this client?」，说明网关已经接受决定，但浏览器拦截了回调；请使用允许该已登记回调的网关构建。不要关闭证书校验。
 4. 检查：`agent mcp list` 显示 `fintether: ready`。
 
 说明：

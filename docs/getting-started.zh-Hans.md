@@ -65,9 +65,11 @@ fintether-gateway \
 
 ### 3. 设置所有者密码
 
-在这台电脑的浏览器中打开 **http://127.0.0.1:8790/setup**，设置至少 15 个字符的密码。这个页面只能使用一次。
+在这台电脑的浏览器中打开 **http://127.0.0.1:8790/setup**。你自己设定至少 15 个字符的密码。FinTether 不会生成密码，不会发邮件，之后也不会再显示它。这个页面只能使用一次，提交后关闭（HTTP 410）。这个页面不会写出密码文件。
 
-然后打开 **https://localhost:8788/owner** 并登录。浏览器会对测试证书发出警告；仅在本次试用中继续（或者把 `$FT/tls/ca.pem` 导入一个单独的浏览器配置文件）。
+然后打开 **https://localhost:8788/owner**，用这同一个密码登录。浏览器会对测试证书发出警告；仅在本次试用中继续（或者把 `$FT/tls/ca.pem` 导入一个单独的浏览器配置文件）。
+
+该页面上的 **Verify password again**（重新验证密码）要的是这同一个密码。它不是新账号，也不会改密码。它把新鲜度刷新大约 15 分钟，配对和之后的审批需要这段时间。
 
 ### 4. 配对设备
 
@@ -98,7 +100,7 @@ fintetherd connect --data-dir "$FT/device" \
 
 ### 6. 接入智能体
 
-任选其一：[Cursor](connect-an-agent.zh-Hans.md#cursor-桌面版与-cursor-cli)、[Codex CLI](connect-an-agent.zh-Hans.md#codex-cli)，或[其他任何 MCP 客户端 / curl](connect-an-agent.zh-Hans.md#其他任何-mcp-客户端)。试用时网关地址用 `https://localhost:8788`，并让智能体信任你的测试 CA（各小节有说明）。
+任选其一：[Cursor](connect-an-agent.zh-Hans.md#cursor-桌面版与-cursor-cli)、[Codex CLI](connect-an-agent.zh-Hans.md#codex-cli)，或[其他任何 MCP 客户端 / curl](connect-an-agent.zh-Hans.md#其他任何-mcp-客户端)。试用时网关地址用 `https://localhost:8788`，并让智能体信任你的测试 CA（各小节有说明）。浏览器要密码时，填第 3 步你自己设定的所有者密码。先在 `/owner` 登录，再打开智能体的同意页。说明见[所有者密码](connect-an-agent.zh-Hans.md#所有者密码)。
 
 ### 7. 让智能体干活
 
@@ -134,6 +136,6 @@ fintetherd connect --data-dir "$FT/device" \
 | 设备：TLS / 证书错误 | 私有或测试证书 | 在 `pair` 和 `connect` 时设置 `FINTETHER_TLS_CA_FILE` 指向 CA 文件 |
 | `fintetherd connect` 拒绝策略文件 | `policy.json` 其他用户可读 | `chmod 600 policy.json` |
 | 智能体收到 `device_offline` | `fintetherd connect` 没在运行 | 重新启动它 |
-| 批准失败 | 距离你上次输入密码超过 15 分钟 | 在 `/owner` 上使用 **Verify password again**（重新验证密码）后重试 |
+| 批准失败 | 密码校验已经超过大约 15 分钟 | 在 `/owner` 上点 **Verify password again**（重新验证密码），输入同一个所有者密码。这不会新建账号，也不会改密码。然后重试 |
 
 更多：[部署网关 § 故障排查](gateway-setup.zh-Hans.md#故障排查)。

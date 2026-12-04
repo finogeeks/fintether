@@ -66,7 +66,7 @@ If the device is offline or `fintetherd connect` is not running, the gateway ret
 | **Gateway** | Your own small server in the middle. It hosts your owner pages, signs agents in, and relays tool calls to devices. | The `fintether-gateway` program |
 | **Device** | A computer whose files or tools you want an agent to use. | Runs `fintetherd` |
 | **fintetherd** ("device daemon") | The program on the device. "Daemon" just means it keeps running in the background. | `fintetherd pair`, `fintetherd connect` |
-| **Owner** | You. The single person who controls the gateway. There is one owner password per gateway. | `/owner` pages |
+| **Owner** | You. The single person who controls the gateway. There is one owner password per gateway. You choose it at setup. FinTether does not email it or show it later. | `/owner` pages |
 | **Agent** | The AI program that calls tools: Cursor, Codex, Claude, your own harness. FinTether calls an agent an "MCP client". | Your agent's MCP settings |
 | **MCP** (Model Context Protocol) | The common way AI agents discover and call tools. Your gateway offers one MCP address. | `https://<your-gateway>/mcp` |
 | **fintether-cli** | A helper for operators and developers (for example to check audit logs). Not needed on devices. | `fintether-cli audit-verify` |

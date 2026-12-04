@@ -40,7 +40,7 @@ Gateway install (on the Linux server, as root): download `install-gateway.sh` fr
 ## Order
 
 1. **Gateway.** Install the v0.1.1 gateway. Set `FINTETHER_OWNER_ORIGIN` to the exact `https://host:port` everyone will use. Start it (systemd on a real host, or the foreground command in [getting-started.md](getting-started.md) for a trial).
-2. **Owner.** Open the loopback setup page (`http://127.0.0.1:8790/setup`, through an SSH tunnel if the gateway is remote). Choose a password of at least 15 characters. Until this exists, public HTTPS answers **Request refused** (`owner_not_provisioned`). That is not a pairing failure.
+2. **Owner password.** You choose it. Open `http://127.0.0.1:8790/setup` (through an SSH tunnel if the gateway is remote). Type at least 15 characters and confirm. FinTether does not generate a password, email it, or show it later. The page then closes (HTTP 410). Until an owner exists, public HTTPS answers **Request refused** (`owner_not_provisioned`). That is not a pairing failure. The browser setup page does not write a password file. `$FT/owner-password.txt` exists only if you used the optional terminal generator in [standard-quickstart.md](standard-quickstart.md).
 3. **Device folders.** On the device, create a private data directory, a read directory, and a write directory. Put the fixture only in the read directory:
 
    ```sh
@@ -78,7 +78,17 @@ Gateway install (on the Linux server, as root): download `install-gateway.sh` fr
    - **Shared directory:** the path from step 5. v0.1.1's consent page does not receive it. A gateway build from this tree adds a short reminder on the consent page (`id="first-task-visibility"`) and still does not display the path. Showing the live directory and a content version in the product is [I06](https://github.com/finogeeks/fintether/issues/23), which this journey does not implement.
    - **Access:** type `fs_read` and nothing else. The field is empty until you type. Do not type a wildcard. Do not grant `fs_write` for this task. Approving `fs_read` does not approve a write.
 
-7. **Register and sign in the client.** [connect-an-agent.md](connect-an-agent.md). For the manual check, use the Cursor section and the callback `http://localhost:8787/callback`. Sign in as owner in the browser first. On the consent page, select the device from step 6 and type `fs_read`.
+7. **Register and sign in the client.** [connect-an-agent.md](connect-an-agent.md). For the manual check, use the Cursor section and the callback `http://localhost:8787/callback`.
+
+   Before Cursor opens the browser, sign in at `https://<your-gateway>/owner` with the password from step 2. MCP sign-in uses that same password. FinTether will not display it. If you created the owner with the quickstart's `openssl` steps, the password is the text in `$FT/owner-password.txt`. If the authorization page says **Request refused**, sign in at `/owner`, then start Cursor's sign-in again.
+
+   **Verify password again** on `/owner` is this same password. It is not a second account and it does not change the password. It refreshes about 15 minutes of freshness for pairing codes and later approvals.
+
+   Lost the password? `--owner-reset` sets a new one and revokes every agent grant. It is not a way to look the password up.
+
+   Order: set the owner password, sign in at `/owner`, pair the device, register the agent, start MCP sign-in, approve one device and `fs_read`.
+
+   On the consent page, select the device from step 6 and type `fs_read`. After Approve, the browser must reach `http://localhost:8787/callback`. The released v0.1.1 gateway keeps `form-action 'self'` and Chrome will not follow this cross-origin redirect; a gateway rebuilt from this fix will. Do not disable certificate checks to get past it.
 8. **One read.** Ask the agent: *Using the fintether MCP tools, list my devices, then read hello.txt on the device you were shown.* The result should contain `hello from my device`. The path is relative to `--read-root`.
 
 Stop here. The first task is done.

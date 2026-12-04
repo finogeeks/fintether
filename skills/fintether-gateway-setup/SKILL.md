@@ -62,11 +62,14 @@ Follow [docs/gateway-setup.md](../../docs/gateway-setup.md). You prepare; the hu
 
 ## Owner account (must pause)
 
-Until an owner exists, public HTTPS may show “Request refused”. Setup is **only** on loopback:
+Until an owner exists, public HTTPS may show “Request refused”. Setup is **only** on loopback. The human creates the password. The gateway does not generate one, email it, or show it again. The setup page does not write a password file.
 
 1. Human opens SSH tunnel: `ssh -L 127.0.0.1:8790:127.0.0.1:8790 user@gateway-host`
-2. Human visits `http://127.0.0.1:8790/setup`, sets password (≥15 chars). **Never** echo the password into chat after first acknowledgment.
-3. Human signs in at `https://<owner-origin>/owner`.
+2. Human visits `http://127.0.0.1:8790/setup` and chooses a password of at least 15 characters. After submit the page closes (HTTP 410). **Never** echo the password into chat, and do not invent a stored password.
+3. Human signs in at `https://<owner-origin>/owner` with that same password. MCP sign-in and the registration script ask for this password. The consent page needs this browser session. If it says “Request refused”, sign in at `/owner`, then start the agent's sign-in again.
+4. **Verify password again** on `/owner` is the same password. It is not a second account and it does not change the password. It refreshes about 15 minutes of freshness for pairing and later approvals.
+5. A file named `owner-password.txt` exists only if someone used the optional terminal generator in `docs/standard-quickstart.md` (`openssl rand -base64 24`, mode 0600, path `$FT/owner-password.txt`). Do not assume that file exists.
+6. Lost password: `--owner-reset` sets a new password and revokes every agent grant. It is not a lookup. Say that before anyone runs it.
 
 ## Verify (required)
 

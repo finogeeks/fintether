@@ -19,10 +19,20 @@ struct Rpc {
 struct Call {
     name: String,
     arguments: Value,
+    /// MCP reserves `_meta` (e.g. `progressToken`) on every request's params.
+    /// Accepted and ignored; it never reaches tool arguments.
+    #[serde(default)]
+    _meta: Option<serde_json::Map<String, Value>>,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Empty {}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MetaOnly {
+    #[serde(default)]
+    _meta: Option<serde_json::Map<String, Value>>,
+}
 /// Wire revisions implemented by this Standard stateless HTTP adapter (newest first).
 const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
 
@@ -288,8 +298,9 @@ pub(super) async fn respond(
         "application/json",
     )
 }
+/// Params with no fields other than the MCP-reserved `_meta` object.
 fn empty(value: &Value) -> bool {
-    value.is_null() || value.as_object().is_some_and(|m| m.is_empty())
+    value.is_null() || serde_json::from_value::<MetaOnly>(value.clone()).is_ok()
 }
 
 fn tool_error(code: &str) -> Value {

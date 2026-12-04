@@ -301,7 +301,8 @@ async fn subsecond_expired_pause_is_not_executed() -> Result<()> {
 
 #[tokio::test]
 async fn reconnect_resumes_offline_approval() -> Result<()> {
-    in_world(false, |world, _| async move {
+    // The settle below is allowed 120s. The shared 90s world budget ends first.
+    super::in_world_for(false, Duration::from_secs(180), |world, _| async move {
         let content_a = random_content();
         let call_a = world.submit_write("offline-a.txt", &content_a).await?;
         world

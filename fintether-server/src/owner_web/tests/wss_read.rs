@@ -299,6 +299,46 @@ async fn signed_read_hostile_results_and_inflight_revoke_never_escape_http() {
     eprintln!("PASS real TLS signed hostile result/replay + dispatched-result revoke: {checks} checks; malicious result is NOT a device tool execution");
 }
 #[tokio::test]
+async fn signed_read_with_request_meta_progress_token_returns_device_result() {
+    let f = Fixture::new().await;
+    let token = access(&f);
+    let mut checks = 0;
+    let outcome = async {
+        let hello = reader_frame(&f, 1);
+        let (mut ws, nonce) = f.authenticate_frame(1, false, copy_frame(&hello)).await?;
+        let pending = http_rpc(
+            &f,
+            &token,
+            serde_json::json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"call_device_tool","arguments":{"device_id":f.id,"tool":"fs_read","args":{"path":"hello.txt"},"intent":"read"},"_meta":{"progressToken":"cursor-progress-1"}}}),
+        );
+        let (_, c) = command(&f, &mut ws, 3).await?;
+        check(
+            serde_json::to_value(&c)?.to_string().contains("hello.txt")
+                && !serde_json::to_value(&c)?.to_string().contains("progressToken"),
+            &mut checks,
+        )?;
+        f.send(&mut ws, reply(&f, &hello, &nonce, 3, &c)).await?;
+        let (status, body) = pending.await??;
+        let v: serde_json::Value = serde_json::from_str(&body)?;
+        check(
+            status == 200
+                && v["id"] == 7
+                && v.get("error").is_none()
+                && v["result"]["isError"] == false
+                && body.contains("hostile-result-sentinel"),
+            &mut checks,
+        )?;
+        let _ = ws.close(None).await;
+        Ok::<_, anyhow::Error>(())
+    }
+    .await;
+    f.stop().await;
+    assert!(
+        outcome.is_ok(),
+        "signed read with _meta after {checks}: {outcome:?}"
+    );
+}
+#[tokio::test]
 async fn signed_read_queue_deadline_disconnect_retains_and_reclaims_permits() {
     let f = Fixture::new().await;
     let token = access(&f);

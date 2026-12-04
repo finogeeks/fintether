@@ -1358,6 +1358,228 @@ async fn oauth_consent_rechecks_freshness_and_preserves_web_role_boundaries() {
         401
     );
 }
+
+#[tokio::test]
+async fn consent_response_permits_registered_loopback_redirect_and_refuses_unregistered() {
+    const REDIRECT: &str = "http://localhost:8787/callback";
+    const UNREGISTERED: &str = "http://localhost:8787/not-registered";
+    let (_dir, app, _) = make();
+    provision(&app).await;
+    let device = grant_device(&app, 91);
+    let (auth, _) = login(&app).await;
+    let owner = app.state.lock().owner.clone().unwrap();
+    app.pairing_store
+        .lock()
+        .register_oauth_client(
+            &owner,
+            crate::pairing_store::ClientRegistration {
+                client_id: "https://cursor.local/client.json".into(),
+                client_name: "Cursor".into(),
+                redirect_uris: vec![REDIRECT.into()],
+            },
+        )
+        .unwrap();
+    let mut request = oauth_request();
+    request.client_id = "https://cursor.local/client.json".into();
+    request.redirect_uri = REDIRECT.into();
+    let authorize = |request: &crate::pairing_store::AuthorizeRequest| {
+        let value = serde_json::to_value(request).unwrap();
+        let mut query = url::form_urlencoded::Serializer::new(String::new());
+        for (key, value) in value.as_object().unwrap() {
+            query.append_pair(key, value.as_str().unwrap());
+        }
+        format!("/oauth/authorize?{}", query.finish())
+    };
+    let page = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            req("GET", &authorize(&request), ORIGIN, &auth, &[]),
+        )
+        .await;
+    assert_eq!(page.status(), 200);
+    let page_csp = page.headers()["content-security-policy"].to_str().unwrap();
+    assert!(
+        page_csp.contains("form-action 'self' http://localhost:8787/callback"),
+        "consent document must allow navigation to the registered loopback redirect, got {page_csp}"
+    );
+    assert!(
+        !page_csp.contains('*'),
+        "form-action must not be widened to *"
+    );
+    assert!(
+        !page_csp.contains(UNREGISTERED),
+        "consent document must not name an unregistered redirect"
+    );
+    let login_page = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            req("GET", "/owner/login", ORIGIN, "", &[]),
+        )
+        .await;
+    assert_eq!(
+        login_page.headers()["content-security-policy"]
+            .to_str()
+            .unwrap(),
+        "default-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    );
+    let pending = hidden(page.body(), "request_id");
+    let csrf = hidden(page.body(), "csrf");
+    let consent = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            req(
+                "POST",
+                "/oauth/consent",
+                ORIGIN,
+                &auth,
+                &[
+                    ("csrf", csrf.as_str()),
+                    ("request_id", pending.as_str()),
+                    ("device_id", device.device.device_id.as_str()),
+                    ("scope", "fs_read"),
+                    ("decision", "approve"),
+                ],
+            ),
+        )
+        .await;
+    assert_eq!(consent.status(), 303);
+    let location = url::Url::parse(consent.headers()["location"].to_str().unwrap()).unwrap();
+    assert_eq!(
+        (
+            location.scheme(),
+            location.host_str(),
+            location.port(),
+            location.path()
+        ),
+        ("http", Some("localhost"), Some(8787), "/callback")
+    );
+    let mut code = String::new();
+    let mut saw_state = false;
+    let mut saw_issuer = false;
+    for (key, value) in location.query_pairs() {
+        match key.as_ref() {
+            "code" => code = value.into_owned(),
+            "state" => {
+                assert_eq!(value, request.state);
+                saw_state = true;
+            }
+            "iss" => {
+                assert_eq!(value, ORIGIN);
+                saw_issuer = true;
+            }
+            _ => panic!("unexpected callback parameter {key}"),
+        }
+    }
+    assert!(saw_state && saw_issuer && !code.is_empty());
+    let consent_csp = consent.headers()["content-security-policy"]
+        .to_str()
+        .unwrap();
+    assert!(
+        consent_csp.contains("form-action 'self' http://localhost:8787/callback"),
+        "consent response must permit the registered redirect, got {consent_csp}"
+    );
+    assert!(
+        !consent_csp.contains(&code),
+        "CSP must not carry the authorization code"
+    );
+    assert!(!consent.body().contains(&code));
+    request.redirect_uri = UNREGISTERED.into();
+    request.state = "unregistered-redirect".into();
+    let refused = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            req("GET", &authorize(&request), ORIGIN, &auth, &[]),
+        )
+        .await;
+    assert!(
+        refused.status().is_client_error(),
+        "unregistered redirect must be refused, got {}",
+        refused.status()
+    );
+    assert!(refused.headers().get("location").is_none());
+    let refused_csp = refused.headers()["content-security-policy"]
+        .to_str()
+        .unwrap();
+    assert!(!refused_csp.contains(UNREGISTERED));
+    assert!(!refused_csp.contains("form-action *"));
+}
+
+#[tokio::test]
+async fn consent_pending_stays_bound_to_the_initiating_session_after_login() {
+    let (_dir, app, _) = make();
+    provision(&app).await;
+    let device = grant_device(&app, 92);
+    let (auth, _) = login(&app).await;
+    let owner = app.state.lock().owner.clone().unwrap();
+    app.pairing_store
+        .lock()
+        .register_oauth_client(
+            &owner,
+            crate::pairing_store::ClientRegistration {
+                client_id: "https://cursor.local/client.json".into(),
+                client_name: "Cursor".into(),
+                redirect_uris: vec!["http://localhost:8787/callback".into()],
+            },
+        )
+        .unwrap();
+    let mut request = oauth_request();
+    request.client_id = "https://cursor.local/client.json".into();
+    request.redirect_uri = "http://localhost:8787/callback".into();
+    let value = serde_json::to_value(&request).unwrap();
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    for (key, value) in value.as_object().unwrap() {
+        query.append_pair(key, value.as_str().unwrap());
+    }
+    let page = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            req(
+                "GET",
+                &format!("/oauth/authorize?{}", query.finish()),
+                ORIGIN,
+                &auth,
+                &[],
+            ),
+        )
+        .await;
+    assert_eq!(page.status(), 200);
+    let pending = hidden(page.body(), "request_id");
+    let (next, csrf) = login(&app).await;
+    let (response, reason) = app
+        .route_diagnosed(
+            Context::PublicTls,
+            peer(),
+            req(
+                "POST",
+                "/oauth/consent",
+                ORIGIN,
+                &next,
+                &[
+                    ("csrf", csrf.as_str()),
+                    ("request_id", pending.as_str()),
+                    ("device_id", device.device.device_id.as_str()),
+                    ("scope", "fs_read"),
+                    ("decision", "approve"),
+                ],
+            ),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(reason, Some("consent_pending_rejected"));
+    assert!(response.headers().get("location").is_none());
+    assert!(app
+        .pairing_store
+        .lock()
+        .list_grants(&owner)
+        .unwrap()
+        .is_empty());
+}
+
 #[tokio::test]
 async fn oauth_code_exchange_race_serializes_and_replay_cannot_leave_live_credentials() {
     let (dir, app, _) = make();
