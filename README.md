@@ -1,19 +1,19 @@
 **English** · [简体中文](README.zh-Hans.md) · [繁體中文](README.zh-Hant.md)
 
-# FinTether: a remote control for your AI agent, with only the buttons you choose
+# FinTether: a remote control for your AI agent
 
 **Your agent runs in the cloud. Your files, repos and command-line tools are on your computer. FinTether connects the two, and never opens a port on your home or office network.**
 
-You hand someone a TV remote, not a screwdriver. They can change the channel; they cannot open the TV. FinTether gives your AI agent the same kind of remote for one of your computers: it has only the buttons you put on it, some buttons wait for your OK, and every press is written down.
+Think of FinTether as a remote control for your AI agent, but not one with a few fixed buttons. It is more like letting the agent pick up a screwdriver on one of your computers: it can use the tools there and run commands there, and those can be virtually anything. You decide which tools and commands it may use and which actions wait for your OK, every action is written down, and you can add FinShield on that computer to protect it.
 
-| Button you can give the agent | What happens when it presses it |
+| What you can let the agent do | What happens |
 |---|---|
 | **Read files** (`fs_read`) in the one folder you shared | Runs right away, if your policy allows reads |
 | **Run a command you declared** (for example `pytest` or `make build`) | Runs right away if you marked it a harmless read; otherwise waits for your approval |
 | **Write files** (`fs_write`) in the one folder you allowed | Always waits for you to click **Approve** in your browser |
-| Anything else on that computer | There is no button for it |
+| Other tools and commands on that computer | You can add them as declared commands, so the agent can use them under the same approval rules |
 
-Every press is recorded in a tamper-evident log on both the gateway and the device.
+Every action is recorded in a tamper-evident log on both the gateway and the device.
 
 **Example.** A cloud coding agent fixes a bug, but the integration tests only run on your office workstation. It calls your declared `run_tests` command through FinTether, the agent passes you the approval link, you click **Approve**, and the test output goes back to the agent. The agent never got a shell, and nothing else on the workstation was reachable.
 
@@ -145,7 +145,7 @@ Details: [security checklist](docs/gateway-setup.md#security-checklist), [SECURI
 
 [FinShield](https://finaios.ai/en/products/finshield/) sets limits on what AI tools can do on your computer: which files, programs and network connections they may use. It is free to download, optional, and highly recommended.
 
-FinTether decides *which* buttons are on the remote. FinShield contains *how* those tools run, with operating-system-level confinement. When you turn on the FinShield backend and FinShield is missing or broken, `fintetherd` refuses to run tools instead of running them unguarded.
+FinTether lets the agent use the tools and commands on your computer. FinShield contains *how* those tools run, with operating-system-level confinement. When you turn on the FinShield backend and FinShield is missing or broken, `fintetherd` refuses to run tools instead of running them unguarded.
 
 | | Built-in backend (default) | With FinShield |
 |---|---|---|
