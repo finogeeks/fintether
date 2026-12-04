@@ -233,7 +233,7 @@ fn task_consent<'a>(
     listed
         .into_iter()
         .find(|a| timeout <= a.max_timeout_seconds)
-        .map(|a| *a)
+        .copied()
         .ok_or(CONSENT_TIMEOUT)
 }
 /// Caller-own effective access at this instant. Read from the policy that the
