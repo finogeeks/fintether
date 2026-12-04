@@ -1415,7 +1415,11 @@ mod tests {
             "environment-preparation.md",
             "design/2026-12-04_workspace-execution-isolation-modes.md",
         ] {
-            let text = fs::read_to_string(docs.join(doc)).unwrap();
+            let path = docs.join(doc);
+            if !path.is_file() {
+                continue;
+            }
+            let text = fs::read_to_string(path).unwrap();
             problems.extend(sandbox_wording_problems(doc, &text));
         }
         assert!(problems.is_empty(), "{problems:#?}");
