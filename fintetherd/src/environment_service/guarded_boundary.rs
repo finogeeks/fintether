@@ -431,3 +431,60 @@ async fn guarded_run_without_a_result_envelope_fails() {
         "finsafe_invoke_failed"
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn missing_envelope_redacts_guard_output() {
+    let t = tempfile::tempdir().unwrap();
+    let service = open_guarded(t.path(), "");
+    let sandbox = service.0.root.join("envelope-redact");
+    fs::create_dir_all(&sandbox).unwrap();
+    let secret = "b".repeat(64);
+    let script = sandbox.join("argument-text-not-for-errors.sh");
+    fs::write(&script, format!("#!/bin/sh\nprintf '%s\\n' '{secret}'\n")).unwrap();
+    let mut decl = command_decl("/bin/sh", &sandbox, 10);
+    decl.env.push(crate::declared_tools::config::EnvPair {
+        key: "FINSAFE_FAKE_OMIT_ENVELOPE".into(),
+        value: "1".into(),
+    });
+    let token = "--token=abcDEFGHIJKLMNOP123456";
+    let ctx = service.run_command_context_for_snapshot(&sandbox, true, service.loaded_isolation());
+    let Err(err) = run_command_tool(
+        &decl,
+        vec![script.to_string_lossy().into_owned(), token.into()],
+        watch::channel(false).1,
+        &ctx,
+    )
+    .await
+    else {
+        panic!("a run without a result envelope must fail");
+    };
+    let msg = format!("{err:#}");
+    assert!(
+        msg.contains("finsafe run returned no RunOutputV1 envelope"),
+        "{msg}"
+    );
+    assert!(msg.contains("stdout="), "{msg}");
+    assert!(msg.contains("stderr="), "{msg}");
+    assert!(msg.contains("<redacted>"), "{msg}");
+    assert!(!msg.contains(&secret), "{msg}");
+    assert!(!msg.contains(token), "{msg}");
+    assert!(!msg.contains("argument-text-not-for-errors"), "{msg}");
+    assert!(!msg.contains("finsafe-policies"), "{msg}");
+
+    let ok = run_command_tool(
+        &command_decl("/bin/echo", &sandbox, 10),
+        vec!["hello".into(), token.into()],
+        watch::channel(false).1,
+        &ctx,
+    )
+    .await
+    .unwrap();
+    let step = execution_trace::workspace_step_record(&service, 0, &ok, false);
+    let step_text = step.to_string();
+    assert_eq!(step["execution"]["program"], json!("echo"));
+    assert_eq!(step["execution"]["arg_count"], json!(2));
+    assert!(step["execution"].get("resolved_command").is_none());
+    assert!(!step_text.contains(token), "{step_text}");
+    assert!(!step_text.contains("hello"), "{step_text}");
+}

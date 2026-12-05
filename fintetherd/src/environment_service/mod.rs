@@ -2048,13 +2048,21 @@ mod tests {
         let empty = execution_trace::finalize_verification(&trace, base.clone());
         assert_eq!(empty["recipe_id"], "python");
         assert!(empty.get("subprocess_execution").is_none());
+        let token = "--token=abcDEFGHIJKLMNOP123456";
+        let argument = "unique-argument-text-zz";
         let result = ExecResult {
             exit_code: 0,
             timed_out: false,
             duration_ms: 1,
             output_bytes: 0,
-            resolved_command: "python -V".into(),
-            value: json!({"__fintether_exec":{"execution_backend":"finsafe","exit_code":0}}),
+            resolved_command: format!("/usr/bin/python3 -V {token} {argument} extra"),
+            program: "/usr/bin/python3".into(),
+            arg_count: 4,
+            value: json!({"__fintether_exec":{
+                "execution_backend":"finsafe",
+                "exit_code":0,
+                "resolved_command": format!("finsafe run /usr/bin/python3 -V {token} {argument}")
+            }}),
         };
         let t = tempfile::tempdir().unwrap();
         let path = t.path().join("policy.json");
@@ -2074,6 +2082,13 @@ mod tests {
         assert_eq!(steps.len(), 1);
         assert_eq!(steps[0]["finsafe_wrapped"], json!(true));
         assert_eq!(steps[0]["execution"]["execution_backend"], json!("finsafe"));
+        assert_eq!(steps[0]["execution"]["program"], json!("python3"));
+        assert_eq!(steps[0]["execution"]["arg_count"], json!(4));
+        assert!(steps[0]["execution"].get("resolved_command").is_none());
+        let recorded = merged.to_string();
+        assert!(!recorded.contains(token), "{recorded}");
+        assert!(!recorded.contains(argument), "{recorded}");
+        assert!(!recorded.contains("python3 -V"), "{recorded}");
         for i in 0..40 {
             execution_trace::record_shared_command(
                 &trace,
@@ -2085,10 +2100,12 @@ mod tests {
                     duration_ms: 1,
                     output_bytes: 0,
                     resolved_command: format!(
-                        "npm ci --cache /very/long/path/{i} {}",
+                        "npm ci --cache /very/long/path/{i} {} {token}",
                         "x".repeat(400)
                     ),
-                    value: json!({"__fintether_exec":{"execution_backend":"finsafe","exit_code":0,"resolved_command":format!("{}", "y".repeat(500))}}),
+                    program: "/usr/bin/npm".into(),
+                    arg_count: 4,
+                    value: json!({"__fintether_exec":{"execution_backend":"finsafe","exit_code":0,"resolved_command":format!("{} {token}", "y".repeat(500))}}),
                 },
             );
         }
@@ -2108,6 +2125,14 @@ mod tests {
         );
         assert_eq!(merged["subprocess_execution"].as_array().unwrap().len(), 12);
         assert!(merged["subprocess_execution_omitted"].as_u64().unwrap() >= 1);
+        let recorded = serde_json::to_string(&merged).unwrap();
+        assert!(!recorded.contains(token), "{recorded}");
+        assert!(!recorded.contains(&"y".repeat(80)), "{recorded}");
+        assert!(!recorded.contains("resolved_command"), "{recorded}");
+        assert_eq!(
+            merged["subprocess_execution"][1]["execution"]["program"],
+            json!("npm")
+        );
     }
 
     #[test]

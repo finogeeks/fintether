@@ -186,8 +186,12 @@ fn main() -> anyhow::Result<()> {
             None
         },
     };
-    // Test switch: behave like a wrapper that ran the program but printed no envelope.
+    // Test switch: print the child streams and skip the RunOutputV1 envelope.
     if std::env::var_os("FINSAFE_FAKE_OMIT_ENVELOPE").is_some() {
+        let mut out = io::stdout().lock();
+        let _ = out.write_all(&stdout);
+        let mut err = io::stderr().lock();
+        let _ = err.write_all(&stderr);
         return Ok(());
     }
     if json_mode {

@@ -127,14 +127,13 @@ impl Service {
             result.exit_code == 0 && !result.timed_out,
             "environment fetch failed (exit {}): {}",
             result.exit_code,
-            result
-                .value
-                .get("stderr")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .chars()
-                .take(800)
-                .collect::<String>()
+            crate::finsafe::redact_bounded_text(
+                result
+                    .value
+                    .get("stderr")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+            )
         );
         let meta = fs::metadata(path).context("fetch output")?;
         ensure!(meta.len() <= max_bytes, "package_too_large");

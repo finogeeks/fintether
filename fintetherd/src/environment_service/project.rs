@@ -428,7 +428,7 @@ impl Service {
             result.exit_code == 0 && !result.timed_out,
             "environment command failed (exit {}): {}",
             result.exit_code,
-            out.chars().take(1200).collect::<String>()
+            crate::finsafe::redact_bounded_text(&out)
         );
         Ok(())
     }
