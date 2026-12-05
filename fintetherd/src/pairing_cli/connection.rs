@@ -846,10 +846,7 @@ mod audit_tests {
         ] {
             assert!(retryable_transport(&std::io::Error::from(kind).into()));
         }
-        let unavailable = http::Response::builder()
-            .status(503)
-            .body(None)
-            .unwrap();
+        let unavailable = http::Response::builder().status(503).body(None).unwrap();
         assert!(retryable_transport(
             &tokio_tungstenite::tungstenite::Error::Http(unavailable).into()
         ));
