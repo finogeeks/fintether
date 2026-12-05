@@ -26,8 +26,8 @@ When `execution_backend=finsafe`, the device still exposes the same tool names; 
 |------|-----------|---------------------------|
 | `surface_info` | In-process Rust (hostname / OS / uptime) | `builtin` (`selected_backend=finsafe`) |
 | `fs_list` | FinShield-wrapped `ls` / `dir` | `finsafe` |
-| `fs_read` | FinShield-wrapped `cat` / `type` | `finsafe` |
-| `fs_write` | FinShield-wrapped `cp` into sandbox | `finsafe` |
+| `fs_read` | FinShield-wrapped `cat` / `type`. When the target root is the device sandbox (including identical read/write roots), policy `fs-sandbox-read` grants **read-only** access to the sandbox plus `cat` only—no `read_write_paths`, no `cp`/`rm`. Otherwise policy `fs-read` applies. | `finsafe` |
+| `fs_write` | FinShield-wrapped `cp` into sandbox under policy `fs-sandbox`. Optional `expected_content_sha256` precheck hashes existing bytes via the same read-only `fs-sandbox-read` policy as sandbox `fs_read` (never the write policy). | `finsafe` |
 | `fs_delete` | FinShield-wrapped `rm` / `del` | `finsafe` |
 
 With `execution_backend=builtin`, all of the above run in-process via `safe_fs` and omit FinShield exec metadata.

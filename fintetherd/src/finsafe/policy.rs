@@ -532,6 +532,35 @@ pub fn policy_for_fs_read(roots: &PolicyRoots) -> WrapperPolicyFile {
     )
 }
 
+/// Read-only FinShield posture for `cat`/`type` against the device sandbox root (no `cp`/`rm`,
+/// no `read_write_paths`). Used for `fs_read` and `fs_write` stale-hash prechecks when the target
+/// root is the sandbox, including when read and write roots are the same path.
+pub fn policy_for_fs_sandbox_read(roots: &PolicyRoots) -> WrapperPolicyFile {
+    let mut read_only = roots.host_read_paths();
+    read_only.push(finsafe_policy_path(&roots.sandbox_root));
+    #[cfg(unix)]
+    {
+        read_only.extend(finsafe_allow_program_paths("/bin/cat"));
+    }
+    #[cfg(windows)]
+    {
+        read_only.extend(finsafe_allow_program_paths(
+            "C:\\Windows\\System32\\cmd.exe",
+        ));
+    }
+    shell_policy(
+        roots,
+        "short-lived",
+        "none",
+        read_only,
+        vec![],
+        Some(30_000),
+        Some(StdioPolicy {
+            mode: finsafe_stdio_capture_mode(),
+        }),
+    )
+}
+
 pub fn policy_for_fs_sandbox(roots: &PolicyRoots) -> WrapperPolicyFile {
     let mut read_only = roots.host_read_paths();
     #[cfg(unix)]
@@ -564,6 +593,48 @@ mod tests {
             data_dir: PathBuf::from("/tmp/data"),
             policy_dir: PathBuf::from("/tmp/policy"),
         }
+    }
+
+    #[test]
+    fn policy_for_fs_sandbox_read_is_read_only_without_cp_or_rm() {
+        let roots = sample_roots();
+        let p = policy_for_fs_sandbox_read(&roots);
+        assert!(
+            p.filesystem.read_write_paths.is_empty(),
+            "sandbox read must not grant write roots: {:?}",
+            p.filesystem.read_write_paths
+        );
+        let ro = &p.filesystem.read_only_paths;
+        assert!(
+            ro.iter()
+                .any(|path| path.contains("sandbox") || path.ends_with("/tmp/sandbox")),
+            "sandbox root must appear in read_only_paths: {ro:?}"
+        );
+        assert!(
+            !ro.iter()
+                .any(|path| path.contains("/bin/cp") || path.ends_with("/cp")),
+            "sandbox read must not allow cp: {ro:?}"
+        );
+        assert!(
+            !ro.iter()
+                .any(|path| path.contains("/bin/rm") || path.ends_with("/rm")),
+            "sandbox read must not allow rm: {ro:?}"
+        );
+        #[cfg(unix)]
+        assert!(
+            ro.iter()
+                .any(|path| path.contains("/bin/cat") || path.ends_with("/cat")),
+            "sandbox read must allow cat: {ro:?}"
+        );
+        let data = finsafe_policy_path(&roots.data_dir);
+        assert!(
+            p.filesystem
+                .deny_globs
+                .iter()
+                .any(|g| g.contains(&data) || g.contains("/tmp/data")),
+            "data_dir must stay in deny_globs: {:?}",
+            p.filesystem.deny_globs
+        );
     }
 
     #[test]
@@ -806,6 +877,11 @@ mod tests {
         );
         ensure_sandbox_deny_read_anchors(&roots).expect("anchors");
         assert_real_finsafe_compiles_policy(&bin, &policy_for_fs_read(&roots), "fs-read");
+        assert_real_finsafe_compiles_policy(
+            &bin,
+            &policy_for_fs_sandbox_read(&roots),
+            "fs-sandbox-read",
+        );
         assert_real_finsafe_compiles_policy(&bin, &policy_for_fs_sandbox(&roots), "fs-sandbox");
         let true_cmd = resolve_true_executable().to_string_lossy().into_owned();
         let decl = crate::declared_tools::config::ToolDecl {
