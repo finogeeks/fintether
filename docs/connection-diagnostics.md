@@ -83,7 +83,7 @@ A signed-in owner can open `/owner/diagnostics`. The page lists session checks f
 
 `--export` and API responses use schema `fintether.connection_diagnostics.v1` with a `correlation_id`. On Unix, `diagnostics-export.json` is written through a private temporary file in the same directory (mode `0600`, `O_NOFOLLOW`), then renamed over the destination so an existing file cannot keep looser permissions and a symlink at the destination is replaced without writing through it. Human-readable `diagnose` stdout applies string redaction to check summaries and remediation lines.
 
-Support-export check `summary` values use stable templates for documented failure codes (no raw HTTP/TLS error chains). Remaining free text is scrubbed for credentials, then absolute paths are replaced with `<path>` and URL scheme hosts with `<host>` (including `https://[IPv6]:port` authorities, Windows `C:\...` paths, and `~/...` home-relative paths). Bare `host:port` text without a URL scheme and UNC paths (`\\server\share\...`) are not matched today.
+Gateway reachability summaries prefix failures with `target=paired_gateway origin=<URL>:` or `target=reachability_override origin=<URL>:` (the URL is the origin under test). Support-export check `summary` values keep that `target=…` label, apply stable templates for documented failure codes on the message tail (no raw HTTP/TLS error chains), then scrub credentials and replace URL hosts with `<host>` and paths with `<path>` (including `https://[IPv6]:port` authorities, Windows `C:\...` paths, `~/` / `~/…` home-relative paths). Bare `host:port` without a URL scheme, filesystem paths containing spaces, and UNC paths (`\\server\share\...`) are not matched today.
 
 Redaction covers:
 

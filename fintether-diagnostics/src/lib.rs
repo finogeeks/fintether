@@ -112,12 +112,35 @@ impl DiagnosticReport {
 
 /// Support-export summaries: stable templates on failure, path/host placeholders otherwise.
 pub fn summary_for_export(code: &str, status: CheckStatus, raw: &str) -> String {
-    if status == CheckStatus::Fail {
-        if let Some(text) = failure_summary_template(code, raw) {
-            return text.into();
-        }
-    }
-    redact_paths_and_hosts(raw)
+    let (target_prefix, body) = split_target_labeled_summary(raw);
+    let message = if status == CheckStatus::Fail {
+        failure_summary_template(code, body).unwrap_or(body)
+    } else {
+        body
+    };
+    let combined = match target_prefix {
+        Some(prefix) => format!("{prefix}{message}"),
+        None => message.into(),
+    };
+    redact_paths_and_hosts(&combined)
+}
+
+/// Split `target=… origin=<URL>: <message>` summaries used by gateway reachability checks.
+pub fn split_target_labeled_summary(raw: &str) -> (Option<String>, &str) {
+    let (kind, rest) = if let Some(r) = raw.strip_prefix("target=reachability_override origin=") {
+        ("reachability_override", r)
+    } else if let Some(p) = raw.strip_prefix("target=paired_gateway origin=") {
+        ("paired_gateway", p)
+    } else {
+        return (None, raw);
+    };
+    let Some(colon_space) = rest.rfind(": ") else {
+        return (None, raw);
+    };
+    let url = &rest[..colon_space];
+    let body = &rest[colon_space + 2..];
+    let prefix = format!("target={kind} origin={url}: ");
+    (Some(prefix), body)
 }
 
 fn failure_summary_template(code: &str, raw: &str) -> Option<&'static str> {
@@ -177,6 +200,9 @@ pub fn redact_paths_and_hosts(input: &str) -> String {
     }
     if let Some(home) = dirs_home_re().find(&out) {
         out = out.replace(home.as_str(), PATH_PLACEHOLDER);
+    }
+    if out.contains("~/") {
+        out = out.replace("~/", &format!("{PATH_PLACEHOLDER}/"));
     }
     out
 }
@@ -473,6 +499,16 @@ mod tests {
     }
 
     #[test]
+    fn export_keeps_target_label_when_scrubbing_origin_url() {
+        let raw = "target=paired_gateway origin=https://gw.example.com:8443: connect failed";
+        let summary = summary_for_export("gateway_unreachable", CheckStatus::Fail, raw);
+        assert!(summary.contains("target=paired_gateway"));
+        assert!(!summary.contains("gw.example.com"));
+        assert!(summary.contains(HOST_PLACEHOLDER));
+        assert!(summary.contains("Could not reach the gateway protected-resource metadata."));
+    }
+
+    #[test]
     fn export_redacts_home_paths_and_gateway_hosts() {
         let raw = "Device dev-1 is paired to https://owner.lab.example:8788.";
         let sanitized = redact_paths_and_hosts(raw);
@@ -495,6 +531,11 @@ mod tests {
         let tilde_out = redact_paths_and_hosts(tilde);
         assert!(!tilde_out.contains("~/fintether"));
         assert!(tilde_out.contains(PATH_PLACEHOLDER));
+
+        let bare_tilde = "Data under ~/ only";
+        let bare_out = redact_paths_and_hosts(bare_tilde);
+        assert!(!bare_out.contains("~/ only"));
+        assert!(bare_out.contains(PATH_PLACEHOLDER));
 
         let ipv6 = "paired to https://[2001:db8::1]:8788/.well-known/oauth-protected-resource";
         let ipv6_out = redact_paths_and_hosts(ipv6);

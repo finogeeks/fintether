@@ -73,6 +73,15 @@ fn redacts_json_sensitive_key_variants() {
 }
 
 #[test]
+fn export_summary_keeps_paired_gateway_target_label() {
+    use fintether_diagnostics::{summary_for_export, CheckStatus};
+    let raw = "target=paired_gateway origin=https://gw.example.com:8443: connect failed";
+    let out = summary_for_export("gateway_unreachable", CheckStatus::Fail, raw);
+    assert!(out.contains("target=paired_gateway"));
+    assert!(!out.contains("gw.example.com"));
+}
+
+#[test]
 fn redacts_base64url_secret_in_export_string() {
     let secret = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789ab";
     let out = redact_string(&format!("log had token {secret} trailing"));
