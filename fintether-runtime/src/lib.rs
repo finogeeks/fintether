@@ -72,8 +72,20 @@ impl Manager {
     }
 
     /// Real self-test on every inspection; an installation receipt alone never
-    /// qualifies as a ready interpreter.
+    /// qualifies as a ready interpreter. The probe starts the interpreter in
+    /// this process. Guarded callers use [`inspect_with`].
     pub async fn inspect(&self, language: &str) -> Result<Environment> {
+        self.inspect_with(language, None).await
+    }
+
+    /// Same readiness check as [`inspect`]. When `hooks` is set, the self-test
+    /// runs through [`prepare_hooks::RuntimePrepareHooks::run_self_test`].
+    /// `None` keeps the direct interpreter probe used by account mode.
+    pub async fn inspect_with(
+        &self,
+        language: &str,
+        hooks: Option<&dyn prepare_hooks::RuntimePrepareHooks>,
+    ) -> Result<Environment> {
         let package = catalog::host_package(language)?;
         let dir = self.installation(&package);
         let executable = dir.join(&package.root).join(&package.executable);
@@ -83,7 +95,7 @@ impl Manager {
                 Some("run `fintetherd env prepare` on the device".into()),
             )
         } else {
-            match verify_installation(&dir, &package, None).await {
+            match verify_installation(&dir, &package, hooks).await {
                 Ok(()) => (Status::Ready, None),
                 Err(e) => (Status::Broken, Some(format!("{e:#}"))),
             }
@@ -138,7 +150,7 @@ impl Manager {
                 .context(
                 "existing installation is broken; move it aside explicitly before preparing again",
             )?;
-            return ready(self.inspect(language).await?);
+            return ready(self.inspect_with(language, hooks).await?);
         }
         let staging = tempfile::Builder::new()
             .prefix(".prepare-")
@@ -208,7 +220,7 @@ impl Manager {
             fs::rename(&destination, staging.path().join("failed-installation"))?;
             return Err(e.context("runtime failed after relocation"));
         }
-        ready(self.inspect(language).await?)
+        ready(self.inspect_with(language, hooks).await?)
     }
 }
 
@@ -691,5 +703,116 @@ mod tests {
         assert!(sddl.contains("SY"), "{sddl}");
         assert!(sddl.contains("OW"), "{sddl}");
         assert!(!sddl.contains("WD"), "{sddl}");
+    }
+
+    #[cfg(unix)]
+    fn plant_python(manager: &Manager, script: &str) {
+        let package = catalog::host_package("python").unwrap();
+        let dir = manager.root.join(package.id());
+        let exe = dir.join(&package.root).join(&package.executable);
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, script).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+        let receipt = serde_json::json!({
+            "schema": 1,
+            "package_sha256": package.sha256,
+            "executable_sha256": hash_file(&exe).unwrap(),
+        });
+        fs::write(
+            dir.join("receipt.json"),
+            serde_json::to_vec_pretty(&receipt).unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[cfg(unix)]
+    fn success_probe(marker: &Path, version: &str) -> String {
+        format!(
+            "#!/bin/sh\nprintf 'spawned\\n' >> '{marker}'\nprintf '%s\\n' '{{\"version\":\"{version}\",\"bits\":64,\"arch\":\"{arch}\"}}'\n",
+            marker = marker.display(),
+            arch = std::env::consts::ARCH,
+        )
+    }
+
+    #[cfg(unix)]
+    fn failing_probe(marker: &Path) -> String {
+        format!(
+            "#!/bin/sh\nprintf 'spawned\\n' >> '{marker}'\nexit 1\n",
+            marker = marker.display(),
+        )
+    }
+
+    #[cfg(unix)]
+    struct RecordingHooks {
+        calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[cfg(unix)]
+    #[async_trait::async_trait]
+    impl prepare_hooks::RuntimePrepareHooks for RecordingHooks {
+        async fn extract_archive(
+            &self,
+            _archive: &Path,
+            _dest: &Path,
+            _package: &catalog::Package,
+        ) -> Result<()> {
+            anyhow::bail!("extract is not part of inspection")
+        }
+
+        async fn run_self_test(&self, _exe: &Path, _package: &catalog::Package) -> Result<()> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(())
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn account_inspect_still_spawns_the_interpreter() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = Manager::new(&dir.path().join("data")).unwrap();
+        let package = catalog::host_package("python").unwrap();
+        let marker = dir.path().join("spawns");
+        plant_python(&manager, &success_probe(&marker, &package.version));
+        let env = manager.inspect("python").await.unwrap();
+        assert!(matches!(env.status, Status::Ready), "{:?}", env.diagnostic);
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "spawned\n");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn account_prepare_of_existing_install_still_spawns_the_interpreter() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = Manager::new(&dir.path().join("data")).unwrap();
+        let package = catalog::host_package("python").unwrap();
+        let marker = dir.path().join("spawns");
+        plant_python(&manager, &success_probe(&marker, &package.version));
+        let env = manager.prepare("python", None).await.unwrap();
+        assert!(matches!(env.status, Status::Ready), "{:?}", env.diagnostic);
+        // Existing installation: verify, then the final inspection. Both probe.
+        assert_eq!(fs::read_to_string(&marker).unwrap(), "spawned\nspawned\n");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn guarded_inspection_self_test_uses_hooks_without_spawning() {
+        let dir = tempfile::tempdir().unwrap();
+        let manager = Manager::new(&dir.path().join("data")).unwrap();
+        let marker = dir.path().join("spawns");
+        plant_python(&manager, &failing_probe(&marker));
+        let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let hooks = RecordingHooks {
+            calls: calls.clone(),
+        };
+        let env = manager
+            .prepare_with_hooks("python", None, Some(&hooks))
+            .await
+            .unwrap();
+        assert!(matches!(env.status, Status::Ready), "{:?}", env.diagnostic);
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 2);
+        assert!(
+            !marker.exists(),
+            "inspection started the interpreter directly"
+        );
     }
 }
