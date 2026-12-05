@@ -203,10 +203,19 @@ impl Reader {
             policy_dir,
         )
     }
+    pub(super) fn workspace_finsafe_invoker(
+        &self,
+    ) -> Option<std::sync::Arc<dyn crate::finsafe::FinSafeInvoker>> {
+        self.finsafe_invoker.clone()
+    }
+
     fn command_context(&self) -> crate::declared_tools::process::RunCommandContext {
         crate::declared_tools::process::RunCommandContext {
             finsafe: self.finsafe_invoker.clone(),
             policy_roots: self.policy_roots(),
+            finsafe_workspace_task: false,
+            finsafe_environment_prep: false,
+            finsafe_environment_https_fetch: false,
         }
     }
     fn finsafe_ledger(&self) -> bool {

@@ -928,6 +928,7 @@ name = "fintether-runtime"
 version = "0.1.1"
 dependencies = [
  "anyhow",
+ "async-trait",
  "flate2",
  "fs2",
  "hex",

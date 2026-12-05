@@ -235,22 +235,13 @@ async fn inner(
         dir.join("pairing.json"),
         &hex::encode(key.signing.verifying_key().as_bytes()),
     )?;
-    anyhow::ensure!(
-        selection.kind != crate::owner_backend::OwnerBackendKind::Finsafe
-            || environment_policy.is_none(),
-        "{}",
-        crate::owner_backend::REFUSAL
-    );
+    let workspace_finsafe = reader.as_ref().and_then(|r| r.workspace_finsafe_invoker());
     let environments = environment_policy
-        .map(|p| crate::environment_service::Service::open(&dir, p))
+        .map(|p| crate::environment_service::Service::open(&dir, p, workspace_finsafe.clone()))
         .transpose()?;
-    if environments.is_some() {
-        eprintln!("{}", crate::environment_service::ISOLATION_BANNER);
-        audit_event(
-            &dir,
-            "workspace_isolation",
-            crate::environment_service::isolation_report(),
-        )?;
+    if let Some(service) = environments.as_ref() {
+        eprintln!("{}", service.connect_isolation_banner());
+        audit_event(&dir, "workspace_isolation", service.isolation_report())?;
     }
     let ipc = super::bootstrap_ipc::Service::start(&dir, &key.signing, &pins)?;
     let mut retries = 0u32;

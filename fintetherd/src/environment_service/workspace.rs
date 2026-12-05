@@ -2,7 +2,7 @@
 use super::*;
 use crate::declared_tools::{
     config::{EnvPair, ToolDecl, ToolKind},
-    process::{run_command_tool, RunCommandContext},
+    process::run_command_tool,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use fintether_protocol::workspace::{self as api, File as ManifestFile, Operation as Op, Run};
@@ -243,7 +243,15 @@ fn task_consent<'a>(
 }
 /// Caller-own effective access at this instant. Read from the policy that the
 /// next admission will also read; it grants nothing by being displayed.
-fn effective_access(p: &Policy, binding: &Binding, workspace: &str, now: i64) -> Value {
+fn effective_access(
+    p: &Policy,
+    binding: &Binding,
+    workspace: &str,
+    now: i64,
+    protection: &str,
+    execution_backend: &str,
+    os_boundary: bool,
+) -> Value {
     let consent = match task_consent(p, binding, workspace, None, now) {
         Ok(_) => json!({"state":"active","denial_code":null}),
         Err(code) => json!({"state":match code {
@@ -264,13 +272,17 @@ fn effective_access(p: &Policy, binding: &Binding, workspace: &str, now: i64) ->
         "binding": {"device_id": binding.device_id, "client_id": binding.client_id, "grant_id": binding.grant_id},
         "device_policy": {"state": "loaded", "allowed_recipes": p.allowed_recipes, "allow_account_permissions": p.allow_account_permissions},
         "task_consent": {"state": consent["state"], "denial_code": consent["denial_code"], "latest_expires_at": expires_at},
-        "execution_backend": "builtin",
-        "protection": "os_account_permissions",
+        "execution_backend": execution_backend,
+        "protection": protection,
         "directory_limits": {
             "applies_to": "file_interface",
-            "os_execution_boundary": false,
+            "os_execution_boundary": os_boundary,
             "paths": "workspace-relative manifest, content and artifact paths; traversal, aliases and links refused",
-            "programs": "run with the daemon OS account; they can reach any file, credential or network that account can"
+            "programs": if os_boundary {
+                "preparation and workspace task subprocesses run via FinShield when isolation_mode is finsafe"
+            } else {
+                "run with the daemon OS account; they can reach any file, credential or network that account can"
+            }
         },
         "enforcement": {"device_policy_read": "every_call", "running_work_check_ms": 1000, "gateway_lease_ms": wire::LEASE_MS}
     })
@@ -329,7 +341,7 @@ impl Service {
             "succeeded" | "program_failed" | "artifact_failed" => "completed",
             _ => "uncertain",
         };
-        json!({"execution_id":j.execution_id,"device_id":j.binding.device_id,"workspace_id":j.request.workspace_id,"revision":j.request.revision,"environment_id":j.request.environment_id,"action":j.request.action,"authorization_digest":j.authorization_digest,"state":j.state,"reason":j.reason,"liveness":liveness,"lease_expires_at":lease_expires_at,"created_at":(j.created_at>0).then_some(j.created_at),"updated_at":j.updated_at,"observed_at":now_ms(),"observed_by":"device","external_effects":external_effects,"automatic_retry":false,"retry_requires":"new_idempotency_key","steps":j.steps,"stdout":j.stdout,"stderr":j.stderr,"logs_truncated":j.logs_truncated,"artifact_count":j.artifacts.len(),"diagnostic":j.diagnostic,"protection":"os_account_permissions"})
+        json!({"execution_id":j.execution_id,"device_id":j.binding.device_id,"workspace_id":j.request.workspace_id,"revision":j.request.revision,"environment_id":j.request.environment_id,"action":j.request.action,"authorization_digest":j.authorization_digest,"state":j.state,"reason":j.reason,"liveness":liveness,"lease_expires_at":lease_expires_at,"created_at":(j.created_at>0).then_some(j.created_at),"updated_at":j.updated_at,"observed_at":now_ms(),"observed_by":"device","external_effects":external_effects,"automatic_retry":false,"retry_requires":"new_idempotency_key","steps":j.steps,"stdout":j.stdout,"stderr":j.stderr,"logs_truncated":j.logs_truncated,"artifact_count":j.artifacts.len(),"diagnostic":j.diagnostic,"protection":self.protection_label()})
     }
     pub(super) fn workspace_operation(
         &self,
@@ -346,7 +358,7 @@ impl Service {
                 let now = now_ms();
                 let authorized:Vec<Value>=p.workspace_execution.as_ref().map(|p|p.authorizations.iter().filter(|a|a.binding==call.binding&&a.workspace_id==*workspace_id&&a.expires_at>now).map(|a|json!({"environment_ids":a.environment_ids,"expires_at":a.expires_at,"max_timeout_seconds":a.max_timeout_seconds})).collect()).unwrap_or_default();
                 Ok(
-                    json!({"workspace_id":workspace_id,"head":head.as_ref().map(public_revision),"profiles":profiles,"execution_authorizations":authorized,"effective_access":effective_access(p,&call.binding,workspace_id,now),"capability":api::CAPABILITY,"protection":super::ACCOUNT_PERMISSIONS_MODE,"isolation":super::isolation_report(),"limits":{"chunk_bytes":api::CHUNK_BYTES,"content_bytes":api::MAX_CONTENT_BYTES,"workspace_blob_bytes":MAX_STORAGE,"revisions":MAX_REVISIONS,"log_bytes_per_stream":LOG_LIMIT}}),
+                    json!({"workspace_id":workspace_id,"head":head.as_ref().map(public_revision),"profiles":profiles,"execution_authorizations":authorized,"effective_access":effective_access(p,&call.binding,workspace_id,now,self.protection_label(),self.workspace_task_execution_backend(),self.guarded_workspace_runs()),"capability":api::CAPABILITY,"protection":self.protection_label(),"isolation":self.isolation_report(),"limits":{"chunk_bytes":api::CHUNK_BYTES,"content_bytes":api::MAX_CONTENT_BYTES,"workspace_blob_bytes":MAX_STORAGE,"revisions":MAX_REVISIONS,"log_bytes_per_stream":LOG_LIMIT}}),
                 )
             }
             Op::PutContent {
@@ -996,15 +1008,7 @@ impl Service {
                     include_tools: vec![],
                     exclude_tools: vec![],
                 };
-                let ctx = RunCommandContext {
-                    finsafe: None,
-                    policy_roots: crate::finsafe::PolicyRoots {
-                        read_root: root.clone(),
-                        sandbox_root: root.clone(),
-                        data_dir: self.0.root.clone(),
-                        policy_dir: self.0.root.clone(),
-                    },
-                };
+                let ctx = self.run_command_context_for_snapshot(&root, true);
                 let result = run_command_tool(&decl, args, cancel.clone(), &ctx).await;
                 match result {
                     Ok(r) => {
@@ -1365,7 +1369,10 @@ mod tests {
             found["protection"],
             json!(super::super::ACCOUNT_PERMISSIONS_MODE)
         );
-        assert_eq!(found["isolation"], super::super::isolation_report());
+        assert_eq!(
+            found["isolation"],
+            super::super::isolation_report_account_default()
+        );
         assert_eq!(found["isolation"]["effective_mode"], found["protection"]);
         assert_eq!(found["isolation"]["os_sandbox"], json!(false));
     }
@@ -2242,7 +2249,7 @@ mod interruption_recovery_tests {
         assert_eq!(stale["state"], "running");
         assert_eq!(stale["liveness"], "unknown");
         drop(s);
-        let s = Service::open(temp.path(), path.clone()).unwrap();
+        let s = Service::open(temp.path(), path.clone(), None).unwrap();
 
         let after = get(&s, &w, &id);
         assert_eq!(after["state"], "interrupted");
@@ -2276,7 +2283,15 @@ mod interruption_recovery_tests {
         let mut p = policy(&path).unwrap().0;
         p.workspace_execution.as_mut().unwrap().authorizations[0].expires_at = now_ms() - 1;
         fs::write(&path, serde_json::to_vec(&p).unwrap()).unwrap();
-        let view = effective_access(&p, &binding("grant-a"), &w, now_ms());
+        let view = effective_access(
+            &p,
+            &binding("grant-a"),
+            &w,
+            now_ms(),
+            super::ACCOUNT_PERMISSIONS_MODE,
+            "builtin",
+            false,
+        );
         assert_eq!(view["task_consent"]["state"], "expired");
         let mut rerun = request.clone();
         rerun.idempotency_key = uuid::Uuid::new_v4().to_string();

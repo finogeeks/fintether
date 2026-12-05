@@ -402,6 +402,9 @@ impl ToolProvider for CompositeToolProvider {
         let ctx = RunCommandContext {
             finsafe: self.finsafe.clone(),
             policy_roots: self.policy_roots.clone(),
+            finsafe_workspace_task: false,
+            finsafe_environment_prep: false,
+            finsafe_environment_https_fetch: false,
         };
         let res = run_command_tool(&decl, argv, cancel, &ctx).await?;
         if res.value.get("cancelled").and_then(|v| v.as_bool()) == Some(true) {
@@ -448,6 +451,9 @@ impl DelegateCatalog for CompositeToolProvider {
         let ctx = RunCommandContext {
             finsafe: self.finsafe.clone(),
             policy_roots: self.policy_roots.clone(),
+            finsafe_workspace_task: false,
+            finsafe_environment_prep: false,
+            finsafe_environment_https_fetch: false,
         };
         let res = run_command_tool(&decl, argv, cancel, &ctx).await?;
         let status = if res.timed_out {
