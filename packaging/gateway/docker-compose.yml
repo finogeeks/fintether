@@ -17,6 +17,7 @@ services:
       - "127.0.0.1:8788:8788"
       - "127.0.0.1:8790:8790"
     volumes:
+      # Named volume: entrypoint chmod 700 on /var/lib/fintether before gateway start.
       - gw-data:/var/lib/fintether
       - ${FINTETHER_TLS_DIR:?Set FINTETHER_TLS_DIR to a host directory with cert.pem and key.pem}:/tls:ro
     environment:

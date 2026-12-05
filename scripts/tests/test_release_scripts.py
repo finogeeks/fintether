@@ -1066,6 +1066,11 @@ class WorkflowStaticTests(unittest.TestCase):
         self.assertNotRegex(text, r'-\s*"8790:8790"')
         self.assertNotRegex(text, r'-\s*"0\.0\.0\.0:8790')
 
+    def test_packaging_gateway_entrypoint_chmods_data_dir(self):
+        entrypoint = (ROOT / "packaging/gateway/docker-entrypoint.sh").read_text(encoding="utf-8")
+        self.assertIn("chmod 700", entrypoint)
+        self.assertIn('DATA_DIR="${FINTETHER_DATA_DIR:-/var/lib/fintether}"', entrypoint)
+
     def test_build_script_supports_both_linux_platforms(self):
         text = (SCRIPTS / "build-release-docker-image.sh").read_text(encoding="utf-8")
         self.assertIn("--platform", text)

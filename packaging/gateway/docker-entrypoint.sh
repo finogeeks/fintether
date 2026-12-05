@@ -3,7 +3,14 @@
 set -euo pipefail
 
 DATA_DIR="${FINTETHER_DATA_DIR:-/var/lib/fintether}"
-mkdir -p "$DATA_DIR"
+
+prepare_data_dir() {
+  mkdir -p "$DATA_DIR"
+  # Docker named volumes often arrive as 0755; owner storage requires 0700 (see local_owner.rs).
+  chmod 700 "$DATA_DIR"
+}
+
+prepare_data_dir
 
 owner_mode_requested() {
   if [[ -n "${FINTETHER_OWNER_ORIGIN:-}" ]]; then

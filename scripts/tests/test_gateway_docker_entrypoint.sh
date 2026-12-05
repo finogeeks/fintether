@@ -74,6 +74,20 @@ env PATH="$mock_bin:$PATH" FINTETHER_GATEWAY_IN_CONTAINER=1 \
   FINTETHER_TLS_KEY="$tmpdir/tls/key.pem" FINTETHER_DATA_DIR="$tmpdir/data" \
   bash "$ENTRYPOINT" >/dev/null 2>&1 && { echo 'expected missing cert failure' >&2; exit 1; }
 
+# Named-volume style perms (0755) are tightened to 0700 before exec
+loose="$tmpdir/data-loose"
+mkdir -p "$loose"
+chmod 755 "$loose"
+env PATH="$mock_bin:${PATH#:}" \
+  FINTETHER_GATEWAY_IN_CONTAINER=1 \
+  FINTETHER_TLS_CERT="$tmpdir/tls/cert.pem" \
+  FINTETHER_TLS_KEY="$tmpdir/tls/key.pem" \
+  FINTETHER_DATA_DIR="$loose" \
+  FINTETHER_OWNER_ORIGIN=https://gw.example.com:8788 \
+  bash "$ENTRYPOINT" >/dev/null
+mode="$(stat -c '%a' "$loose")"
+[[ "$mode" == "700" ]] || { echo "expected data dir mode 700, got $mode" >&2; exit 1; }
+
 # Legacy: tokens required when owner origin absent
 fail_entrypoint
 
@@ -89,7 +103,7 @@ REAL_GATEWAY="$ROOT/target/debug/fintether-gateway"
 if [[ -x "$REAL_GATEWAY" ]]; then
   owner_data="$tmpdir/data-owner"
   mkdir -p "$owner_data"
-  chmod 700 "$owner_data"
+  chmod 755 "$owner_data"
   set +e
   timeout 3 env PATH="$ROOT/target/debug:/usr/bin:/bin" \
     FINTETHER_GATEWAY_IN_CONTAINER=1 \

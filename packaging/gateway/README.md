@@ -36,7 +36,7 @@ The GHCR multi-arch index for a version must exist **before** mirroring (release
 
 ## Standard owner mode
 
-[`docker-entrypoint.sh`](docker-entrypoint.sh) starts **Standard owner mode** when `FINTETHER_OWNER_ORIGIN` or `--owner-origin` is set. That path requires **mounted TLS** and a **writable data directory**; it does **not** require `FINTETHER_ADMIN_TOKEN` or MCP bearer tokens.
+[`docker-entrypoint.sh`](docker-entrypoint.sh) starts **Standard owner mode** when `FINTETHER_OWNER_ORIGIN` or `--owner-origin` is set. That path requires **mounted TLS** and a **writable data directory** (`FINTETHER_DATA_DIR`, default `/var/lib/fintether`). The entrypoint creates the directory if needed and sets mode **`0700`** so owner storage checks pass on first start (including Docker named volumes). It does **not** require `FINTETHER_ADMIN_TOKEN` or MCP bearer tokens.
 
 **First-time owner:** on the **Docker host**, open **http://127.0.0.1:8790/setup** (plain HTTP, same URL as the musl/binary docs). After setup, sign in at your `--owner-origin` path `/owner` over HTTPS on the published **8788** mapping.
 
