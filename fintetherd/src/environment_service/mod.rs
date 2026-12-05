@@ -2,6 +2,7 @@
 mod https_fetch;
 mod project;
 mod recipes;
+mod runtime_guarded;
 mod workspace;
 use anyhow::{ensure, Context, Result};
 use fintether_protocol::{
@@ -22,26 +23,16 @@ use tokio::sync::{watch, Semaphore};
 /// The only implemented preparation/workspace execution mode: programs run
 /// as the daemon OS account. Path validation is not an OS sandbox.
 pub const ACCOUNT_PERMISSIONS_MODE: &str = "os_account_permissions";
-/// Guarded (FinShield-backed) workspace execution. Deferred: recognized only
-/// so that selecting it is refused instead of running with account permissions.
+/// Guarded (FinShield-backed) workspace execution.
 pub const GUARDED_MODE: &str = "finsafe";
-pub const GUARDED_MODE_UNSUPPORTED: &str =
-    "workspace isolation mode finsafe is not supported; refusing without account-permission fallback";
+pub const GUARDED_WORKSPACE_CONSENT_REQUIRED: &str =
+    "explicit guarded workspace consent required (allow_guarded_workspace: true)";
 pub const ISOLATION_MODE_UNKNOWN: &str =
     "unknown workspace isolation mode; refusing without account-permission fallback";
-pub const ISOLATION_BANNER: &str = "Workspace execution: os_account_permissions (programs run as the daemon OS account; not an OS sandbox; guarded mode finsafe unsupported)";
-/// Enable `isolation_mode: "finsafe"` in environment policy (dev-only guarded workspace runs).
-pub const WORKSPACE_FINSAFE_DEV_ENV: &str = "FINTETHER_WORKSPACE_FINSAFE_DEV";
+pub const ISOLATION_BANNER: &str = "Workspace execution: os_account_permissions (programs run as the daemon OS account; not an OS sandbox)";
+pub const GUARDED_ISOLATION_BANNER: &str = "Workspace execution: finsafe (preparation and task subprocesses run via FinShield; not an OS sandbox for the daemon itself)";
 pub const GUARDED_REQUIRES_INVOKER: &str =
     "workspace isolation mode finsafe requires finsafe execution backend and FinSafe CLI";
-
-pub fn workspace_finsafe_dev_enabled() -> bool {
-    match std::env::var_os(WORKSPACE_FINSAFE_DEV_ENV) {
-        Some(v) if v == "1" => true,
-        Some(v) => v.to_string_lossy().eq_ignore_ascii_case("true"),
-        None => false,
-    }
-}
 
 /// Capability report for account-permission mode (default when no environment service).
 pub fn isolation_report_account_default() -> Value {
@@ -52,7 +43,7 @@ pub fn isolation_report_account_default() -> Value {
         "os_sandbox": false,
         "owner_acknowledged": true,
         "supported_modes": [ACCOUNT_PERMISSIONS_MODE],
-        "unsupported_modes": [{"mode": GUARDED_MODE, "status": "deferred"}],
+        "unsupported_modes": [{"mode": GUARDED_MODE, "status": "requires_allow_guarded_workspace_and_finsafe_cli"}],
     })
 }
 
@@ -60,8 +51,9 @@ pub fn isolation_report_account_default() -> Value {
 #[serde(deny_unknown_fields)]
 struct Policy {
     allowed_recipes: Vec<String>,
+    #[serde(default)]
     allow_account_permissions: bool,
-    /// Required when `isolation_mode` is `finsafe` (dev-only guarded workspace runs).
+    /// Required owner acknowledgement when `isolation_mode` is `finsafe`.
     #[serde(default)]
     allow_guarded_workspace: bool,
     /// Normalized to `None` after validation so an explicit
@@ -80,13 +72,9 @@ fn normalize_isolation_mode(p: &mut Policy) -> Result<()> {
         }
         Some(GUARDED_MODE) => {
             ensure!(
-                workspace_finsafe_dev_enabled(),
-                "{}",
-                GUARDED_MODE_UNSUPPORTED
-            );
-            ensure!(
                 p.allow_guarded_workspace,
-                "explicit guarded workspace consent required"
+                "{}",
+                GUARDED_WORKSPACE_CONSENT_REQUIRED
             );
             p.isolation_mode = Some(GUARDED_MODE.into());
         }
@@ -136,8 +124,9 @@ fn policy(path: &Path) -> Result<(Policy, String)> {
         !p.allowed_recipes.windows(2).any(|w| w[0] == w[1]),
         "duplicate environment recipe"
     );
+    let guarded = p.isolation_mode.as_deref() == Some(GUARDED_MODE);
     ensure!(
-        p.allow_account_permissions
+        (guarded || p.allow_account_permissions)
             && !p.allowed_recipes.is_empty()
             && p.allowed_recipes.len() <= 4,
         "explicit environment execution consent required"
@@ -295,11 +284,9 @@ impl Service {
                 "execution_backend": "finsafe",
                 "os_sandbox": true,
                 "owner_acknowledged": true,
+                "guarded_workspace_acknowledged": true,
                 "supported_modes": [ACCOUNT_PERMISSIONS_MODE, GUARDED_MODE],
                 "unsupported_modes": [],
-                "dev_limitations": [
-                    "runtime_archive_extract_and_self_test_in_process",
-                ],
                 "workspace_task_execution_backend": "finsafe",
                 "preparation_execution_backend": "finsafe",
             })
@@ -310,7 +297,7 @@ impl Service {
 
     pub fn connect_isolation_banner(&self) -> &'static str {
         if self.guarded_workspace_runs() {
-            "Workspace execution (DEV): preparation HTTPS fetches, recipe commands, and task runs use FinShield; runtime extract/self-test still in-process; not production-ready"
+            GUARDED_ISOLATION_BANNER
         } else {
             ISOLATION_BANNER
         }
@@ -1451,17 +1438,31 @@ mod tests {
     async fn guarded_or_unknown_isolation_modes_refuse_startup_without_fallback() {
         let t = tempfile::tempdir().unwrap();
         let path = t.path().join("policy.json");
-        for (mode, acknowledged, expected) in [
-            (json!("finsafe"), true, GUARDED_MODE_UNSUPPORTED),
-            (json!("finsafe"), false, GUARDED_MODE_UNSUPPORTED),
-            (json!("sandbox"), true, ISOLATION_MODE_UNKNOWN),
-            (json!("FinSafe"), true, ISOLATION_MODE_UNKNOWN),
+        write_policy(
+            &path,
+            json!({"allowed_recipes":["python"],"allow_guarded_workspace":false,"isolation_mode":"finsafe"}),
+        );
+        let error = policy(&path).err().unwrap();
+        assert!(
+            error.to_string().contains("allow_guarded_workspace"),
+            "{}",
+            error
+        );
+        write_policy(
+            &path,
+            json!({"allowed_recipes":["python"],"allow_guarded_workspace":true,"isolation_mode":"finsafe"}),
+        );
+        let error = Service::open(t.path(), path.clone(), None).err().unwrap();
+        assert_eq!(error.to_string(), GUARDED_REQUIRES_INVOKER);
+        for (mode, expected) in [
+            (json!("sandbox"), ISOLATION_MODE_UNKNOWN),
+            (json!("FinSafe"), ISOLATION_MODE_UNKNOWN),
         ] {
             write_policy(
                 &path,
-                json!({"allowed_recipes":["python"],"allow_account_permissions":acknowledged,"isolation_mode":mode}),
+                json!({"allowed_recipes":["python"],"allow_account_permissions":true,"isolation_mode":mode}),
             );
-            let error = Service::open(t.path(), path.clone(), None).err().unwrap();
+            let error = policy(&path).err().unwrap();
             assert_eq!(error.to_string(), expected, "{mode}");
         }
         write_policy(
@@ -1496,7 +1497,7 @@ mod tests {
         let (_temp, s, path) = setup();
         write_policy(
             &path,
-            json!({"allowed_recipes":["python"],"allow_account_permissions":true,"isolation_mode":"finsafe"}),
+            json!({"allowed_recipes":["python"],"allow_guarded_workspace":false,"isolation_mode":"finsafe"}),
         );
         for operation in [
             Operation::Discover {},
@@ -1514,46 +1515,19 @@ mod tests {
         assert!(s.stored_jobs().unwrap().is_empty());
     }
     #[test]
-    fn guarded_dev_policy_requires_finsafe_invoker_at_open() {
+    fn guarded_policy_requires_finsafe_invoker_at_open() {
         let t = tempfile::tempdir().unwrap();
         let path = t.path().join("policy.json");
         write_policy(
             &path,
             json!({
                 "allowed_recipes":["python"],
-                "allow_account_permissions":true,
                 "allow_guarded_workspace":true,
                 "isolation_mode":"finsafe"
             }),
         );
-        let _guard = WorkspaceFinsafeDevGuard::set(true);
         let err = Service::open(t.path(), path, None).err().unwrap();
         assert_eq!(err.to_string(), GUARDED_REQUIRES_INVOKER);
-    }
-
-    struct WorkspaceFinsafeDevGuard {
-        previous: Option<std::ffi::OsString>,
-    }
-
-    impl WorkspaceFinsafeDevGuard {
-        fn set(enabled: bool) -> Self {
-            let previous = std::env::var_os(WORKSPACE_FINSAFE_DEV_ENV);
-            if enabled {
-                std::env::set_var(WORKSPACE_FINSAFE_DEV_ENV, "1");
-            } else {
-                std::env::remove_var(WORKSPACE_FINSAFE_DEV_ENV);
-            }
-            Self { previous }
-        }
-    }
-
-    impl Drop for WorkspaceFinsafeDevGuard {
-        fn drop(&mut self) {
-            match &self.previous {
-                Some(v) => std::env::set_var(WORKSPACE_FINSAFE_DEV_ENV, v),
-                None => std::env::remove_var(WORKSPACE_FINSAFE_DEV_ENV),
-            }
-        }
     }
 
     #[derive(Clone)]
@@ -1606,19 +1580,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn guarded_dev_prepare_admits_with_stub_invoker() {
+    async fn guarded_prepare_admits_with_stub_invoker() {
         let t = tempfile::tempdir().unwrap();
         let path = t.path().join("policy.json");
         write_policy(
             &path,
             json!({
                 "allowed_recipes":["python"],
-                "allow_account_permissions":true,
                 "allow_guarded_workspace":true,
                 "isolation_mode":"finsafe"
             }),
         );
-        let _guard = WorkspaceFinsafeDevGuard::set(true);
         let invoker = Arc::new(StubFinSafeInvoker {
             policy_dir: t.path().join("finsafe-policies"),
         });
@@ -1668,9 +1640,38 @@ mod tests {
             json!([ACCOUNT_PERMISSIONS_MODE])
         );
         assert_eq!(
-            isolation["unsupported_modes"],
-            json!([{"mode":GUARDED_MODE,"status":"deferred"}])
+            isolation["unsupported_modes"][0]["mode"],
+            json!(GUARDED_MODE)
         );
+    }
+
+    #[tokio::test]
+    async fn guarded_discovery_reports_finsafe_execution() {
+        let t = tempfile::tempdir().unwrap();
+        let path = t.path().join("policy.json");
+        write_policy(
+            &path,
+            json!({
+                "allowed_recipes":["python"],
+                "allow_guarded_workspace":true,
+                "isolation_mode":"finsafe"
+            }),
+        );
+        let invoker = Arc::new(StubFinSafeInvoker {
+            policy_dir: t.path().join("finsafe-policies"),
+        });
+        let s = Service::open(t.path(), path, Some(invoker)).unwrap();
+        let found = value(&s, Operation::Discover {});
+        assert_eq!(found["protection"], json!(GUARDED_MODE));
+        let isolation = &found["isolation"];
+        assert_eq!(isolation["effective_mode"], json!(GUARDED_MODE));
+        assert_eq!(isolation["execution_backend"], json!("finsafe"));
+        assert_eq!(isolation["os_sandbox"], json!(true));
+        assert_eq!(
+            isolation["supported_modes"],
+            json!([ACCOUNT_PERMISSIONS_MODE, GUARDED_MODE])
+        );
+        assert_eq!(isolation["unsupported_modes"], json!([]));
     }
 
     /// A line that mentions sandboxing must say what is *not* provided.
@@ -1698,6 +1699,10 @@ mod tests {
     fn operator_text_and_docs_never_call_account_execution_a_sandbox() {
         let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
         let mut problems = sandbox_wording_problems("banner", ISOLATION_BANNER);
+        problems.extend(sandbox_wording_problems(
+            "guarded_banner",
+            GUARDED_ISOLATION_BANNER,
+        ));
         for doc in [
             "workspace-execution.md",
             "environment-preparation.md",

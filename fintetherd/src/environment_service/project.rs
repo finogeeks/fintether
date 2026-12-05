@@ -43,10 +43,14 @@ impl Service {
             )
             .await?;
             Self::verify_downloaded_package(&archive, &package.sha256, false)?;
-            tokio::select! {
-                result = manager.prepare(language, Some(&archive)) => result?,
-                _ = cancelled(&mut signal) => anyhow::bail!("cancelled"),
-            }
+            runtime_guarded::prepare_runtime_guarded(
+                self,
+                &manager,
+                language,
+                &archive,
+                cancel.clone(),
+            )
+            .await?
         } else {
             tokio::select! {
                 result = manager.prepare(language, None) => result?,
