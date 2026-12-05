@@ -70,7 +70,7 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Response<String> {
 }
 
 fn initialize_result(protocol_version: &str) -> Value {
-    json!({"protocolVersion":protocol_version,"capabilities":{"tools":{}},"serverInfo":{"name":"fintether-standard","version":env!("CARGO_PKG_VERSION")},"instructions":"Rooted file operations on signed devices. Use list_devices before file work for device_id, display_name, online state, and live read/write directories. fs_read returns content_sha256 as the content-version guarantee; mtime_unix_ms is metadata only. fs_write may include expected_content_sha256 to refuse stale overwrites. Tool results are returned to the MCP client and may reach the agent model. Offline or wrong device_id calls fail; the gateway never switches devices. Environment preparation requires environment:prepare scope and environment:read. workspace:read/write/execute support revisions and task execution with separate owner consent. Prompt policy returns a durable owner approval link. configured fs_write requires explicit scope and single-use owner approval; cancel_task cancels only its own live pending approval."})
+    json!({"protocolVersion":protocol_version,"capabilities":{"tools":{}},"serverInfo":{"name":"fintether-standard","version":env!("CARGO_PKG_VERSION")},"instructions":"Rooted file operations on signed devices. Use list_devices before file work for device_id, display_name, online state, and live read/write directories. fs_read returns content_sha256 as the content-version guarantee; mtime_unix_ms is metadata only. fs_write may include expected_content_sha256 to refuse stale overwrites. Tool results are returned to the MCP client and may reach the agent model. Offline or wrong device_id calls fail; the gateway never switches devices. list_devices.target_prelude.enforcement is advisory: show device_id, display_name, and workspace_roots before the first fs_read or fs_write. File tools are not blocked for a missing acknowledgement. Denied call_device_tool results include error_code and denial {layer, reason}. Environment preparation requires environment:prepare scope and environment:read. workspace:read/write/execute support revisions and task execution with separate owner consent. Prompt policy returns a durable owner approval link. configured fs_write requires explicit scope and single-use owner approval; cancel_task cancels only its own live pending approval."})
 }
 pub(super) async fn respond(
     app: &OwnerApp,
@@ -180,7 +180,7 @@ pub(super) async fn respond(
                     }
                 }
                 if a.device_id != context.device().device_id {
-                    let body = tool_error("grant_denied");
+                    let body = file_tool_error("grant_denied", Some(("binding_mismatch", &a.tool)));
                     return response(
                         StatusCode::OK,
                         &json!({"jsonrpc":"2.0","id":id,"result":body}).to_string(),
@@ -204,9 +204,12 @@ pub(super) async fn respond(
                             .to_string();
                             json!({"content":[{"type":"text","text":text}],"isError":false})
                         }
-                        None => tool_error(r.error_code.as_deref().unwrap_or("read_refused")),
+                        None => file_tool_error(
+                            r.error_code.as_deref().unwrap_or("read_refused"),
+                            scope_hint(r.error_code.as_deref(), &tool_name),
+                        ),
                     },
-                    Err(code) => tool_error(code),
+                    Err(code) => file_tool_error(code, scope_hint(Some(code), &tool_name)),
                 };
                 return response(
                     StatusCode::OK,
@@ -317,8 +320,23 @@ fn empty(value: &Value) -> bool {
     value.is_null() || serde_json::from_value::<MetaOnly>(value.clone()).is_ok()
 }
 
+fn scope_hint<'a>(code: Option<&str>, tool: &'a str) -> Option<(&'static str, &'a str)> {
+    match code {
+        Some("grant_denied") => Some(("missing_scope", tool)),
+        _ => None,
+    }
+}
+
 fn tool_error(code: &str) -> Value {
-    json!({"content":[{"type":"text","text":json!({"ok":false,"error_code":code}).to_string()}],"isError":true})
+    file_tool_error(code, None)
+}
+
+fn file_tool_error(code: &str, gateway: Option<(&str, &str)>) -> Value {
+    let mut body = json!({"ok": false, "error_code": code});
+    if let Some(denial) = super::environments::denial(code, gateway) {
+        body["denial"] = denial;
+    }
+    json!({"content":[{"type":"text","text":body.to_string()}],"isError":true})
 }
 
 fn tool_approval(origin: &str, a: &fintether_protocol::owner_read::NeedsApproval) -> Value {

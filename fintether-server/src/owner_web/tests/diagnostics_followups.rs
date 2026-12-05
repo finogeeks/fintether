@@ -1,0 +1,588 @@
+//! Follow-ups for issues #38, #39, #40, #41, #44, #45, and #46.
+use super::pairing::{consent_code, exchange_request, grant_device, register_reference};
+use super::*;
+use fintether_protocol::owner_read::ReadResult;
+use hyper::Request;
+
+const WORKSPACE: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const HASH_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const HASH_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+fn rpc(access: &str, params: serde_json::Value) -> Request<String> {
+    let mut r = req("POST", "/mcp", ORIGIN, "", &[]);
+    r.headers_mut()
+        .insert("content-type", "application/json".parse().unwrap());
+    r.headers_mut()
+        .insert("authorization", format!("Bearer {access}").parse().unwrap());
+    *r.body_mut() = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": "follow-up",
+        "method": "tools/call",
+        "params": params
+    })
+    .to_string();
+    r
+}
+
+fn tool_text(response: &hyper::Response<String>) -> serde_json::Value {
+    let body: serde_json::Value = serde_json::from_str(response.body()).unwrap();
+    serde_json::from_str(body["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+}
+
+fn bearer(method: &str, path: &str, token: &str, body: &str) -> Request<String> {
+    let mut r = req(method, path, ORIGIN, "", &[]);
+    r.headers_mut()
+        .insert("authorization", format!("Bearer {token}").parse().unwrap());
+    if method == "POST" {
+        r.headers_mut()
+            .insert("content-type", "application/json".parse().unwrap());
+    }
+    *r.body_mut() = body.to_string();
+    r
+}
+
+fn issue_token(app: &OwnerApp, device_id: &str, scopes: &[&str]) -> String {
+    let owner = app.state.lock().owner.clone().unwrap();
+    let mut store = app.pairing_store.lock();
+    register_reference(&mut store, &owner);
+    let pending = store
+        .begin_oauth(
+            &owner,
+            "fixture-owner-session",
+            super::pairing::oauth_request(),
+            1_000_000,
+        )
+        .unwrap();
+    let location = store
+        .consent_oauth(
+            &owner,
+            crate::pairing_store::ConsentDecision {
+                session_id: "fixture-owner-session".into(),
+                request_id: pending.request_id,
+                decision: "approve".into(),
+                device_id: device_id.into(),
+                scope: scopes.iter().map(|s| (*s).to_string()).collect(),
+            },
+            1_000_000,
+        )
+        .unwrap();
+    let code = url::Url::parse(&location)
+        .unwrap()
+        .query_pairs()
+        .find(|(k, _)| k == "code")
+        .unwrap()
+        .1
+        .to_string();
+    store
+        .token_oauth(&owner, exchange_request(&code), 1_000_000)
+        .unwrap()
+        .access_token
+}
+
+#[tokio::test]
+async fn call_device_tool_denials_name_scope_offline_and_foreign_device() {
+    let (_dir, app, _) = make();
+    provision(&app).await;
+    let x = grant_device(&app, 151);
+    let y = grant_device(&app, 152);
+    let access = issue_token(&app, &x.device.device_id, &["fs_read"]);
+    let offline = tool_text(
+        &app.route(
+            Context::PublicTls,
+            peer(),
+            rpc(
+                &access,
+                serde_json::json!({
+                    "name": "call_device_tool",
+                    "arguments": {
+                        "device_id": x.device.device_id,
+                        "tool": "fs_read",
+                        "args": {"path": "hello.txt"},
+                        "intent": "read"
+                    }
+                }),
+            ),
+        )
+        .await,
+    );
+    assert_eq!(offline["error_code"], "device_unavailable");
+    assert_eq!(offline["denial"]["layer"], "device_session");
+    assert_eq!(offline["denial"]["reason"], "device_unavailable");
+    let missing = tool_text(
+        &app.route(
+            Context::PublicTls,
+            peer(),
+            rpc(
+                &access,
+                serde_json::json!({
+                    "name": "call_device_tool",
+                    "arguments": {
+                        "device_id": x.device.device_id,
+                        "tool": "fs_write",
+                        "args": {"path": "hello.txt", "content": "n"},
+                        "intent": "write"
+                    }
+                }),
+            ),
+        )
+        .await,
+    );
+    assert_eq!(missing["error_code"], "grant_denied");
+    assert_eq!(missing["denial"]["reason"], "missing_scope");
+    assert_eq!(missing["denial"]["required_scope"], "fs_write");
+    let foreign = tool_text(
+        &app.route(
+            Context::PublicTls,
+            peer(),
+            rpc(
+                &access,
+                serde_json::json!({
+                    "name": "call_device_tool",
+                    "arguments": {
+                        "device_id": y.device.device_id,
+                        "tool": "fs_read",
+                        "args": {"path": "hello.txt"},
+                        "intent": "read"
+                    }
+                }),
+            ),
+        )
+        .await,
+    );
+    assert_eq!(foreign["denial"]["layer"], "gateway_grant");
+    assert_eq!(foreign["denial"]["reason"], "binding_mismatch");
+}
+
+#[tokio::test]
+async fn list_devices_prelude_is_advisory_and_stub_preserves_hash_and_stale_write() {
+    let (_dir, app, _) = make();
+    provision(&app).await;
+    let x = grant_device(&app, 153);
+    let y = grant_device(&app, 154);
+    let access = issue_token(&app, &x.device.device_id, &["fs_read", "fs_write"]);
+    app.live_devices.lock().insert(x.device.device_id.clone());
+    app.live_device_context.lock().insert(
+        x.device.device_id.clone(),
+        fintether_protocol::DeviceWorkspaceRoots {
+            read_root: "/fixture/read".into(),
+            read_root_id: "unix-devino:1:2".into(),
+            write_root: Some("/fixture/write".into()),
+            write_root_id: Some("unix-devino:1:3".into()),
+        },
+    );
+    let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+    app.read_channels
+        .lock()
+        .insert(x.device.device_id.clone(), tx);
+    tokio::spawn(async move {
+        let mut reads = 0u8;
+        while let Some(job) = rx.recv().await {
+            let hash = if reads == 0 { HASH_A } else { HASH_B };
+            reads += 1;
+            let (result, error_code) = if job.call.tool == "fs_write" {
+                (None, Some("content_stale".into()))
+            } else {
+                (
+                    Some(serde_json::json!({
+                        "path": "note.txt",
+                        "content": if hash == HASH_A { "version-a" } else { "version-b" },
+                        "content_sha256": hash
+                    })),
+                    None,
+                )
+            };
+            let _ = job.reply.send(Ok(ReadResult {
+                call_id: job.call.call_id.clone(),
+                request_digest: job.call.digest().unwrap(),
+                result,
+                error_code,
+                approval: None,
+            }));
+        }
+    });
+    let listed = tool_text(
+        &app.route(
+            Context::PublicTls,
+            peer(),
+            rpc(
+                &access,
+                serde_json::json!({"name": "list_devices", "arguments": {}}),
+            ),
+        )
+        .await,
+    );
+    let devices = listed.as_array().unwrap();
+    assert_eq!(devices.len(), 1);
+    assert_eq!(devices[0]["device_id"], x.device.device_id);
+    assert_ne!(devices[0]["device_id"], y.device.device_id);
+    assert_eq!(devices[0]["target_prelude"]["enforcement"], "advisory");
+    assert_eq!(
+        devices[0]["target_prelude"]["workspace_roots"]["read_root"],
+        "/fixture/read"
+    );
+    let first = tool_text(
+        &app.route(
+            Context::PublicTls,
+            peer(),
+            rpc(
+                &access,
+                serde_json::json!({
+                    "name": "call_device_tool",
+                    "arguments": {
+                        "device_id": x.device.device_id,
+                        "tool": "fs_read",
+                        "args": {"path": "note.txt"},
+                        "intent": "read"
+                    }
+                }),
+            ),
+        )
+        .await,
+    );
+    let second = tool_text(
+        &app.route(
+            Context::PublicTls,
+            peer(),
+            rpc(
+                &access,
+                serde_json::json!({
+                    "name": "call_device_tool",
+                    "arguments": {
+                        "device_id": x.device.device_id,
+                        "tool": "fs_read",
+                        "args": {"path": "note.txt"},
+                        "intent": "read"
+                    }
+                }),
+            ),
+        )
+        .await,
+    );
+    assert_eq!(first["content_sha256"], HASH_A);
+    assert_eq!(second["content_sha256"], HASH_B);
+    assert_eq!(second["target"]["device_id"], x.device.device_id);
+    assert!(second.get("denial").is_none());
+    let stale = tool_text(
+        &app.route(
+            Context::PublicTls,
+            peer(),
+            rpc(
+                &access,
+                serde_json::json!({
+                    "name": "call_device_tool",
+                    "arguments": {
+                        "device_id": x.device.device_id,
+                        "tool": "fs_write",
+                        "args": {
+                            "path": "note.txt",
+                            "content": "next",
+                            "expected_content_sha256": HASH_A
+                        },
+                        "intent": "write"
+                    }
+                }),
+            ),
+        )
+        .await,
+    );
+    assert_eq!(stale["error_code"], "content_stale");
+    assert_eq!(stale["denial"]["layer"], "device_policy");
+    assert_eq!(stale["denial"]["reason"], "content_stale");
+}
+
+#[tokio::test]
+async fn execution_poll_attaches_provenance_and_revoke_hides_consent() {
+    let (_dir, app, _) = make();
+    provision(&app).await;
+    let x = grant_device(&app, 155);
+    let owner = app.state.lock().owner.clone().unwrap();
+    let access = issue_token(
+        &app,
+        &x.device.device_id,
+        &["workspace:read", "workspace:execute"],
+    );
+    let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+    app.environment_channels
+        .lock()
+        .insert(x.device.device_id.clone(), tx);
+    let device_id = x.device.device_id.clone();
+    tokio::spawn(async move {
+        let mut polls = 0u8;
+        while let Some(job) = rx.recv().await {
+            polls += 1;
+            let value = if polls == 1 {
+                serde_json::json!({
+                    "workspace_id": WORKSPACE,
+                    "effective_access": {"task_consent": {"state": "active"}}
+                })
+            } else {
+                serde_json::json!({
+                    "execution_id": WORKSPACE,
+                    "workspace_id": WORKSPACE,
+                    "device_id": device_id,
+                    "state": "succeeded",
+                    "stdout": {"sha256": HASH_B, "size": 9}
+                })
+            };
+            let _ = job.reply.send(Ok(fintether_protocol::environment::Reply {
+                request_id: job.call.request_id.clone(),
+                request_digest: fintether_protocol::environment::digest(&job.call),
+                value: Some(value),
+                error_code: None,
+            }));
+        }
+    });
+    let inspect = tool_text(
+        &app.route(
+            Context::PublicTls,
+            peer(),
+            rpc(
+                &access,
+                serde_json::json!({
+                    "name": "inspect_device_workspace",
+                    "arguments": {"device_id": x.device.device_id, "workspace_id": WORKSPACE}
+                }),
+            ),
+        )
+        .await,
+    );
+    assert_eq!(
+        inspect["effective_access"]["task_consent"]["state"],
+        "active"
+    );
+    assert_eq!(
+        inspect["effective_access"]["gateway_grant"]["state"],
+        "active"
+    );
+    let poll = tool_text(
+        &app.route(
+            Context::PublicTls,
+            peer(),
+            rpc(
+                &access,
+                serde_json::json!({
+                    "name": "get_workspace_execution",
+                    "arguments": {
+                        "device_id": x.device.device_id,
+                        "workspace_id": WORKSPACE,
+                        "execution_id": WORKSPACE
+                    }
+                }),
+            ),
+        )
+        .await,
+    );
+    assert_eq!(poll["stdout"]["sha256"], HASH_B);
+    assert_eq!(poll["target"]["device_id"], x.device.device_id);
+    assert_eq!(poll["data_provenance"]["content_version_field"], "sha256");
+    let grant = app
+        .pairing_store
+        .lock()
+        .list_grants(&owner)
+        .unwrap()
+        .into_iter()
+        .find(|g| g.grant_id.len() > 0)
+        .unwrap();
+    app.pairing_store
+        .lock()
+        .revoke_grant(&owner, &grant.grant_id, 1_000_001)
+        .unwrap();
+    for name in ["inspect_device_workspace", "run_workspace_action"] {
+        let response = app
+            .route(
+                Context::PublicTls,
+                peer(),
+                rpc(
+                    &access,
+                    serde_json::json!({"name": name, "arguments": {"device_id": x.device.device_id}}),
+                ),
+            )
+            .await;
+        assert_eq!(response.status(), 401, "{name}");
+        assert!(!response.body().contains("task_consent"));
+    }
+}
+
+#[tokio::test]
+async fn diagnostics_routes_cover_access_grant_and_device_states() {
+    let (_dir, app, clock) = make();
+    provision(&app).await;
+    let device = grant_device(&app, 156);
+    let owner = app.state.lock().owner.clone().unwrap();
+    let access = {
+        let mut s = app.pairing_store.lock();
+        register_reference(&mut s, &owner);
+        let code = consent_code(&mut s, &owner, &device.device.device_id, 1_000_000);
+        s.token_oauth(&owner, exchange_request(&code), 1_000_000)
+            .unwrap()
+            .access_token
+    };
+    let unknown = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            bearer("GET", "/v1/diagnostics/connection", "not-a-token", ""),
+        )
+        .await;
+    let unknown: serde_json::Value = serde_json::from_str(unknown.body()).unwrap();
+    assert_eq!(unknown["checks"][0]["code"], "oauth_access_unknown");
+    assert!(!unknown.to_string().contains("not-a-token"));
+    app.live_devices
+        .lock()
+        .insert(device.device.device_id.clone());
+    let online = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            bearer("GET", "/v1/diagnostics/connection", &access, ""),
+        )
+        .await;
+    let online: serde_json::Value = serde_json::from_str(online.body()).unwrap();
+    assert!(online["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["code"] == "oauth_access_valid"));
+    assert!(online["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["code"] == "device_session_online"));
+    app.live_devices.lock().clear();
+    let offline = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            bearer("GET", "/v1/diagnostics/connection", &access, ""),
+        )
+        .await;
+    let offline: serde_json::Value = serde_json::from_str(offline.body()).unwrap();
+    assert!(offline["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["code"] == "mcp_device_offline"));
+    clock.0.store(40_000, std::sync::atomic::Ordering::SeqCst);
+    let expired = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            bearer("GET", "/v1/diagnostics/connection", &access, ""),
+        )
+        .await;
+    let expired: serde_json::Value = serde_json::from_str(expired.body()).unwrap();
+    assert_eq!(expired["checks"][0]["code"], "oauth_access_expired");
+    clock.0.store(1000, std::sync::atomic::Ordering::SeqCst);
+    let grant = app
+        .pairing_store
+        .lock()
+        .list_grants(&owner)
+        .unwrap()
+        .remove(0);
+    app.pairing_store
+        .lock()
+        .revoke_grant(&owner, &grant.grant_id, 1_000_001)
+        .unwrap();
+    let revoked = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            bearer("GET", "/v1/diagnostics/connection", &access, ""),
+        )
+        .await;
+    let revoked: serde_json::Value = serde_json::from_str(revoked.body()).unwrap();
+    assert_eq!(revoked["checks"][0]["code"], "oauth_grant_revoked");
+    let enrolled = serde_json::json!({
+        "device_id": device.device.device_id,
+        "device_public_key": device.device.public_key_hex,
+        "owner": owner.clone()
+    });
+    let session = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            bearer(
+                "POST",
+                "/v1/diagnostics/device",
+                &device.device_token,
+                &enrolled.to_string(),
+            ),
+        )
+        .await;
+    let session: serde_json::Value = serde_json::from_str(session.body()).unwrap();
+    assert!(session["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["code"] == "device_enrollment_valid"));
+    assert!(session["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["code"] == "device_session_offline"));
+    assert!(!session.to_string().contains(&device.device_token));
+    clock.0.store(20_000, std::sync::atomic::Ordering::SeqCst);
+    let lease = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            bearer(
+                "POST",
+                "/v1/diagnostics/device",
+                &device.device_token,
+                &enrolled.to_string(),
+            ),
+        )
+        .await;
+    let lease: serde_json::Value = serde_json::from_str(lease.body()).unwrap();
+    assert!(lease["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["code"] == "device_credential_expired"));
+    clock.0.store(1000, std::sync::atomic::Ordering::SeqCst);
+    app.pairing_store
+        .lock()
+        .revoke(&owner, &device.device.device_id, 1_000_000)
+        .unwrap();
+    let gone = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            bearer(
+                "POST",
+                "/v1/diagnostics/device",
+                &device.device_token,
+                &enrolled.to_string(),
+            ),
+        )
+        .await;
+    let gone: serde_json::Value = serde_json::from_str(gone.body()).unwrap();
+    assert!(gone["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|c| c["code"] == "device_revoked" || c["code"] == "device_credential_invalid"));
+}
+
+#[tokio::test]
+async fn owner_diagnostics_page_shows_offline_device_without_secrets() {
+    let (_dir, app, _) = make();
+    provision(&app).await;
+    let device = grant_device(&app, 157);
+    let (cookie, _) = login(&app).await;
+    let page = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            req("GET", "/owner/diagnostics", ORIGIN, &cookie, &[]),
+        )
+        .await;
+    assert_eq!(page.status(), 200);
+    let body = page.body();
+    assert!(body.contains("device_session_offline"));
+    assert!(body.contains("correlation"));
+    assert!(body.contains(&device.device.device_id));
+    assert!(!body.contains(&device.device_token));
+    assert!(!body.contains(&device.device.public_key_hex));
+}

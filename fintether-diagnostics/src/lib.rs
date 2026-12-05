@@ -179,7 +179,6 @@ fn sensitive_key(key: &str) -> bool {
             | "refresh_token"
             | "authorization"
             | "password"
-            | "code"
             | "code_verifier"
             | "client_secret"
             | "private_key"
@@ -261,6 +260,9 @@ mod tests {
         assert_eq!(redacted["nested"]["refresh_token"], REDACTED);
         assert!(redacted["summary"].as_str().unwrap().contains(REDACTED));
         assert_eq!(redacted["device_id"], "device-ok");
+        let report = serde_json::json!({"code": "oauth_access_unknown", "summary": "Access token is not recognized."});
+        let kept = redact_json(&report);
+        assert_eq!(kept["code"], "oauth_access_unknown");
     }
 
     #[test]

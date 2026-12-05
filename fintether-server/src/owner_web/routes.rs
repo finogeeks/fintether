@@ -66,6 +66,7 @@ pub(crate) const BUILTIN_ROUTES: &[(&str, Match)] = &[
     ("/owner/session", Match::Exact),
     ("/owner/upgrade", Match::Exact),
     ("/owner/devices", Match::Exact),
+    ("/owner/diagnostics", Match::Exact),
     ("/owner/grants", Match::Exact),
     ("/owner/grants/default/reenable/", Match::Prefix),
 ];

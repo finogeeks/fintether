@@ -245,6 +245,12 @@ async fn forward(
         return Ok(denied(&code, None));
     }
     let mut value = reply.value.unwrap();
+    if matches!(
+        name,
+        "get_workspace_execution" | "get_environment_preparation" | "list_workspace_artifacts"
+    ) {
+        value = super::target_provenance::enrich_async_delivery(app, context.device(), value);
+    }
     if let Some(view) = value
         .get_mut("effective_access")
         .and_then(Value::as_object_mut)
@@ -282,6 +288,12 @@ pub(super) fn denial(code: &str, gateway: Option<(&str, &str)>) -> Option<Value>
         }
         ("grant_denied", None) => ("gateway_grant", "grant_denied"),
         ("authorization_ended", _) => ("gateway_grant", "grant_revoked_or_expired"),
+        ("device_unavailable" | "environment_device_unavailable", _) => {
+            ("device_session", "device_unavailable")
+        }
+        ("device_busy", _) => ("device_session", "device_busy"),
+        ("timed_out", _) => ("device_session", "timed_out"),
+        ("content_stale", _) => ("device_policy", "content_stale"),
         ("environment_policy_denied", _) => ("device_policy", "local_policy_unavailable"),
         // One device code covers a recipe that is not allowed and a saved plan
         // that does not match this workspace or binding. Do not claim which.
@@ -350,6 +362,21 @@ mod denial_tests {
                 "gateway_grant",
                 "grant_revoked_or_expired",
             ),
+            (
+                "device_unavailable",
+                None,
+                "device_session",
+                "device_unavailable",
+            ),
+            (
+                "environment_device_unavailable",
+                None,
+                "device_session",
+                "device_unavailable",
+            ),
+            ("device_busy", None, "device_session", "device_busy"),
+            ("timed_out", None, "device_session", "timed_out"),
+            ("content_stale", None, "device_policy", "content_stale"),
             (
                 "environment_denied",
                 None,

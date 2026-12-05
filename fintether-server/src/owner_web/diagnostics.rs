@@ -65,6 +65,84 @@ pub(super) async fn device_route(
     super::pairing::json_response(&report.to_support_export())
 }
 
+pub(super) async fn owner_page(
+    app: &OwnerApp,
+    session_id: String,
+) -> Result<Response<String>, StatusCode> {
+    let devices = app
+        .pairing_work(
+            Some(super::pairing::OwnerGuard {
+                id: session_id,
+                csrf: None,
+                fresh: false,
+            }),
+            |store, owner, _now| store.list(&owner),
+        )
+        .await?;
+    let live = app.live_devices.lock().clone();
+    let mut checks = Vec::new();
+    if devices.is_empty() {
+        checks.push(DiagnosticCheck::skip(
+            "device_enrollment",
+            "device_not_paired",
+            "No devices are paired on this gateway.",
+        ));
+    }
+    for device in &devices {
+        if live.contains(&device.device_id) {
+            checks.push(DiagnosticCheck::ok(
+                "device_session",
+                "device_session_online",
+                format!(
+                    "{} ({}) has an owner-authenticated session.",
+                    device.display_name, device.device_id
+                ),
+            ));
+        } else {
+            checks.push(DiagnosticCheck::fail(
+                "device_session",
+                "device_session_offline",
+                format!(
+                    "{} ({}) is paired but not connected. Start fintetherd connect.",
+                    device.display_name, device.device_id
+                ),
+            ));
+        }
+    }
+    let report = report_from_checks(
+        ComponentInfo {
+            name: "fintether-gateway".into(),
+            version: env!("CARGO_PKG_VERSION").into(),
+            build_id: None,
+        },
+        app.clock.now_ms(),
+        checks,
+    );
+    let export = report.to_support_export().to_string();
+    let mut body = format!(
+        "<h1>Connection diagnostics</h1><p>Read-only view of paired devices. Credential checks stay on <code>fintetherd diagnose</code> and <code>GET /v1/diagnostics/connection</code>. This page does not show tokens or keys.</p><p>Schema {} · correlation {} · {} {}</p><ul>",
+        super::escape(report.schema.as_str()),
+        super::escape(&report.correlation_id),
+        super::escape(&report.component.name),
+        super::escape(&report.component.version),
+    );
+    for check in &report.checks {
+        body.push_str(&format!(
+            "<li><code>{}</code> · {} · {} · {} · {}</li>",
+            super::escape(&check.code),
+            super::escape(&check.layer),
+            super::escape(&format!("{:?}", check.status).to_lowercase()),
+            super::escape(&check.summary),
+            super::escape(&check.remediation),
+        ));
+    }
+    body.push_str(&format!(
+        "</ul><h2>Support export</h2><textarea readonly rows=\"12\" cols=\"80\">{}</textarea><p><a href=\"/owner\">Account</a> · <a href=\"/owner/devices\">Devices</a></p>",
+        super::escape(&export)
+    ));
+    Ok(super::html(200, &body))
+}
+
 pub(super) async fn mcp_route(
     app: &OwnerApp,
     req: Request<String>,
