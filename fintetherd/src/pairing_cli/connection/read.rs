@@ -214,6 +214,7 @@ impl Reader {
             finsafe: self.finsafe_invoker.clone(),
             policy_roots: self.policy_roots(),
             finsafe_workspace_task: false,
+            finsafe_environment_prep: false,
         }
     }
     fn finsafe_ledger(&self) -> bool {

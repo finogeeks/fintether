@@ -1,10 +1,7 @@
 use super::*;
-use crate::{
-    declared_tools::{
-        config::{EnvPair, ToolDecl, ToolKind},
-        process::{run_command_tool, RunCommandContext},
-    },
-    finsafe::PolicyRoots,
+use crate::declared_tools::{
+    config::{EnvPair, ToolDecl, ToolKind},
+    process::run_command_tool,
 };
 use base64::Engine;
 use sha2::{Digest, Sha256, Sha512};
@@ -279,7 +276,7 @@ impl Service {
             Value::Null
         };
         Ok(
-            json!({"recipe_id":plan.recipe_id,"language":language,"runtime_version":plan.runtime["version"],"dependency_lock_digest":plan.lock_digest,"presentation_generation":plan.recipe_id.ends_with("-pptx"),"rendering":false,"artifact_probe":proof,"protection":"os_account_permissions"}),
+            json!({"recipe_id":plan.recipe_id,"language":language,"runtime_version":plan.runtime["version"],"dependency_lock_digest":plan.lock_digest,"presentation_generation":plan.recipe_id.ends_with("-pptx"),"rendering":false,"artifact_probe":proof,"protection":self.protection_label()}),
         )
     }
     async fn command(
@@ -334,12 +331,7 @@ impl Service {
             include_tools: vec![],
             exclude_tools: vec![],
         };
-        let ctx = RunCommandContext::builtin(PolicyRoots {
-            read_root: root.into(),
-            sandbox_root: root.into(),
-            data_dir: self.0.root.clone(),
-            policy_dir: self.0.root.clone(),
-        });
+        let ctx = self.run_command_context_for_snapshot(root, false);
         let result = run_command_tool(&decl, args, cancel.clone(), &ctx).await?;
         let out = format!(
             "{}{}",

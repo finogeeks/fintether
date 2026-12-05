@@ -2,7 +2,7 @@
 use super::*;
 use crate::declared_tools::{
     config::{EnvPair, ToolDecl, ToolKind},
-    process::{run_command_tool, RunCommandContext},
+    process::run_command_tool,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use fintether_protocol::workspace::{self as api, File as ManifestFile, Operation as Op, Run};
@@ -1008,21 +1008,7 @@ impl Service {
                     include_tools: vec![],
                     exclude_tools: vec![],
                 };
-                let policy_roots = crate::finsafe::PolicyRoots {
-                    read_root: root.clone(),
-                    sandbox_root: root.clone(),
-                    data_dir: self.0.root.clone(),
-                    policy_dir: self.0.root.clone(),
-                };
-                let ctx = if self.guarded_workspace_runs() {
-                    RunCommandContext {
-                        finsafe: self.0.finsafe.clone(),
-                        policy_roots,
-                        finsafe_workspace_task: true,
-                    }
-                } else {
-                    RunCommandContext::builtin(policy_roots)
-                };
+                let ctx = self.run_command_context_for_snapshot(&root, true);
                 let result = run_command_tool(&decl, args, cancel.clone(), &ctx).await;
                 match result {
                     Ok(r) => {
