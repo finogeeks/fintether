@@ -25,13 +25,13 @@ Fetch binaries and `SHA256SUMS` from `https://github.com/${REPO}/releases/tag/v$
 ## Platform stop conditions
 
 - **Supported:** Linux x86_64 or aarch64 for **gateway** tarballs (`fintether-gateway-v…-linux-x64.tar.gz` or `…-linux-arm64.tar.gz`).
-- **Stop:** macOS, Windows, or missing release asset — report the gap; **do not** run `cargo`, `rustup`, or Docker Standard setup.
+- **Stop:** macOS, Windows, or missing release asset — report the gap; **do not** run `cargo`, `rustup`, or Docker-based gateway install in this skill (Docker Standard is optional and documented in [packaging/gateway/README.md](../../packaging/gateway/README.md); build from this tree, not `docker pull`).
 - **Stop:** If `/etc/fintether/gateway.env` or TLS files under `/etc/fintether/tls/` already exist from another install — do not overwrite. Ask the human.
 
 ## Forbidden
 
 - `FINTETHER_INSECURE_SKIP_CHECKSUM`, any `FINTETHER_INSECURE_*`, `FINTETHER_ALLOW_UNPINNED_GATEWAY`.
-- `docker pull ghcr.io/finogeeks/fintether-gateway` or root `docker-compose.yml` for Standard `--owner-origin`.
+- `docker pull ghcr.io/finogeeks/fintether-gateway`, root `docker-compose.yml`, or any compose path that publishes bare `8790:8790` or `0.0.0.0:8790` for Standard `--owner-origin`.
 - Piping `curl` directly into `install-gateway.sh` (`curl | sh`).
 - Silent `sudo` / `ufw` / `certbot` — **print** commands; wait for the human to run or approve each.
 

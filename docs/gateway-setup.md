@@ -102,7 +102,7 @@ The gateway runs as its own unprivileged `fintether` user. It refuses data folde
 |---|---|---|
 | `--owner-origin` (`FINTETHER_OWNER_ORIGIN`) | The exact public address of your gateway: `https://` + host + `:port`, nothing after it. Browsers, devices and agents must all use exactly this. Setting it turns on the secure **Standard mode**. | `https://gw.example.com:8788` |
 | `--http-bind` (`FINTETHER_HTTP_BIND`) | Address and port of the main **HTTPS** listener (the name is historical). Owner pages, OAuth, `/mcp` and device connections all use it. Default `127.0.0.1:8788`, reachable only from the server itself. | `0.0.0.0:8788` |
-| `--owner-setup-bind` (`FINTETHER_OWNER_SETUP_BIND`) | Address of the one-time owner setup page. Must be `127.0.0.1` (the gateway refuses anything else). Default `127.0.0.1:8790`. | `127.0.0.1:8790` |
+| `--owner-setup-bind` (`FINTETHER_OWNER_SETUP_BIND`) | Address of the one-time owner setup page (plain HTTP). On a **native/binary** install, must be loopback (`127.0.0.1`); the gateway refuses other addresses. In the **production Docker image** (`FINTETHER_GATEWAY_IN_CONTAINER=1`), the entrypoint sets `0.0.0.0:8790` inside the container so `docker -p` works; you still reach setup at **`http://127.0.0.1:8790/setup` on the Docker host** by publishing **`127.0.0.1:8790:8790` only**. Default `127.0.0.1:8790`. | `127.0.0.1:8790` (binary); Docker: host `127.0.0.1:8790:8790` |
 | `--data-dir` (`FINTETHER_DATA_DIR`) | Where the gateway keeps its database (`owner.sqlite3`), signing key (`gateway-signing.key`) and audit log (`owner-audit.jsonl`). Required. Use an absolute path. | `/var/lib/fintether/gateway-data` |
 | `--tls-cert` (`FINTETHER_TLS_CERT`) | Your certificate file (full chain). Required. | `/etc/fintether/tls/fullchain.pem` |
 | `--tls-key` (`FINTETHER_TLS_KEY`) | Your private key file. Required. | `/etc/fintether/tls/privkey.pem` |
@@ -250,7 +250,7 @@ Back up `/var/lib/fintether/gateway-data` (especially `gateway-signing.key`) and
 
 ## Security checklist
 
-- Keep `--owner-setup-bind` on `127.0.0.1`; never open port 8790.
+- Keep `--owner-setup-bind` on `127.0.0.1` on bare metal; never expose 8790 on a LAN interface. In Docker, publish **`127.0.0.1:8790:8790`** on the host only (not `0.0.0.0:8790:8790`).
 - Only the gateway port (8788) needs to be public. The owner sign-in page shares that port with `/mcp`; if you want fewer eyes on it, restrict the port by source IP or reach it over a VPN.
 - Run the gateway as the unprivileged `fintether` user; keep data folders `0700` and keys `0600`.
 - Never set `FINTETHER_INSECURE_*` variables on a network.
@@ -263,7 +263,7 @@ Back up `/var/lib/fintether/gateway-data` (especially `gateway-signing.key`) and
 |---|---|---|
 | `FINTETHER_ADMIN_TOKEN must be set` | No `--owner-origin`, so legacy mode started | Set `--owner-origin` / `FINTETHER_OWNER_ORIGIN` |
 | `owner mode requires direct TLS certificate and key` | Missing `--tls-cert` or `--tls-key` | Pass both PEM files |
-| `owner setup must bind an explicit loopback address` | `--owner-setup-bind` is not `127.0.0.1` | Use `127.0.0.1:8790` |
+| `owner setup must bind an explicit loopback address` | Binary: `--owner-setup-bind` is not loopback; or Docker: LAN IP / wildcard without container entrypoint | Binary: `127.0.0.1:8790`. Docker: use the production image entrypoint; publish `127.0.0.1:8790:8790` on the host |
 | `forwarded_header_forbidden` (403) | A reverse proxy or Cloudflare orange cloud | Connect directly; grey-cloud DNS |
 | `host_mismatch` / `post_origin_missing_or_mismatch` | URL used ≠ `--owner-origin` | Same scheme, host and port everywhere |
 | `/setup` returns 410 | Owner already exists. The password is the one you chose then. It is not shown again | Sign in at `/owner`. Use `--owner-reset` only if that password is lost. Reset revokes every agent grant |
@@ -273,4 +273,17 @@ Back up `/var/lib/fintether/gateway-data` (especially `gateway-signing.key`) and
 
 ## Docker?
 
-The `packaging/gateway` Docker image currently starts the developer-only legacy token mode and is **not** the supported way to run a Standard gateway. Use the binary as above. A Standard-mode container guide will follow once it has been tested.
+The `packaging/gateway` image can start **Standard owner mode** when you set `FINTETHER_OWNER_ORIGIN` (or pass `--owner-origin`) plus mounted `FINTETHER_TLS_CERT` / `FINTETHER_TLS_KEY` — see [packaging/gateway/README.md](../packaging/gateway/README.md). The entrypoint does **not** require legacy `FINTETHER_ADMIN_TOKEN` / MCP bearer tokens in that case.
+
+On the **Docker host** (Mac or Linux), complete first-time owner setup at **http://127.0.0.1:8790/setup**, the same URL as the binary path. Publish loopback only:
+
+```sh
+docker run --rm \
+  -p 127.0.0.1:8788:8788 \
+  -p 127.0.0.1:8790:8790 \
+  … # TLS mounts and FINTETHER_OWNER_ORIGIN — see packaging/gateway/README.md
+```
+
+Never use `-p 8790:8790` or `-p 0.0.0.0:8790:8790`. If **8790** is published on all host interfaces, a non-browser client that sends `Host: 127.0.0.1:8790` and the loopback `Origin` on POST could complete setup until an owner exists (then HTTP 410); host loopback publish is the security boundary. After setup, use HTTPS at your `--owner-origin` (the **8788** mapping) for `/owner` and agent traffic. Remote Linux Docker host: `ssh -L 127.0.0.1:8790:127.0.0.1:8790 …` as in step 5 above. For compose, use [`packaging/gateway/docker-compose.yml`](../packaging/gateway/docker-compose.yml) (not the repo-root harness); see [packaging/gateway/README.md](../packaging/gateway/README.md). The production image entrypoint sets **`0700`** on `FINTETHER_DATA_DIR` before start so named volumes pass owner-only storage checks on first `up`.
+
+Docker is still **not** the primary supported production install (musl tarball / `install-gateway.sh`). It is a documented packaging option once TLS and host loopback publishes are in place.

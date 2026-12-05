@@ -15,6 +15,32 @@ use tokio::net::TcpListener;
 use tokio::sync::{watch, Semaphore};
 use tokio::task::JoinSet;
 
+/// Loopback by default; production Docker entrypoint may bind `0.0.0.0:8790` with
+/// `FINTETHER_OWNER_SETUP_CONFIRM_CONTAINER_BIND=1` so host `127.0.0.1:8790:8790` publish works.
+pub fn ensure_owner_setup_bind(addr: SocketAddr) -> anyhow::Result<()> {
+    if addr.ip().is_loopback() {
+        return Ok(());
+    }
+    let container_ok = std::env::var("FINTETHER_OWNER_SETUP_CONFIRM_CONTAINER_BIND")
+        .ok()
+        .is_some_and(|v| v == "1");
+    if container_ok && addr.ip().is_unspecified() {
+        return Ok(());
+    }
+    anyhow::bail!("owner setup must bind an explicit loopback address");
+}
+
+fn setup_origin_for_bind(requested: SocketAddr, bound: SocketAddr) -> String {
+    if requested.ip().is_unspecified()
+        && std::env::var("FINTETHER_OWNER_SETUP_CONFIRM_CONTAINER_BIND")
+            .ok()
+            .is_some_and(|v| v == "1")
+    {
+        return format!("http://127.0.0.1:{}", bound.port());
+    }
+    format!("http://{bound}")
+}
+
 /// Run only the protected owner service. No legacy bearer/admin/device/MCP
 /// listener is started. Both listeners and every connection belong to this run.
 pub async fn run(
@@ -37,15 +63,12 @@ pub async fn run_with_operator(
     signer: Option<Arc<dyn crate::gateway_signer::GatewaySigner>>,
     hooks: Option<Arc<crate::operator_hooks::OperatorHooks>>,
 ) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        setup_bind.ip().is_loopback(),
-        "owner setup must bind an explicit loopback address"
-    );
+    ensure_owner_setup_bind(setup_bind)?;
     #[cfg(unix)]
     let _console_lock = crate::owner_recovery::lock(data_dir, origin)?;
     let setup = TcpListener::bind(setup_bind).await?;
     let public = TcpListener::bind(public_bind).await?;
-    let setup_origin = format!("http://{}", setup.local_addr()?);
+    let setup_origin = setup_origin_for_bind(setup_bind, setup.local_addr()?);
     let owner_path = data_dir.join("owner.sqlite3");
     let app = Arc::new(match signer {
         Some(signer) => OwnerApp::open_with_signer(&owner_path, origin, &setup_origin, signer)?,
@@ -61,10 +84,7 @@ pub async fn run_with_operator(
     }
 }
 fn validate_setup_listener(listener: &TcpListener) -> anyhow::Result<()> {
-    anyhow::ensure!(
-        listener.local_addr()?.ip().is_loopback(),
-        "setup listener is not loopback"
-    );
+    ensure_owner_setup_bind(listener.local_addr()?)?;
     Ok(())
 }
 pub(super) async fn serve(

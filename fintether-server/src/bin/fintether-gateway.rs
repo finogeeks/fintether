@@ -240,10 +240,7 @@ fn validate_owner_mode(args: &Args) -> anyhow::Result<()> {
         "owner mode requires durable --data-dir"
     );
     anyhow::ensure!(args.tls_cert.is_some() && args.tls_key.is_some(), "owner mode requires direct TLS certificate and key; proxy/insecure flags are not substitutes");
-    anyhow::ensure!(
-        args.owner_setup_bind.ip().is_loopback(),
-        "owner setup must bind an explicit loopback address"
-    );
+    fintether_server::owner_web::ensure_owner_setup_bind(args.owner_setup_bind)?;
     anyhow::ensure!(
         args.insecure_http != "1",
         "owner mode refuses insecure HTTP configuration"
@@ -292,5 +289,10 @@ mod owner_mode_tests {
         let mut args = args;
         args.owner_setup_bind = "0.0.0.0:8790".parse().unwrap();
         assert!(validate_owner_mode(&args).is_err());
+        std::env::set_var("FINTETHER_OWNER_SETUP_CONFIRM_CONTAINER_BIND", "1");
+        assert!(validate_owner_mode(&args).is_ok());
+        args.owner_setup_bind = "192.168.1.1:8790".parse().unwrap();
+        assert!(validate_owner_mode(&args).is_err());
+        std::env::remove_var("FINTETHER_OWNER_SETUP_CONFIRM_CONTAINER_BIND");
     }
 }

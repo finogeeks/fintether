@@ -46,7 +46,7 @@ Tell the device skill the gateway **owner origin** (for example `https://gw.exam
 ## What agents must **never** do
 
 - Install or require **Rust** / **cargo** / compile-from-source for setup.
-- Use **`docker pull`** / **`docker-compose.yml`** / GHCR images for Standard `--owner-origin` production setup (those paths are legacy token / test harness only).
+- Root **`docker-compose.yml`** and the root e2e image are **legacy token / test harness** only. **Standard owner mode** in Docker uses [`packaging/gateway`](../packaging/gateway/README.md) with host loopback publishes (`127.0.0.1:8788:8788`, `127.0.0.1:8790:8790`); musl tarball / `install-gateway.sh` remains the primary supported production path.
 - Set **`FINTETHER_INSECURE_SKIP_CHECKSUM`** or any **`FINTETHER_INSECURE_*`** / **`FINTETHER_ALLOW_UNPINNED_GATEWAY`** flag.
 - Pass a **pairing code** on the CLI or in the environment (`fintetherd pair` is TTY-only).
 - **`curl | sh`** for `install-gateway.sh` (download, read, then `sudo sh`).

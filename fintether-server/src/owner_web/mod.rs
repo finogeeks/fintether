@@ -22,7 +22,7 @@ mod target_provenance;
 mod throttle;
 mod transport;
 mod workspace;
-pub use transport::{run, run_with_operator};
+pub use transport::{ensure_owner_setup_bind, run, run_with_operator};
 
 use crate::gateway_signer::{FileGatewaySigner, GatewaySigner};
 use crate::local_owner::{LocalOwnerError, LocalOwnerStore};
@@ -46,6 +46,24 @@ pub(super) enum Context {
     Setup,
     PublicTls,
 }
+
+/// Production Docker entrypoint sets `FINTETHER_OWNER_SETUP_CONFIRM_CONTAINER_BIND=1` when
+/// published host loopback cannot preserve a loopback TCP peer (Docker Desktop DNAT).
+fn container_setup_confirms_non_loopback_peer() -> bool {
+    std::env::var("FINTETHER_OWNER_SETUP_CONFIRM_CONTAINER_BIND")
+        .ok()
+        .is_some_and(|v| v == "1")
+}
+
+fn setup_denies_non_loopback_peer(peer: SocketAddr) -> bool {
+    !peer.ip().is_loopback() && !container_setup_confirms_non_loopback_peer()
+}
+
+#[cfg(test)]
+fn setup_denies_non_loopback_peer_with_confirm(peer: SocketAddr, confirm: Option<&str>) -> bool {
+    !peer.ip().is_loopback() && !matches!(confirm, Some("1"))
+}
+
 trait Clock: Send + Sync {
     fn now(&self) -> i64;
     fn now_ms(&self) -> i64 {
@@ -324,7 +342,7 @@ impl OwnerApp {
         } else {
             (&self.origin, &self.host)
         };
-        if context == Context::Setup && !peer.ip().is_loopback() {
+        if context == Context::Setup && setup_denies_non_loopback_peer(peer) {
             return Err(diag.deny(StatusCode::FORBIDDEN, "setup_non_loopback_peer"));
         }
         let owner_api_machine = context == Context::PublicTls
@@ -1654,6 +1672,71 @@ mod tests {
             401
         );
     }
+    static SETUP_PEER_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    #[test]
+    fn setup_non_loopback_peer_policy() {
+        let bridge: SocketAddr = "172.17.0.1:12345".parse().unwrap();
+        assert!(setup_denies_non_loopback_peer_with_confirm(bridge, None));
+        assert!(!setup_denies_non_loopback_peer_with_confirm(
+            bridge,
+            Some("1")
+        ));
+        assert!(!setup_denies_non_loopback_peer_with_confirm(peer(), None));
+    }
+
+    #[tokio::test]
+    async fn container_setup_allows_non_loopback_peer_when_confirmed() {
+        let _guard = SETUP_PEER_ENV_LOCK.lock().unwrap();
+        let bridge: SocketAddr = "172.17.0.1:40000".parse().unwrap();
+        let (_dir, app, _clock) = make();
+        let get = req("GET", "/setup", SETUP, "", &[]);
+        let (resp, reason) = app.route_diagnosed(Context::Setup, bridge, get).await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        assert_eq!(reason, Some("setup_non_loopback_peer"));
+
+        std::env::set_var("FINTETHER_OWNER_SETUP_CONFIRM_CONTAINER_BIND", "1");
+        let (resp, reason) = app
+            .route_diagnosed(Context::Setup, bridge, req("GET", "/setup", SETUP, "", &[]))
+            .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(reason, None);
+
+        let mut lan_host = req("GET", "/setup", SETUP, "", &[]);
+        lan_host
+            .headers_mut()
+            .insert("host", "192.168.1.5:8790".parse().unwrap());
+        let (resp, reason) = app.route_diagnosed(Context::Setup, bridge, lan_host).await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        assert_eq!(reason, Some("host_mismatch"));
+
+        let page = app
+            .route(Context::Setup, bridge, req("GET", "/setup", SETUP, "", &[]))
+            .await;
+        let challenge = hidden(page.body(), "challenge");
+        let csrf = hidden(page.body(), "csrf");
+        let mut bad_post = req(
+            "POST",
+            "/setup",
+            SETUP,
+            "",
+            &[
+                ("challenge", &challenge),
+                ("csrf", &csrf),
+                ("password", PASSWORD),
+                ("confirm", PASSWORD),
+            ],
+        );
+        bad_post
+            .headers_mut()
+            .insert("origin", "http://evil.example:8790".parse().unwrap());
+        let (resp, reason) = app.route_diagnosed(Context::Setup, bridge, bad_post).await;
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        assert_eq!(reason, Some("post_origin_missing_or_mismatch"));
+
+        std::env::remove_var("FINTETHER_OWNER_SETUP_CONFIRM_CONTAINER_BIND");
+    }
+
     #[tokio::test]
     async fn public_setup_and_forwarded_loopback_cannot_provision() {
         let (_dir, app, _clock) = make();

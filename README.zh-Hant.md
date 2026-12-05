@@ -105,6 +105,7 @@ sudo FINTETHER_VERSION=0.1.1 sh install-gateway.sh
 | 在裝置上讀取一個範例檔案 | [第一次成功的任務](docs/first-task.md)（英文） |
 | 可選單機試用（僅 Linux x64 二進位） | [快速開始 → 先在一臺電腦上試用](docs/getting-started.zh-Hans.md#先在一台电脑上试用) |
 | 在雲伺服器上部署真正的閘道器，並設定 TLS 憑證 | [部署閘道器](docs/gateway-setup.zh-Hans.md) |
+| 可選：用 Docker 執行標準模式閘道器（從本倉庫建置；不是主要安裝方式） | [packaging/gateway/README.md](packaging/gateway/README.md) |
 | 在裝置上安裝並執行 `fintetherd`，弄懂每個參數 | [fintetherd 使用指南](docs/fintetherd.zh-Hans.md) |
 | 允許裝置連線我的閘道器，審批 AI 代理的操作 | [配對與審批](docs/pairing-and-approvals.zh-Hans.md) |
 

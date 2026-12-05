@@ -1,0 +1,30 @@
+# Standard owner-mode gateway (build from this repository). Not the root docker-compose.yml harness.
+# From repository root:
+#   export FINTETHER_TLS_DIR=/path/to/tls    # cert.pem and key.pem inside
+#   export FINTETHER_OWNER_ORIGIN=https://localhost:8788
+#   docker compose -f packaging/gateway/docker-compose.yml up -d --build
+#
+# First-time setup on the Docker host: http://127.0.0.1:8790/setup
+# After setup: https origin /owner on the 8788 mapping (TLS required).
+
+services:
+  gateway:
+    build:
+      context: ../..
+      dockerfile: packaging/gateway/Dockerfile
+    image: fintether-gateway:local
+    ports:
+      - "127.0.0.1:8788:8788"
+      - "127.0.0.1:8790:8790"
+    volumes:
+      # Named volume: entrypoint chmod 700 on /var/lib/fintether before gateway start.
+      - gw-data:/var/lib/fintether
+      - ${FINTETHER_TLS_DIR:?Set FINTETHER_TLS_DIR to a host directory with cert.pem and key.pem}:/tls:ro
+    environment:
+      FINTETHER_OWNER_ORIGIN: ${FINTETHER_OWNER_ORIGIN:?Set FINTETHER_OWNER_ORIGIN to your https:// owner URL}
+      FINTETHER_TLS_CERT: /tls/cert.pem
+      FINTETHER_TLS_KEY: /tls/key.pem
+    restart: unless-stopped
+
+volumes:
+  gw-data:

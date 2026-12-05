@@ -55,7 +55,7 @@ A manual workflow, [`.github/workflows/release.yml`](../.github/workflows/releas
 
 **Owner Mac (optional, same SHA):** replace the CI macOS archive with `scripts/attach-macos-draft-release.py` if needed.
 
-For production **Standard** gateways on Linux, use the **musl gateway + CLI tarball** (supported operator path). The hosted **Docker image** is for **developer / legacy-token** use only — see [gateway-setup.md](gateway-setup.md) (Docker is not the supported Standard path). Production image build: `packaging/gateway/Dockerfile` (distinct from the root e2e `Dockerfile`).
+For production **Standard** gateways on Linux, use the **musl gateway + CLI tarball** (supported operator path). **Standard owner mode in Docker** is documented in [packaging/gateway/README.md](../packaging/gateway/README.md): build the image and optional [docker-compose.yml](../packaging/gateway/docker-compose.yml) from this repository, mount operator TLS, set `FINTETHER_OWNER_ORIGIN`, and publish **`127.0.0.1:8790:8790`** and **`127.0.0.1:8788:8788`** on the host only — not the primary supported install yet. The root `docker-compose.yml` and legacy-token image defaults remain **developer / e2e** paths. Production image build: `packaging/gateway/Dockerfile` (distinct from the root e2e `Dockerfile`).
 
 After a version is published on GitHub, the multi-arch gateway image (`linux/amd64` + `linux/arm64`) may be pulled from **GHCR**, **Docker Hub**, or **Alibaba ACR** when operators have run the manual **Publish images** workflow (see [releasing.md](releasing.md#phase-4--multi-arch-ghcr-index-and-mirror-manual-post-publish)). Compare `crane digest` (or `docker buildx imagetools inspect`) across registries to confirm digest equality for a given `<version>` tag.
 

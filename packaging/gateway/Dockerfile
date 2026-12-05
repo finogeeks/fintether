@@ -21,12 +21,14 @@ COPY packaging/gateway/docker-entrypoint.sh /usr/local/bin/fintether-gateway-ent
 RUN chmod +x /usr/local/bin/fintether-gateway-entrypoint.sh
 
 # Container-mode binds (0.0.0.0 inside the netns) so host `docker -p` / compose
-# publishing works. Prefer mapping host ports to 127.0.0.1 only. Operator TLS
-# and tokens remain required (see docker-entrypoint.sh).
+# publishing works. Prefer mapping host ports to 127.0.0.1 only. Operator TLS is
+# always required; legacy admin/MCP tokens only when Standard owner mode is off
+# (see docker-entrypoint.sh). Standard setup listens on :8790 inside the netns;
+# publish 127.0.0.1:8790:8790 on the host only (see README).
 ENV FINTETHER_DATA_DIR=/var/lib/fintether \
     FINTETHER_GATEWAY_IN_CONTAINER=1
 VOLUME ["/var/lib/fintether"]
-EXPOSE 8787 8788 8789
+EXPOSE 8787 8788 8789 8790
 
 ENTRYPOINT ["/usr/local/bin/fintether-gateway-entrypoint.sh"]
 CMD []

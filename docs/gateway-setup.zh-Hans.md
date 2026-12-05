@@ -84,7 +84,7 @@ sudo chmod 600 /etc/fintether/tls/*.pem
 |---|---|---|
 | `--owner-origin`（`FINTETHER_OWNER_ORIGIN`） | 网关的精确公网地址：`https://` + 主机名 + `:端口`，后面不带任何内容。浏览器、设备和智能体都必须使用完全相同的这个地址。设置它就会开启安全的**标准模式**。 | `https://gw.example.com:8788` |
 | `--http-bind`（`FINTETHER_HTTP_BIND`） | 主 **HTTPS** 监听的地址和端口（名字是历史遗留）。所有者页面、OAuth、`/mcp` 和设备连接都用它。默认 `127.0.0.1:8788`，只有服务器本机能访问。 | `0.0.0.0:8788` |
-| `--owner-setup-bind`（`FINTETHER_OWNER_SETUP_BIND`） | 一次性所有者设置页面的地址。必须是 `127.0.0.1`（网关会拒绝其他地址）。默认 `127.0.0.1:8790`。 | `127.0.0.1:8790` |
+| `--owner-setup-bind`（`FINTETHER_OWNER_SETUP_BIND`） | 一次性所有者设置页面（明文 HTTP）。**原生/二进制**安装必须为环回（`127.0.0.1`）。**生产 Docker 镜像**（`FINTETHER_GATEWAY_IN_CONTAINER=1`）在容器内使用 `0.0.0.0:8790` 以便 `docker -p` 生效；在 **Docker 宿主机**上仍通过 **`127.0.0.1:8790:8790`** 访问 **`http://127.0.0.1:8790/setup`**。默认 `127.0.0.1:8790`。 | 二进制：`127.0.0.1:8790`；Docker：宿主机 `127.0.0.1:8790:8790` |
 | `--data-dir`（`FINTETHER_DATA_DIR`） | 网关保存数据库（`owner.sqlite3`）、签名密钥（`gateway-signing.key`）和审计日志（`owner-audit.jsonl`）的位置。必填，请用绝对路径。 | `/var/lib/fintether/gateway-data` |
 | `--tls-cert`（`FINTETHER_TLS_CERT`） | 证书文件（完整证书链）。必填。 | `/etc/fintether/tls/fullchain.pem` |
 | `--tls-key`（`FINTETHER_TLS_KEY`） | 私钥文件。必填。 | `/etc/fintether/tls/privkey.pem` |
@@ -225,7 +225,7 @@ sudo certbot renew --dry-run
 
 ## 安全检查清单
 
-- `--owner-setup-bind` 保持在 `127.0.0.1`；永远不要开放 8790 端口。
+- 裸机安装：`--owner-setup-bind` 保持在 `127.0.0.1`；不要将 8790 暴露到局域网。Docker：宿主机仅发布 **`127.0.0.1:8790:8790`**（不要用 `0.0.0.0:8790:8790`）。
 - 只有网关端口（8788）需要公开。所有者登录页与 `/mcp` 共用这个端口；如果想减少暴露，可以按来源 IP 限制该端口，或通过 VPN 访问。
 - 以无特权用户 `fintether` 运行网关；数据文件夹保持 `0700`，密钥保持 `0600`。
 - 永远不要在网络环境中设置 `FINTETHER_INSECURE_*` 变量。
@@ -238,7 +238,7 @@ sudo certbot renew --dry-run
 |---|---|---|
 | `FINTETHER_ADMIN_TOKEN must be set` | 没有 `--owner-origin`，进入了旧版模式 | 设置 `--owner-origin` / `FINTETHER_OWNER_ORIGIN` |
 | `owner mode requires direct TLS certificate and key` | 缺少 `--tls-cert` 或 `--tls-key` | 传入两个 PEM 文件 |
-| `owner setup must bind an explicit loopback address` | `--owner-setup-bind` 不是 `127.0.0.1` | 使用 `127.0.0.1:8790` |
+| `owner setup must bind an explicit loopback address` | 二进制：`--owner-setup-bind` 非环回；或 Docker：未经入口脚本的局域网 / 通配绑定 | 二进制：`127.0.0.1:8790`。Docker：使用生产镜像入口脚本；宿主机发布 `127.0.0.1:8790:8790` |
 | `forwarded_header_forbidden`（403） | 有反向代理或 Cloudflare 橙色云 | 直接连接；DNS 用灰色云 |
 | `host_mismatch` / `post_origin_missing_or_mismatch` | 使用的地址 ≠ `--owner-origin` | 所有地方使用相同的协议、主机名和端口 |
 | `/setup` 返回 410 | 所有者已存在。密码是你当时自己设定的，之后不会再显示 | 在 `/owner` 登录。只有密码丢了才用 `--owner-reset`。重置会撤销所有智能体授权 |
@@ -248,4 +248,17 @@ sudo certbot renew --dry-run
 
 ## Docker？
 
-`packaging/gateway` 中的 Docker 镜像目前启动的是只供开发使用的旧版令牌模式，**不是**运行标准模式网关的受支持方式。请按上文使用二进制程序。标准模式的容器指南会在测试通过后补充。
+`packaging/gateway` 镜像在设置 `FINTETHER_OWNER_ORIGIN`（或传入 `--owner-origin`）并挂载 `FINTETHER_TLS_CERT` / `FINTETHER_TLS_KEY` 时可启动**标准所有者模式** — 见 [packaging/gateway/README.md](../packaging/gateway/README.md)。此情况下入口脚本**不**要求旧版 `FINTETHER_ADMIN_TOKEN` / MCP 令牌。
+
+在 **Docker 宿主机**（Mac 或 Linux）上，首次所有者设置与二进制路径相同：**http://127.0.0.1:8790/setup**。仅发布环回：
+
+```sh
+docker run --rm \
+  -p 127.0.0.1:8788:8788 \
+  -p 127.0.0.1:8790:8790 \
+  … # TLS 挂载与 FINTETHER_OWNER_ORIGIN — 见 packaging/gateway/README.md
+```
+
+不要使用 `-p 8790:8790` 或 `-p 0.0.0.0:8790:8790`。若在**所有**主机接口上发布 **8790**（`0.0.0.0:8790`），发送 `Host: 127.0.0.1:8790` 与环回 `Origin` 的非浏览器客户端可在所有者创建前完成设置（之后为 HTTP 410）；宿主机环回发布是安全边界。设置完成后，在 `--owner-origin`（**8788** 映射）上用 HTTPS 访问 `/owner` 与智能体流量。远程 Linux Docker 主机：与上文第 5 步相同，使用 `ssh -L 127.0.0.1:8790:127.0.0.1:8790 …`。Compose 请用 [`packaging/gateway/docker-compose.yml`](../packaging/gateway/docker-compose.yml)（非仓库根目录测试 harness）；见 [packaging/gateway/README.md](../packaging/gateway/README.md)。生产镜像入口脚本在启动前将 **`FINTETHER_DATA_DIR` 设为 `0700`**，以便命名卷在首次 `up` 时通过仅所有者存储检查。
+
+Docker 仍**不是**主要生产安装方式（musl 压缩包 / `install-gateway.sh`）。在配置 TLS 与宿主机环回发布后，可作为有文档的打包选项使用。

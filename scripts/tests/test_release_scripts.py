@@ -1008,6 +1008,12 @@ class DocsAndWiringTests(unittest.TestCase):
         self.assertIn("linux/amd64", text)
         self.assertIn("linux/arm64", text)
 
+    def test_gateway_docker_entrypoint_harness(self):
+        bash = SCRIPTS / "tests" / "test_gateway_docker_entrypoint.sh"
+        self.assertTrue(bash.is_file())
+        rc = subprocess.run(["bash", str(bash)], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(rc.returncode, 0, msg=rc.stdout + rc.stderr)
+
 
 class WorkflowStaticTests(unittest.TestCase):
     def test_release_workflow_includes_cross_platform_daemon_jobs(self):
@@ -1046,6 +1052,24 @@ class WorkflowStaticTests(unittest.TestCase):
         dockerfile = (ROOT / "packaging/gateway/Dockerfile").read_text(encoding="utf-8")
         self.assertNotIn("gen-test-tls", dockerfile)
         self.assertIn("FINTETHER_GATEWAY_IN_CONTAINER=1", dockerfile)
+        self.assertIn("EXPOSE 8787 8788 8789 8790", dockerfile)
+
+    def test_packaging_gateway_readme_loopback_publish_8790(self):
+        text = (ROOT / "packaging/gateway/README.md").read_text(encoding="utf-8")
+        self.assertIn("127.0.0.1:8790:8790", text)
+        self.assertIn("127.0.0.1:8788:8788", text)
+
+    def test_packaging_gateway_compose_loopback_publish_only(self):
+        text = (ROOT / "packaging/gateway/docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("127.0.0.1:8790:8790", text)
+        self.assertIn("127.0.0.1:8788:8788", text)
+        self.assertNotRegex(text, r'-\s*"8790:8790"')
+        self.assertNotRegex(text, r'-\s*"0\.0\.0\.0:8790')
+
+    def test_packaging_gateway_entrypoint_chmods_data_dir(self):
+        entrypoint = (ROOT / "packaging/gateway/docker-entrypoint.sh").read_text(encoding="utf-8")
+        self.assertIn("chmod 700", entrypoint)
+        self.assertIn('DATA_DIR="${FINTETHER_DATA_DIR:-/var/lib/fintether}"', entrypoint)
 
     def test_build_script_supports_both_linux_platforms(self):
         text = (SCRIPTS / "build-release-docker-image.sh").read_text(encoding="utf-8")
