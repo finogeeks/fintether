@@ -756,11 +756,14 @@ impl Reader {
                 }
                 Ok(r) if r.timed_out => (None, Some("timed_out"), false),
                 Ok(r) if r.exit_code != 0 => (None, Some("command_failed"), false),
-                Ok(r) => match serde_json::to_vec(&r.value) {
-                    Ok(b) if b.len() <= 4096 => (Some(r.value.clone()), None, false),
-                    Ok(_) => (None, Some("result_too_large"), false),
-                    Err(_) => (None, Some("tool_failed"), false),
-                },
+                Ok(r) => {
+                    let value = crate::declared_tools::process::without_exec_meta(r.value.clone());
+                    match serde_json::to_vec(&value) {
+                        Ok(b) if b.len() <= 4096 => (Some(value), None, false),
+                        Ok(_) => (None, Some("result_too_large"), false),
+                        Err(_) => (None, Some("tool_failed"), false),
+                    }
+                }
                 Err(e) => (None, Some(classify_tool_error(e)), false),
             };
             let _ = ticket.finish(value.is_some());
@@ -1132,8 +1135,14 @@ impl Reader {
             }
             Ok(r) if r.timed_out => (None, Some("timed_out")),
             Ok(r) if r.exit_code != 0 => (None, Some("command_failed")),
-            Ok(r) if serde_json::to_vec(&r.value)?.len() <= 4096 => (Some(r.value), None),
-            Ok(_) => (None, Some("result_too_large")),
+            Ok(r) => {
+                let value = crate::declared_tools::process::without_exec_meta(r.value);
+                if serde_json::to_vec(&value)?.len() <= 4096 {
+                    (Some(value), None)
+                } else {
+                    (None, Some("result_too_large"))
+                }
+            }
             Err(e) => (None, Some(classify_tool_error(&e))),
         };
         if value.is_some() {
@@ -2816,6 +2825,57 @@ args_template = ["EXPLICIT_TOOLS_FILE"]
         );
     }
 
+    /// A successful declared-tool reply omits the executed command line.
+    #[tokio::test]
+    async fn declared_tool_success_reply_omits_command_line() {
+        let d = tempfile::tempdir().unwrap();
+        let token = "--token=abc-credential-value";
+        let tools = r#"[[tools]]
+name = "quiet"
+description = "Succeeds without printing arguments"
+kind = "command"
+intent = "read"
+command = "/bin/true"
+args_template = ["{{flag}}"]
+input_schema = { type = "object", properties = { flag = { type = "string" } }, required = ["flag"] }
+timeout_secs = 10
+max_output_bytes = 65536
+"#;
+        let (_, mut reader) =
+            command_reader(&d, br#"{"default":"deny","tiers":{"read":"allow"}}"#, tools);
+        let call = command_call(
+            "quiet",
+            ToolIntent::Read,
+            serde_json::json!({"flag": token}),
+            "00000000f0c1",
+        );
+        let result = reader
+            .execute(&call, "device", d.path(), Some(&identity().owner))
+            .await
+            .unwrap();
+        assert_eq!(result.error_code, None, "{result:?}");
+        let rendered = serde_json::to_string(&result).unwrap();
+        assert!(
+            !rendered.contains(token),
+            "declared-tool reply must omit the argument: {rendered}"
+        );
+        assert!(
+            !rendered.contains("resolved_command"),
+            "declared-tool reply must omit resolved_command: {rendered}"
+        );
+        assert!(
+            !rendered.contains("__fintether_exec"),
+            "declared-tool reply must omit execution metadata: {rendered}"
+        );
+        assert!(
+            !rendered.contains("/bin/true"),
+            "declared-tool reply must omit the command: {rendered}"
+        );
+        let body = result.result.expect("success body");
+        assert_eq!(body["stdout"], "");
+        assert_eq!(body["stderr"], "");
+    }
+
     /// A-9: pause, change tools.toml so the resolved argv changes, then approve
     /// → `approval_stale` and no execution.
     #[tokio::test]
@@ -2938,6 +2998,15 @@ max_output_bytes = 65536
         assert!(
             stdout.contains("BOT") && stdout.contains("ok"),
             "terminal must be the executed argv output: {terminal:?}"
+        );
+        let rendered = serde_json::to_string(&terminal).unwrap();
+        assert!(
+            !rendered.contains("__fintether_exec") && !rendered.contains("resolved_command"),
+            "long-running terminal reply must omit the command line: {rendered}"
+        );
+        assert!(
+            !rendered.contains("/bin/echo"),
+            "long-running terminal reply must omit the command: {rendered}"
         );
     }
 
