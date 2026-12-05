@@ -279,7 +279,7 @@ fn effective_access(
             "os_execution_boundary": os_boundary,
             "paths": "workspace-relative manifest, content and artifact paths; traversal, aliases and links refused",
             "programs": if os_boundary {
-                "workspace task steps run via FinShield when isolation_mode finsafe (DEV); preparation not wrapped"
+                "preparation and workspace task subprocesses run via FinShield when isolation_mode is finsafe"
             } else {
                 "run with the daemon OS account; they can reach any file, credential or network that account can"
             }
