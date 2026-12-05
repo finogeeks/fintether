@@ -19,6 +19,8 @@ struct WrapperPolicyFile {
 #[derive(Debug, Deserialize, Default)]
 struct FilesystemPolicy {
     #[serde(default)]
+    read_only_paths: Vec<String>,
+    #[serde(default)]
     read_write_paths: Vec<String>,
     #[serde(default)]
     deny_globs: Vec<String>,
@@ -273,6 +275,7 @@ fn path_denied_by_policy(fs: &FilesystemPolicy, program: &str, argv: &[String]) 
         }
         if glob_matches_any(&write_denies, &c)
             && !path_under_read_write_roots(&fs.read_write_paths, &c)
+            && !path_under_read_write_roots(&fs.read_only_paths, &c)
         {
             return true;
         }

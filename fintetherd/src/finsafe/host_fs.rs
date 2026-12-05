@@ -9,7 +9,8 @@ use crate::safe_fs::RootDir;
 use super::invoker::{exec_meta_finsafe, redact_bounded_text, FinSafeInvoker, FinSafeRunRequest};
 use super::output::RunOutputV1;
 use super::policy::{
-    canonicalize_policy_root, policy_for_fs_read, policy_for_fs_sandbox, PolicyRoots,
+    canonicalize_policy_root, policy_for_fs_read, policy_for_fs_sandbox,
+    policy_for_fs_sandbox_read, PolicyRoots,
 };
 
 pub struct FinSafeFsContext {
@@ -36,12 +37,12 @@ impl FinSafeFsContext {
         rel: &str,
         cancel: watch::Receiver<bool>,
     ) -> anyhow::Result<(String, RunOutputV1)> {
-        crate::safe_fs::file_size(read_root, rel).map_err(|e| anyhow::anyhow!("{e}"))?;
+        crate::safe_fs::file_size(read_root, rel)?;
         let abs = read_root.display_path(rel)?;
         let policy = if canonicalize_policy_root(read_root.path())
             == canonicalize_policy_root(&self.roots.sandbox_root)
         {
-            policy_for_fs_sandbox(&self.roots)
+            policy_for_fs_sandbox_read(&self.roots)
         } else {
             policy_for_fs_read(&self.roots)
         };

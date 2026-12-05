@@ -736,6 +736,42 @@ mod tests {
         }
 
         #[tokio::test]
+        async fn fs_write_precheck_finsafe_absent_file_matches_empty_digest() -> anyhow::Result<()>
+        {
+            let tmp = TempDir::new()?;
+            let sandbox = tmp.path().join("sandbox");
+            std::fs::create_dir_all(&sandbox)?;
+            let (provider, fs_read_runs) = host_with_fake_finsafe(&tmp, &sandbox);
+            let req = fintether_protocol::tool::ToolCallRequest {
+                call_id: uuid::Uuid::new_v4().to_string(),
+                tool: "fs_write".into(),
+                arguments: json!({
+                    "path": "new-file.txt",
+                    "content": "created",
+                    "expected_content_sha256": EMPTY_FILE_SHA256,
+                }),
+                intent: fintether_protocol::tool::ToolIntent::Write,
+                deadline_unix_ms: None,
+                tenant: None,
+                caller_user_id: None,
+                report_task_on_deny: false,
+            };
+            let (_tx, cancel) = watch::channel(false);
+            let out = provider.call_tool(&req, cancel).await?;
+            assert_eq!(out["path"], "new-file.txt");
+            assert_eq!(
+                fs_read_runs.load(Ordering::SeqCst),
+                0,
+                "missing files should fail at file_size without invoking finsafe read"
+            );
+            assert_eq!(
+                std::fs::read_to_string(sandbox.join("new-file.txt"))?,
+                "created"
+            );
+            Ok(())
+        }
+
+        #[tokio::test]
         async fn fs_write_precheck_finsafe_non_not_found_not_treated_as_absent(
         ) -> anyhow::Result<()> {
             let tmp = TempDir::new()?;
