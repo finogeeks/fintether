@@ -46,9 +46,17 @@ impl RootDir {
     }
 }
 
-/// Reject `..`, absolute segments, and normalize `.` away.
+fn rejects_absolute_path_syntax(rel: &str) -> bool {
+    let trimmed = rel.trim();
+    trimmed.starts_with('/') || trimmed.starts_with('\\')
+}
+
+/// Reject absolute paths, `..`, and normalize `.` away.
 pub fn normalize_relative(rel: &str) -> std::io::Result<PathBuf> {
-    let rel_path = Path::new(rel.trim_start_matches('/'));
+    if rejects_absolute_path_syntax(rel) {
+        return Err(std::io::Error::other("invalid path"));
+    }
+    let rel_path = Path::new(rel.trim());
     let mut norm = PathBuf::new();
     for component in rel_path.components() {
         match component {
@@ -848,6 +856,38 @@ mod tests {
     fn normalize_rejects_parent_escape() {
         let err = normalize_relative("../x").unwrap_err();
         assert!(err.to_string().contains("escapes root"));
+    }
+
+    #[test]
+    fn normalize_rejects_leading_absolute_markers() {
+        for path in ["/etc/passwd", "\\etc\\passwd", "/note.txt", "\\note"] {
+            let err = normalize_relative(path).unwrap_err();
+            assert!(
+                err.to_string().contains("invalid path"),
+                "path {path}: {err}"
+            );
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn normalize_windows_drive_and_unc_on_unix() {
+        // Drive letter paths are plain filename components on Unix; leading `\\` is rejected.
+        assert!(normalize_relative(r"C:\secret.txt").is_ok());
+        let err = normalize_relative(r"\\server\share\file").unwrap_err();
+        assert!(err.to_string().contains("invalid path"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn normalize_rejects_windows_drive_and_unc() {
+        for path in [r"C:\secret.txt", r"C:/secret.txt", r"\\server\share\file"] {
+            let err = normalize_relative(path).unwrap_err();
+            assert!(
+                err.to_string().contains("invalid path"),
+                "path {path}: {err}"
+            );
+        }
     }
 
     /// If the parent directory is swapped on disk after we pin it, openat on the dir fd

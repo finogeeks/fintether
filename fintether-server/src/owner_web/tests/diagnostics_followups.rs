@@ -222,9 +222,12 @@ async fn list_devices_prelude_is_advisory_and_stub_preserves_hash_and_stale_writ
     assert_ne!(devices[0]["device_id"], y.device.device_id);
     assert_eq!(devices[0]["target_prelude"]["enforcement"], "advisory");
     assert_eq!(
-        devices[0]["target_prelude"]["workspace_roots"]["read_root"],
-        "/fixture/read"
+        devices[0]["target_prelude"]["workspace_roots"]["read_root_label"],
+        "read"
     );
+    assert!(devices[0]["target_prelude"]["workspace_roots"]
+        .get("read_root")
+        .is_none());
     let first = tool_text(
         &app.route(
             Context::PublicTls,

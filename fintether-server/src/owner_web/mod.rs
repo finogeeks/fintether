@@ -11,6 +11,7 @@ mod gateway_keys;
 mod grants;
 mod hooks;
 mod mcp_adapter;
+mod mcp_workspace_roots;
 mod oauth;
 mod owner_app;
 mod owner_audit;
