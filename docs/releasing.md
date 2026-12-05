@@ -6,8 +6,8 @@ This repository ships **hosted** gateway Docker images (linux/amd64 and linux/ar
 
 | Component | Where built | In draft release |
 |-----------|-------------|------------------|
-| Gateway Docker image (`docker save`, **linux/amd64**) — developer / legacy-token only ([gateway-setup.md](gateway-setup.md)) | `ubuntu-latest` (Actions) | Yes |
-| Gateway Docker image (`docker save`, **linux/arm64**) — developer / legacy-token only | `ubuntu-24.04-arm` (Actions) | Yes |
+| Gateway Docker image (`docker save`, **linux/amd64**) — Standard owner mode via image entrypoint; **not** the primary Standard server path ([packaging/gateway/README.md](../packaging/gateway/README.md), [gateway-setup.md](gateway-setup.md)) | `ubuntu-latest` (Actions) | Yes |
+| Gateway Docker image (`docker save`, **linux/arm64**) — same as amd64 row | `ubuntu-24.04-arm` (Actions) | Yes |
 | Gateway + CLI tar.gz (linux x64, **musl**) — **supported Standard server path** ([gateway-setup.md](gateway-setup.md)) | `ubuntu-latest` (Actions) | Yes |
 | Gateway + CLI tar.gz (linux arm64, **musl**) — **supported Standard server path** | `ubuntu-24.04-arm` (Actions) | Yes |
 | Linux x64 `fintetherd` tar.gz (musl) | `ubuntu-latest` (Actions) | Yes |
@@ -55,6 +55,14 @@ python3 scripts/finalize-draft-release.py \
 ```
 
 Finalize checks the complete asset set, checksums, and that `release-metadata.json` `source_commit_sha` matches `--sha`.
+
+After the GitHub release is **published** (assets downloadable from the Releases page), on **Linux x86_64** run the controllable smoke check against the hosted binaries:
+
+```bash
+FINTETHER_VERSION="<ver>" bash scripts/first-task-check.sh
+```
+
+That script downloads gateway and `fintetherd` archives from the published release; it cannot pass before publish.
 
 Publish GitHub release (creates tag) — **maintainer approval required**:
 

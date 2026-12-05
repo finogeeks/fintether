@@ -4,7 +4,7 @@
 
 Updating means replacing the program file and restarting it. Your data folders stay as they are, so **devices stay paired and agents stay signed in**.
 
-> **Coming in the next release:** `fintetherd --version` (shows the installed version) and `fintetherd update` (checks for and installs a new `fintetherd`). They are not in the current build. Until they ship, update by hand as below.
+> **Planned for a later release:** `fintetherd --version` (installed device version) and `fintetherd update` (check and install a newer `fintetherd`). The gateway and `fintether-cli` also have no `--version` flag yet. Until those ship, update by hand as below.
 
 ## Before you update
 

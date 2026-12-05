@@ -15,7 +15,7 @@
 Recommended (script and binary from the same release tag):
 
 ```sh
-VER=0.1.0
+VER=0.1.2
 curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 
@@ -26,7 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/finogeeks/fintether/main/install.sh
 ```
 
 - **macOS:** installs to `~/Library/Application Support/FinTether/bin` and copies `uninstall-macos.sh` beside it.
-- **Linux:** installs to `~/.local/bin` (override with `FINTETHER_INSTALL_DIR`).
+- **Linux:** installs to `~/.local/bin` (override with `FINTETHER_INSTALL_DIR`). The gateway installer uses `FINTETHER_PREFIX` instead; setting the wrong variable silently falls back to the default path.
 - Checksum verification uses the one `SHA256SUMS` line for your archive (set `FINTETHER_INSECURE_SKIP_CHECKSUM=1` only in emergencies).
 - A local `FINTETHER_DOWNLOAD_BASE` directory mirror is checked against the `SHA256SUMS` in that same folder only — trust it only as much as you trust whoever prepared the mirror.
 - Optional `--service`: writes a systemd user unit (Linux) or a **staged** LaunchAgent plist under `~/Library/Application Support/FinTether/launchd/` (not `~/Library/LaunchAgents/` until you copy it after pairing).
@@ -146,6 +146,16 @@ fintetherd connect --data-dir "$DATA" \
 
 Expect `Owner-authenticated WSS connected`. The device now shows as online on your owner **Devices** page. If the network drops or the gateway restarts, it reconnects by itself.
 
+### Reconnect after outages (owner-pinned `connect`)
+
+While `fintetherd connect` runs, owner-pinned mode keeps retrying **retryable** transport failures until you stop the process. You do not need a new pairing code when the gateway comes back after a planned restart or a longer outage.
+
+Each retry waits with exponential backoff starting at **250 ms**, doubling per attempt, capped at **15 seconds** (formula: `min(250 × 2^(attempt−1), 15_000)` ms). After a successful session, the attempt counter resets. You may see `Owner-pinned transport interrupted; retrying with fresh proof.` on stdout; the device writes a `transport_retry` audit event with the attempt count.
+
+**Retryable** (examples): connection refused or reset, broken pipe, unexpected EOF, read/write timeouts, WebSocket closed without a clean handshake, HTTP **5xx** on the WebSocket upgrade, and the synthetic `owner transport closed` case used when the link drops mid-session.
+
+**Fatal** (the process exits): TLS or certificate identity errors, pairing or owner context mismatches (`saved pairing context changed`, stale gateway roster), authentication or signature failures (for example `owner mismatch`, `session binding mismatch`, `signature refused`), permission or storage errors on the data directory, and other errors that are not classified as retryable transport.
+
 `fintetherd connect` options:
 
 | Option (environment variable) | Meaning |
@@ -234,8 +244,8 @@ For a private CA, add an `EnvironmentVariables` dictionary with `FINTETHER_TLS_C
 |---|---|
 | `fintetherd diagnose` | Read-only connection and authentication diagnostics per layer (stable codes, optional redacted export). Does not pair or change `pairing.json`. See [connection-diagnostics.md](connection-diagnostics.md). |
 | `fintetherd env …` | Prepare and check language runtimes on this device (`prepare`, `list`, `check`, `register`, `catalog`). Used with `--environment-policy`. See `fintetherd env --help`. |
-| `fintetherd --version` | **Coming in the next release.** Not available in the current build. |
-| `fintetherd update` | **Coming in the next release.** Until then, see [Updating](updating.md). |
+| `fintetherd --version` | **Planned for a later release.** Not available yet. |
+| `fintetherd update` | **Planned for a later release.** Until then, see [Updating](updating.md). |
 
 **Ignore the options shown by plain `fintetherd --help`** (`--gateway-ws`, `--key-file`, `--sandbox-root`, `--approval-mode`, `--device-token-file`, `--demo`, …). They belong to the old developer-only legacy token mode. Use `fintetherd pair --help` and `fintetherd connect --help` instead.
 
@@ -250,3 +260,5 @@ For a private CA, add an `EnvironmentVariables` dictionary with `FINTETHER_TLS_C
 | Connected, but agents see no files | You did not pass `--read-root` and `--policy-file` |
 | `owner execution backend unavailable; no fallback` | FinShield backend selected but `finsafe` is missing or broken. See [Use FinShield](finshield.md#troubleshooting). |
 | Device behind a company proxy cannot pair | `fintetherd pair` connects directly and ignores `HTTP(S)_PROXY`. The device needs direct outbound access to the gateway port. |
+| `Owner-pinned transport interrupted; retrying with fresh proof.` repeating | Expected while the gateway is down or unreachable. Wait for the gateway; backoff is capped at 15 s. If it never connects, check TLS, DNS, and that pairing was not changed on disk. |
+| `owner-mode secure connection refused` after a long outage on an old binary | **v0.1.1** stopped after a fixed transport retry limit; **v0.1.2** keeps retrying with capped backoff. Install the current release if you still run an older `fintetherd`. |

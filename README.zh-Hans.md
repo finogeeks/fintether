@@ -83,12 +83,12 @@ FinTether 面向的是另一种情况：智能体运行在别处（云端智能�
 
 ```sh
 # 设备（Apple 芯片的 Mac，或 Linux x86_64）
-curl -fsSLO https://raw.githubusercontent.com/finogeeks/fintether/v0.1.1/install.sh
-env FINTETHER_VERSION=0.1.1 sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/finogeeks/fintether/v0.1.2/install.sh
+env FINTETHER_VERSION=0.1.2 sh install.sh
 
 # 网关（Linux 服务器，root 权限）
-curl -fsSLO https://raw.githubusercontent.com/finogeeks/fintether/v0.1.1/install-gateway.sh
-sudo FINTETHER_VERSION=0.1.1 sh install-gateway.sh
+curl -fsSLO https://raw.githubusercontent.com/finogeeks/fintether/v0.1.2/install-gateway.sh
+sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh
 ```
 
 - **运维（推荐）：**上面的发行版安装脚本与[智能体安装概述](docs/agent-setup.md)（英文）。无需 Rust。
@@ -99,7 +99,7 @@ sudo FINTETHER_VERSION=0.1.1 sh install-gateway.sh
 
 | 我想… | 去这里 |
 |---|---|
-| **把安装交给智能体**（无需 Rust；网关与设备两台机器） | [智能体安装概述](docs/agent-setup.md)（英文）· 技能：[网关](skills/fintether-gateway-setup/SKILL.md) · [设备](skills/fintetherd-setup/SKILL.md)（**v0.1.1** tag 已含技能；二进制与安装脚本固定 `v0.1.1`） |
+| **把安装交给智能体**（无需 Rust；网关与设备两台机器） | [智能体安装概述](docs/agent-setup.md)（英文）· 技能：[网关](skills/fintether-gateway-setup/SKILL.md) · [设备](skills/fintetherd-setup/SKILL.md)（**v0.1.2** tag 已含技能；二进制与安装脚本固定 `v0.1.2`） |
 | 先弄懂这些词（owner origin、TLS 证书、配对、PKCE…） | [概念与术语](docs/concepts.zh-Hans.md) |
 | 开始前先看完整流程 | [快速开始](docs/getting-started.zh-Hans.md) |
 | 在设备上读取一个示例文件 | [第一次成功的任务](docs/first-task.md)（英文） |
@@ -157,9 +157,9 @@ FinTether 让智能体使用你电脑上的工具和命令；FinShield 用操作
 
 ## 发布状态与平台
 
-FinTether 尚处于 1.0 之前。最新发布是 **v0.1.1**，在 [Releases 页面](https://github.com/finogeeks/fintether/releases)，附 `SHA256SUMS`。下载的程序**未签名**，macOS 第一次运行时会出现 Gatekeeper 警告（[fintetherd 指南](docs/fintetherd.zh-Hans.md#macos允许运行未签名的程序)说明了如何放行）。首次安装请使用上面带 tag 的安装脚本与智能体技能，不要从源码编译。
+FinTether 尚处于 1.0 之前。最新发布是 **v0.1.2**，在 [Releases 页面](https://github.com/finogeeks/fintether/releases)，附 `SHA256SUMS`。下载的程序**未签名**，macOS 第一次运行时会出现 Gatekeeper 警告（[fintetherd 指南](docs/fintetherd.zh-Hans.md#macos允许运行未签名的程序)说明了如何放行）。首次安装请使用上面带 tag 的安装脚本与智能体技能，不要从源码编译。
 
-### v0.1.1 一览
+### v0.1.2 一览
 
 | | 当前支持 | 尚未支持 / 已知限制 |
 |---|---|---|
