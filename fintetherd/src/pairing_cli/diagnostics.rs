@@ -113,7 +113,7 @@ fn resolve_origin(
         checks.push(DiagnosticCheck::fail(
             "device_local",
             "device_not_paired",
-            format!("Data directory does not exist: {}", data_dir.display()),
+            "Device data directory does not exist.",
         ));
         return Ok(None);
     }
@@ -122,7 +122,7 @@ fn resolve_origin(
         checks.push(DiagnosticCheck::fail(
             "device_local",
             "device_not_paired",
-            format!("No pairing.json in {}", data_dir.display()),
+            "No pairing.json in the device data directory.",
         ));
         return Ok(args.origin_override.clone());
     }
@@ -144,9 +144,8 @@ fn resolve_origin(
         "device_local",
         "device_pairing_present",
         format!(
-            "Device {} is paired to {}.",
-            pins.device_id(),
-            pins.gateway_origin()
+            "Device {} is paired to the configured gateway.",
+            pins.device_id()
         ),
     ));
     let origin = args
@@ -157,10 +156,7 @@ fn resolve_origin(
         checks.push(DiagnosticCheck::fail(
             "device_local",
             "pairing_origin_mismatch",
-            format!(
-                "Requested origin {origin} does not match paired origin {}.",
-                pins.gateway_origin()
-            ),
+            "Requested origin does not match the paired gateway origin.",
         ));
     }
     *pairing = Some(pins);
@@ -196,21 +192,24 @@ fn label_summary(target: OriginTarget<'_>, summary: impl Into<String>) -> String
 
 async fn gateway_checks(target: OriginTarget<'_>, checks: &mut Vec<DiagnosticCheck>) {
     let origin = target.url();
-    if let Err(e) = fintether_agent::tls_client::require_tls_url(origin) {
+    if fintether_agent::tls_client::require_tls_url(origin).is_err() {
         checks.push(DiagnosticCheck::fail(
             "client_transport",
             "client_transport_misconfigured",
-            label_summary(target, e.to_string()),
+            label_summary(
+                target,
+                "Owner origin must be https:// or wss:// with no path, query, userinfo, or fragment.",
+            ),
         ));
         return;
     }
     let client = match reachability_http_client() {
         Ok(c) => c,
-        Err(e) => {
+        Err(_) => {
             checks.push(DiagnosticCheck::fail(
                 "reachability",
                 "gateway_unreachable",
-                label_summary(target, e.to_string()),
+                label_summary(target, "Could not build HTTPS client for gateway checks."),
             ));
             return;
         }
@@ -255,24 +254,25 @@ async fn gateway_checks(target: OriginTarget<'_>, checks: &mut Vec<DiagnosticChe
         }
         Err(e) => {
             let msg = e.to_string();
-            let code = if msg.contains("certificate")
+            let tls_err = msg.contains("certificate")
                 || msg.contains("Certificate")
                 || msg.contains("TLS")
-                || msg.contains("ssl")
-            {
+                || msg.contains("ssl");
+            let code = if tls_err {
                 "gateway_tls_failed"
             } else {
                 "gateway_unreachable"
             };
-            let layer = if code == "gateway_tls_failed" {
-                "tls"
+            let layer = if tls_err { "tls" } else { "reachability" };
+            let summary = if tls_err {
+                "TLS handshake or certificate verification failed."
             } else {
-                "reachability"
+                "Could not reach the gateway protected-resource metadata."
             };
             checks.push(DiagnosticCheck::fail(
                 layer,
                 code,
-                label_summary(target, msg),
+                label_summary(target, summary),
             ));
         }
     }
@@ -327,7 +327,7 @@ fn connect_log_check(log: &PathBuf, checks: &mut Vec<DiagnosticCheck>) {
         checks.push(DiagnosticCheck::fail(
             "device_session",
             "device_connect_not_running",
-            format!("Connect log missing: {}", log.display()),
+            "Connect log file is missing.",
         ));
         return;
     }
@@ -540,11 +540,79 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn support_export_file_is_mode_0600() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("diagnostics-export.json");
         write_support_export(&path, br#"{}"#)?;
         let mode = path.metadata()?.permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "export must be owner-read/write only");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn support_export_replaces_preexisting_world_readable_file() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("diagnostics-export.json");
+        std::fs::write(&path, b"old")?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+        write_support_export(&path, br#"{"new":true}"#)?;
+        assert_eq!(std::fs::read(&path)?, br#"{"new":true}"#);
+        let mode = path.metadata()?.permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn support_export_leaves_no_temp_file_after_success() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("diagnostics-export.json");
+        write_support_export(&path, br#"{}"#)?;
+        assert_no_diagnostics_export_temps(dir.path())?;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn support_export_leaves_no_temp_file_after_failed_publish() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("diagnostics-export.json");
+        std::fs::create_dir(&path)?;
+        assert!(write_support_export(&path, br#"{}"#).is_err());
+        assert_no_diagnostics_export_temps(dir.path())?;
+        Ok(())
+    }
+
+    fn assert_no_diagnostics_export_temps(dir: &std::path::Path) -> Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let name = entry?.file_name();
+            let s = name.to_string_lossy();
+            assert!(
+                !s.starts_with(".diagnostics-export-"),
+                "unexpected temp file {s}"
+            );
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn support_export_does_not_follow_symlink_at_destination() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let target = dir.path().join("secret-target.json");
+        std::fs::write(&target, b"unchanged")?;
+        let link = dir.path().join("diagnostics-export.json");
+        std::os::unix::fs::symlink(&target, &link)?;
+        write_support_export(&link, br#"{"export":true}"#)?;
+        assert_eq!(
+            std::fs::read(&target)?,
+            b"unchanged",
+            "symlink target must not be modified"
+        );
+        assert_eq!(std::fs::read(&link)?, br#"{"export":true}"#);
+        assert!(link.symlink_metadata()?.file_type().is_file());
         Ok(())
     }
 
