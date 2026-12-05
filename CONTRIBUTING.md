@@ -18,6 +18,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+On **draft** pull requests, hosted CI runs only `fmt` and scoped `clippy` on Linux (no tests). Mark the PR **ready for review** to trigger the full matrix and integration jobs; merges to `main` and the merge queue always run the full suite at the resulting commit.
+
 Some integration and E2E flows require optional bring-your-own components (FinSafe, FinClaw) or Docker; see the docs linked above.
 
 ## Pull requests

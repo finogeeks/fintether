@@ -275,7 +275,13 @@ cargo build -p fintether-server --bin fintether-gateway -p fintetherd -p finteth
 cargo test -p fintether-integration
 ```
 
-CI: `cargo test --workspace --exclude fintether-integration`, then build the three binaries, then `cargo test -p fintether-integration` (see `.github/workflows/ci.yml`).
+Hosted Actions (see `.github/workflows/ci.yml`):
+
+- **Draft pull requests** (every push): Linux-only `cargo fmt --all -- --check` and `cargo clippy` on crates touched in the diff plus workspace members that depend on them (`scripts/ci/affected-crates.py`). No unit or integration tests on draft pushes.
+- **Ready-for-review PRs**, **merge queue**, **pushes to `main`**, and **tags**: full suite — cross-platform `fmt`/clippy/tests, integration binaries, compose and remote-control e2e when path filters match, plus the workflows in `runtime-environments.yml` and `release-packaging-hygiene.yml` when their paths match.
+- **Docs-only** diffs still skip workflows via `paths-ignore`. The aggregate job **PR CI complete** reports overall PR status when matrix jobs are intentionally skipped on drafts.
+
+Locally: `cargo test --workspace --exclude fintether-integration`, then build the three binaries, then `cargo test -p fintether-integration`.
 
 Declared-tool unit tests that need a no-output success executable resolve `true` at runtime (`/usr/bin/true` on macOS, `/bin/true` on many Linux images) instead of hard-coding a single path.
 

@@ -3,6 +3,7 @@ name: Release packaging hygiene
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "scripts/package-release.sh"
       - "scripts/check-release-artifact.sh"
@@ -18,6 +19,7 @@ on:
       - ".github/workflows/release-packaging-hygiene.yml"
   push:
     branches: [main]
+    tags: ['*']
     paths:
       - "scripts/package-release.sh"
       - "scripts/check-release-artifact.sh"
@@ -30,6 +32,7 @@ on:
       - "install-fintetherd.cmd"
       - ".github/workflows/release.yml"
       - ".github/workflows/release-packaging-hygiene.yml"
+  merge_group:
 
 permissions:
   contents: read
@@ -42,8 +45,29 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      full_ci: ${{ steps.full_ci.outputs.full_ci }}
+    steps:
+      - id: full_ci
+        shell: bash
+        run: |
+          full=false
+          case "${{ github.event_name }}" in
+            push|merge_group) full=true ;;
+            pull_request)
+              if [[ "${{ github.event.pull_request.draft }}" != "true" ]]; then
+                full=true
+              fi
+              ;;
+          esac
+          echo "full_ci=${full}" >> "$GITHUB_OUTPUT"
+
   packaging-check-linux:
     name: package + hygiene check (linux)
+    needs: gate
+    if: needs.gate.outputs.full_ci == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -67,6 +91,8 @@ jobs:
 
   packaging-check-macos:
     name: package + hygiene check (macOS)
+    needs: gate
+    if: needs.gate.outputs.full_ci == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -85,6 +111,8 @@ jobs:
             dist/hygiene/fintetherd-v0.0.0-hygiene-macos-arm64.tar.gz
 
   packaging-check-windows:
+    needs: gate
+    if: needs.gate.outputs.full_ci == 'true'
     name: package + hygiene check (Windows)
     # Offline release-script tests shell out to bash. On windows-latest, `bash`
     # from Python is the WSL stub (no distro), so the suite stays on Linux.
