@@ -259,6 +259,6 @@ docker run --rm \
   … # TLS 挂载与 FINTETHER_OWNER_ORIGIN — 见 packaging/gateway/README.md
 ```
 
-不要使用 `-p 8790:8790` 或 `-p 0.0.0.0:8790:8790`。设置完成后，在 `--owner-origin`（**8788** 映射）上用 HTTPS 访问 `/owner` 与智能体流量。远程 Linux Docker 主机：与上文第 5 步相同，使用 `ssh -L 127.0.0.1:8790:127.0.0.1:8790 …`。
+不要使用 `-p 8790:8790` 或 `-p 0.0.0.0:8790:8790`。设置完成后，在 `--owner-origin`（**8788** 映射）上用 HTTPS 访问 `/owner` 与智能体流量。远程 Linux Docker 主机：与上文第 5 步相同，使用 `ssh -L 127.0.0.1:8790:127.0.0.1:8790 …`。Compose 请用 [`packaging/gateway/docker-compose.yml`](../packaging/gateway/docker-compose.yml)（非仓库根目录测试 harness）；见 [packaging/gateway/README.md](../packaging/gateway/README.md)。
 
 Docker 仍**不是**主要生产安装方式（musl 压缩包 / `install-gateway.sh`）。在配置 TLS 与宿主机环回发布后，可作为有文档的打包选项使用。

@@ -106,6 +106,7 @@ sudo FINTETHER_VERSION=0.1.1 sh install-gateway.sh
 | Optional same-machine trial (Linux x64 binaries only) | [Getting started → Try it locally](docs/getting-started.md#try-it-on-one-computer-first) |
 | Put a real gateway on a cloud server, with a TLS certificate | [Set up the gateway](docs/gateway-setup.md) |
 | Install the gateway on Linux (root) | [gateway-setup → automated install](docs/gateway-setup.md#automated-install-recommended) |
+| Optional Standard gateway in Docker (build from this repo; not the primary install) | [packaging/gateway/README.md](packaging/gateway/README.md) |
 | Install and run `fintetherd` on my device, and know every option | [fintetherd guide](docs/fintetherd.md) |
 | Let a device connect to my gateway, and approve what agents do | [Pairing and approvals](docs/pairing-and-approvals.md) |
 

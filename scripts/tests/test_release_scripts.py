@@ -1059,6 +1059,13 @@ class WorkflowStaticTests(unittest.TestCase):
         self.assertIn("127.0.0.1:8790:8790", text)
         self.assertIn("127.0.0.1:8788:8788", text)
 
+    def test_packaging_gateway_compose_loopback_publish_only(self):
+        text = (ROOT / "packaging/gateway/docker-compose.yml").read_text(encoding="utf-8")
+        self.assertIn("127.0.0.1:8790:8790", text)
+        self.assertIn("127.0.0.1:8788:8788", text)
+        self.assertNotRegex(text, r'-\s*"8790:8790"')
+        self.assertNotRegex(text, r'-\s*"0\.0\.0\.0:8790')
+
     def test_build_script_supports_both_linux_platforms(self):
         text = (SCRIPTS / "build-release-docker-image.sh").read_text(encoding="utf-8")
         self.assertIn("--platform", text)

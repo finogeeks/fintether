@@ -60,6 +60,26 @@ Use an `https://` origin whose host and port match what clients will use (often 
 ssh -L 127.0.0.1:8790:127.0.0.1:8790 -L 127.0.0.1:8788:127.0.0.1:8788 you@gw.example.com
 ```
 
+### Docker Compose (Standard owner mode)
+
+[`docker-compose.yml`](docker-compose.yml) in this directory builds the image from the repository root and starts **Standard owner mode** only (no legacy admin/MCP tokens). It is separate from the repo-root `docker-compose.yml` e2e harness.
+
+From the **repository root**, after PEMs exist on the host (for example `cert.pem` and `key.pem` under a directory you choose):
+
+```bash
+export FINTETHER_TLS_DIR=/path/to/tls
+export FINTETHER_OWNER_ORIGIN=https://localhost:8788
+docker compose -f packaging/gateway/docker-compose.yml up -d --build
+```
+
+On the **Docker host**, open **http://127.0.0.1:8790/setup** for first-time owner setup (plain HTTP). After setup, sign in at `FINTETHER_OWNER_ORIGIN`/owner over HTTPS using the **8788** loopback mapping. For a remote Linux Docker host, use:
+
+```bash
+ssh -L 127.0.0.1:8790:127.0.0.1:8790 user@gw.example.com
+```
+
+Port publishes in the compose file are **`127.0.0.1:8788:8788`** and **`127.0.0.1:8790:8790`** only.
+
 If neither `FINTETHER_OWNER_ORIGIN` nor `--owner-origin` is set, the entrypoint enforces **legacy token mode** (`FINTETHER_ADMIN_TOKEN`, `FINTETHER_MCP_TOKENS_JSON` or `FINTETHER_MCP_ACCESS_TOKEN`, plus TLS). Do not use legacy mode on a network.
 
 **Supported production self-host** remains the musl gateway tarball / `install-gateway.sh` flow — see [docs/getting-started.md](../../docs/getting-started.md). Docker Standard mode is documented here for Mac and Linux Docker hosts; calling Docker the primary supported install is deferred until broader Mac validation.

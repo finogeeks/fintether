@@ -284,6 +284,6 @@ docker run --rm \
   … # TLS mounts and FINTETHER_OWNER_ORIGIN — see packaging/gateway/README.md
 ```
 
-Never use `-p 8790:8790` or `-p 0.0.0.0:8790:8790`. After setup, use HTTPS at your `--owner-origin` (the **8788** mapping) for `/owner` and agent traffic. Remote Linux Docker host: `ssh -L 127.0.0.1:8790:127.0.0.1:8790 …` as in step 5 above.
+Never use `-p 8790:8790` or `-p 0.0.0.0:8790:8790`. After setup, use HTTPS at your `--owner-origin` (the **8788** mapping) for `/owner` and agent traffic. Remote Linux Docker host: `ssh -L 127.0.0.1:8790:127.0.0.1:8790 …` as in step 5 above. For compose, use [`packaging/gateway/docker-compose.yml`](../packaging/gateway/docker-compose.yml) (not the repo-root harness); see [packaging/gateway/README.md](../packaging/gateway/README.md).
 
 Docker is still **not** the primary supported production install (musl tarball / `install-gateway.sh`). It is a documented packaging option once TLS and host loopback publishes are in place.
