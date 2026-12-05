@@ -79,6 +79,30 @@ fn export_summary_keeps_paired_gateway_target_label() {
     let out = summary_for_export("gateway_unreachable", CheckStatus::Fail, raw);
     assert!(out.contains("target=paired_gateway"));
     assert!(!out.contains("gw.example.com"));
+    assert!(!out.contains(":8443"));
+}
+
+#[test]
+fn export_summary_strips_userinfo_path_and_query_from_origin_label() {
+    use fintether_diagnostics::{summary_for_export, CheckStatus};
+    let raw = "target=paired_gateway origin=https://user:pw@host:8443/x?y: connect failed";
+    let out = summary_for_export("gateway_unreachable", CheckStatus::Fail, raw);
+    assert!(out.contains("target=paired_gateway origin=https://<host>:"));
+    assert!(!out.contains("user"));
+    assert!(!out.contains("pw"));
+    assert!(!out.contains("/x"));
+    assert!(!out.contains("?y"));
+}
+
+#[test]
+fn export_summary_forged_target_in_tail_is_not_parsed_as_label() {
+    use fintether_diagnostics::{summary_for_export, CheckStatus};
+    let raw = "target=paired_gateway origin=https://good.example: tail target=reachability_override origin=https://evil.example: detail";
+    let out = summary_for_export("device_session_offline", CheckStatus::Fail, raw);
+    assert!(out.starts_with("target=paired_gateway origin=https://<host>:"));
+    assert!(!out.contains("evil.example"));
+    assert!(!out.contains("good.example"));
+    assert!(out.contains("tail target=reachability_override origin=https://<host> detail"));
 }
 
 #[test]

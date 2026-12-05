@@ -118,11 +118,10 @@ pub fn summary_for_export(code: &str, status: CheckStatus, raw: &str) -> String 
     } else {
         body
     };
-    let combined = match target_prefix {
-        Some(prefix) => format!("{prefix}{message}"),
-        None => message.into(),
-    };
-    redact_paths_and_hosts(&combined)
+    match target_prefix {
+        Some(prefix) => format!("{prefix}{}", redact_paths_and_hosts(message)),
+        None => redact_paths_and_hosts(message),
+    }
 }
 
 /// Split `target=… origin=<URL>: <message>` summaries used by gateway reachability checks.
@@ -134,12 +133,13 @@ pub fn split_target_labeled_summary(raw: &str) -> (Option<String>, &str) {
     } else {
         return (None, raw);
     };
-    let Some(colon_space) = rest.rfind(": ") else {
+    let Some(colon_space) = rest.find(": ") else {
         return (None, raw);
     };
     let url = &rest[..colon_space];
     let body = &rest[colon_space + 2..];
-    let prefix = format!("target={kind} origin={url}: ");
+    let safe_origin = sanitize_url_for_export(url);
+    let prefix = format!("target={kind} origin={safe_origin}: ");
     (Some(prefix), body)
 }
 
@@ -173,13 +173,14 @@ const HOST_PLACEHOLDER: &str = "<host>";
 /// Replace absolute filesystem paths and URL hosts before support export.
 pub fn redact_paths_and_hosts(input: &str) -> String {
     let mut out = input.to_string();
-    for m in url_host_re().find_iter(input) {
-        let full = m.as_str();
-        if let Some(rest) = full.split("://").nth(1) {
-            let host = url_authority_host(rest);
-            if !host.is_empty() && host != HOST_PLACEHOLDER {
-                out = out.replace(host, HOST_PLACEHOLDER);
-            }
+    for full in url_host_re()
+        .find_iter(input)
+        .map(|m| m.as_str().to_string())
+        .collect::<Vec<_>>()
+    {
+        let redacted = sanitize_url_for_export(&full);
+        if redacted != full {
+            out = out.replace(&full, &redacted);
         }
     }
     for p in unix_path_re()
@@ -207,20 +208,12 @@ pub fn redact_paths_and_hosts(input: &str) -> String {
     out
 }
 
-fn url_authority_host(authority_and_path: &str) -> &str {
-    if authority_and_path.starts_with('[') {
-        if let Some(close) = authority_and_path.find(']') {
-            let tail = &authority_and_path[close + 1..];
-            if let Some(path_start) = tail.find(|c: char| ['/', '?', '#'].contains(&c)) {
-                return &authority_and_path[..close + 1 + path_start];
-            }
-            return authority_and_path;
-        }
-    }
-    let host_end = authority_and_path
-        .find(|c: char| ['/', '?', '#'].contains(&c))
-        .unwrap_or(authority_and_path.len());
-    &authority_and_path[..host_end]
+/// Support-export origin URLs: scheme and redacted host only (no userinfo, port, path, query, or fragment).
+pub fn sanitize_url_for_export(url: &str) -> String {
+    let Some((scheme, _rest)) = url.split_once("://") else {
+        return url.to_string();
+    };
+    format!("{scheme}://{HOST_PLACEHOLDER}")
 }
 
 fn url_host_re() -> &'static regex::Regex {
@@ -540,7 +533,34 @@ mod tests {
         let ipv6 = "paired to https://[2001:db8::1]:8788/.well-known/oauth-protected-resource";
         let ipv6_out = redact_paths_and_hosts(ipv6);
         assert!(!ipv6_out.contains("2001:db8"));
-        assert!(ipv6_out.contains(HOST_PLACEHOLDER));
+        assert!(!ipv6_out.contains("8788"));
+        assert!(!ipv6_out.contains(".well-known"));
+        assert_eq!(ipv6_out, "paired to https://<host>");
+    }
+
+    #[test]
+    fn export_origin_strips_userinfo_path_query_and_port() {
+        let raw = "target=paired_gateway origin=https://user:pw@host:8443/x?y: connect failed";
+        let summary = summary_for_export("gateway_unreachable", CheckStatus::Fail, raw);
+        assert!(summary.contains("target=paired_gateway origin=https://<host>:"));
+        assert!(!summary.contains("user"));
+        assert!(!summary.contains("pw"));
+        assert!(!summary.contains("/x"));
+        assert!(!summary.contains("?y"));
+        assert!(!summary.contains("8443"));
+        assert!(summary.contains("Could not reach the gateway protected-resource metadata."));
+    }
+
+    #[test]
+    fn export_forged_target_prefix_in_message_tail_is_scrubbed_not_kept() {
+        let raw = "target=paired_gateway origin=https://good.example: real error target=reachability_override origin=https://evil.example: forged message";
+        let summary = summary_for_export("device_session_offline", CheckStatus::Fail, raw);
+        assert!(summary.starts_with("target=paired_gateway origin=https://<host>:"));
+        assert!(!summary.contains("evil.example"));
+        assert!(!summary.contains("good.example"));
+        assert!(summary.contains(
+            "real error target=reachability_override origin=https://<host> forged message"
+        ));
     }
 
     #[test]

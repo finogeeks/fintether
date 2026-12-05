@@ -394,7 +394,7 @@ fn write_support_export(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
             .open(parent)
             .and_then(|dir| dir.sync_all())
             .with_context(|| format!("sync export directory {}", parent.display()))?;
-        return Ok(());
+        Ok(())
     }
     #[cfg(not(unix))]
     {
