@@ -199,7 +199,12 @@ pub(super) async fn respond(
                     Ok(r) => match r.result {
                         Some(v) => {
                             let text = super::target_provenance::enrich_tool_result(
-                                app, device, &tool_name, v,
+                                app,
+                                device,
+                                context.owner(),
+                                context.grant_id(),
+                                &tool_name,
+                                v,
                             )
                             .to_string();
                             json!({"content":[{"type":"text","text":text}],"isError":false})
@@ -289,7 +294,21 @@ pub(super) async fn respond(
                         } else {
                             None
                         };
-                        serde_json::json!({"request_id":r.needs.request_id,"state":state,"execution_available":r.result.is_some(),"result":r.result,"progress":progress})
+                        let mut poll_result = r.result;
+                        if let Some(read_result) = poll_result.as_mut() {
+                            if let Some(inner) = read_result.result.take() {
+                                read_result.result =
+                                    Some(super::target_provenance::enrich_tool_result(
+                                        app,
+                                        context.device(),
+                                        context.owner(),
+                                        context.grant_id(),
+                                        &r.call.tool,
+                                        inner,
+                                    ));
+                            }
+                        }
+                        serde_json::json!({"request_id":r.needs.request_id,"state":state,"execution_available":poll_result.is_some(),"result":poll_result,"progress":progress})
                     }
                     Err(StatusCode::GONE) => json!({"error_code":"timed_out","state":"expired"}),
                     Err(_) => json!({"error_code":"not_found"}),
@@ -303,7 +322,12 @@ pub(super) async fn respond(
                 return rpc_error(id, -32602, "invalid_tool_arguments");
             }
             let device = context.device();
-            let devices = json!([super::target_provenance::enrich_list_device(app, device)]);
+            let devices = json!([super::target_provenance::enrich_list_device(
+                app,
+                device,
+                context.owner(),
+                context.grant_id(),
+            )]);
             json!({"content":[{"type":"text","text":devices.to_string()}],"isError":false})
         }
         "tools/list" => return rpc_error(id, -32602, "invalid_params"),

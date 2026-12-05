@@ -657,8 +657,11 @@ extra field in `tools/call` params is `-32602 invalid_tool_arguments`, and in
   `content_sha256` (content-version guarantee), `mtime_unix_ms` (metadata
   only), `target` (device id, display name, live workspace roots from the
   connected session), and `data_provenance` (notes that tool bytes may reach the
-  agent model). `list_devices` includes `workspace_roots` while the device WSS is
-  up. Wrong or offline `device_id` values return `grant_denied` or
+  agent model). Live `workspace_roots` and `target.workspace_roots` include
+  `write_root` and `write_root_id` only when the active OAuth grant includes
+  `fs_write`; read-only grants expose read roots only. `list_devices` includes
+  `workspace_roots` while the device WSS is up. Wrong or offline `device_id`
+  values return `grant_denied` or
   `device_unavailable`; the gateway does not switch devices.
 - `tools/call` `get_task` with `{"request_id":"…"}` polls this client/grant's
   durable approval and signed file-operation result. A `pending` record is
