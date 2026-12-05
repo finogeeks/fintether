@@ -23,7 +23,40 @@ impl Service {
         let mut signal = cancel.clone();
         let runtime_gate = &self.0.runtime_jobs[if language == "python" { 0 } else { 1 }];
         let runtime_guard = tokio::select! {g=runtime_gate.lock()=>g,_=cancelled(&mut signal)=>anyhow::bail!("cancelled")};
-        let runtime = tokio::select! {result=manager.prepare(language,None)=>result?,_=cancelled(&mut signal)=>anyhow::bail!("cancelled")};
+        let runtime = if self.guarded_workspace_runs() {
+            let package = fintether_runtime::catalog::host_package(language)?;
+            let runtime_root = self.0.root.join("runtimes");
+            fs::create_dir_all(&runtime_root)?;
+            let fetch_staging = tempfile::Builder::new()
+                .prefix(".runtime-fetch-")
+                .tempdir_in(&runtime_root)?;
+            let archive = fetch_staging.path().join("download");
+            https_fetch::validate_runtime_package_url(&package.url)?;
+            self.finsafe_https_download(
+                j,
+                &package.url,
+                &archive,
+                fetch_staging.path(),
+                https_fetch::RUNTIME_MAX_BYTES,
+                5,
+                cancel.clone(),
+            )
+            .await?;
+            Self::verify_downloaded_package(&archive, &package.sha256, false)?;
+            runtime_guarded::prepare_runtime_guarded(
+                self,
+                &manager,
+                language,
+                &archive,
+                cancel.clone(),
+            )
+            .await?
+        } else {
+            tokio::select! {
+                result = manager.prepare(language, None) => result?,
+                _ = cancelled(&mut signal) => anyhow::bail!("cancelled"),
+            }
+        };
         drop(runtime_guard);
         ensure!(!*cancel.borrow(), "cancelled");
         let id = digest(&(
@@ -363,16 +396,24 @@ impl Service {
         sri: bool,
         cancel: watch::Receiver<bool>,
     ) -> Result<()> {
+        https_fetch::validate_recipe_package_url(url)?;
+        let sandbox = path.parent().context("download destination parent")?;
+        if self.guarded_workspace_runs() {
+            self.finsafe_https_download(
+                j,
+                url,
+                path,
+                sandbox,
+                https_fetch::RECIPE_MAX_BYTES,
+                0,
+                cancel.clone(),
+            )
+            .await?;
+            Self::verify_downloaded_package(path, expected, sri)?;
+            ensure!(!*cancel.borrow(), "cancelled");
+            return Ok(());
+        }
         use std::io::Write;
-        let parsed = reqwest::Url::parse(url)?;
-        ensure!(
-            parsed.scheme() == "https"
-                && matches!(
-                    parsed.host_str(),
-                    Some("files.pythonhosted.org" | "registry.npmjs.org")
-                ),
-            "package_source_denied"
-        );
         self.stage(j, "downloading_dependencies", None)?;
         let client = reqwest::Client::builder()
             .https_only(true)
@@ -383,7 +424,7 @@ impl Service {
         let work = async {
             let mut response = client.get(url).send().await?.error_for_status()?;
             ensure!(
-                response.content_length().unwrap_or(0) <= 50_000_000,
+                response.content_length().unwrap_or(0) <= https_fetch::RECIPE_MAX_BYTES,
                 "package_too_large"
             );
             let mut f = fs::File::create(path)?;
@@ -392,7 +433,7 @@ impl Service {
             let mut h512 = Sha512::new();
             while let Some(chunk) = response.chunk().await? {
                 size += chunk.len() as u64;
-                ensure!(size <= 50_000_000, "package_too_large");
+                ensure!(size <= https_fetch::RECIPE_MAX_BYTES, "package_too_large");
                 h256.update(&chunk);
                 h512.update(&chunk);
                 f.write_all(&chunk)?;
