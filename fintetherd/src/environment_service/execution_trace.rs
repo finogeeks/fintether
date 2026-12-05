@@ -136,6 +136,8 @@ pub(super) fn preparation_error_code(err: &anyhow::Error) -> &'static str {
     let message = format!("{err:#}");
     if message.contains("guarded_platform_unsupported") {
         "guarded_platform_unsupported"
+    } else if message.contains("finsafe_wrap_mismatch") {
+        "finsafe_wrap_mismatch"
     } else if message.contains("finsafe_invoke_failed") {
         "finsafe_invoke_failed"
     } else if message.contains("finsafe") && message.contains("policy") {

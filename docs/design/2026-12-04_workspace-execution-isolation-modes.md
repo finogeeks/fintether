@@ -3,7 +3,7 @@
 **Status:** Draft for architect review. This is not a final architecture decision.
 **Issue:** [#22 — Define and enforce workspace execution isolation modes](https://github.com/finogeeks/fintether/issues/22)
 **Coordinates with:** [#21 — I04, effective permissions and denial explanations](https://github.com/finogeeks/fintether/issues/21)
-**Decision in this scope:** guarded (FinShield-backed) workspace execution is **deferred**. It is advertised as unsupported and selecting it is refused. Nothing in this change routes preparation or workspace execution through FinShield.
+**Decision in this scope:** account-permission mode stays the default. Guarded mode (`isolation_mode: "finsafe"`) is now accepted when the policy sets `allow_guarded_workspace: true` and `connect` supplies a FinShield invoker. It is refused on Windows (`guarded_platform_unsupported`). See [section 11](#11-guarded-mode-as-implemented).
 
 ## 1. Problem
 
@@ -20,7 +20,7 @@ This design reuses existing names wherever one exists.
 | Name | Kind | Origin |
 | --- | --- | --- |
 | `os_account_permissions` | Isolation mode (implemented) | Existing `protection` value in discovery, plan, verification, inspection and execution replies |
-| `finsafe` | Isolation mode (guarded, **unsupported**) | Existing execution backend name in [finsafe-backend.md](../finsafe-backend.md) |
+| `finsafe` | Isolation mode (guarded; Linux and macOS when acknowledged) | Existing execution backend name in [finsafe-backend.md](../finsafe-backend.md) |
 | `builtin` | Execution backend actually used | Existing backend name in [finsafe-backend.md](../finsafe-backend.md) |
 | `isolation_mode` | **New** optional environment-policy field | This change |
 | `isolation` | **New** reply object in `get_device_environments` and `inspect_device_workspace` | This change |
@@ -49,7 +49,7 @@ Each control below is a separate mechanism. None of them substitutes for another
 | --- | --- | --- | --- | --- | --- |
 | **Account-permission execution** (`os_account_permissions`, implemented) | Preparation probes/installers, profile steps, generated programs | Everything the daemon OS account can read/write, including outside the workspace | Everything the account can read: SSH keys, cloud CLI configs, browser profiles, keychains/agents reachable by that user, the daemon data directory itself | Whatever the host allows that account | Unix process group / Windows Job Object for cancellation and timeout only |
 | **File-transfer restrictions** (workspace path validation; `safe_fs` for file tools) | The MCP upload/publish/read/artifact interface and built-in FS tools | Bounds which paths *the transfer interface* reads or writes | None. It does not hide files from programs | None | None. It is not an OS sandbox for programs |
-| **Guarded execution** (`finsafe`, **deferred / unsupported**) | Would apply to preparation and workspace execution | Would be limited to a FinShield wrapper policy (workspace scratch, runtime/snapshot read-only paths) | Would depend on wrapper read denials; see the macOS caveats in [finsafe-backend.md](../finsafe-backend.md) | Would be `network: host` or `none` per wrapper policy | Would be FinShield's platform mechanism (bubblewrap/Landlock, Seatbelt, AppContainer) |
+| **Guarded execution** (`finsafe`, Linux/macOS when `allow_guarded_workspace` is set) | Preparation subprocesses and workspace execution | FinShield wrapper policy: scratch is writable; host runtime paths are read-only; daemon data and credential-shaped paths are denied in the wrapper | Depends on wrapper read denials; macOS `deny_read_paths` caveats in [finsafe-backend.md](../finsafe-backend.md) still apply. This is not an OS sandbox for the daemon process | Prep and HTTPS fetch are fixed (`none` / `host`). Task runs use `guarded_task_network` (`none` by default, or `host`) | FinShield's platform mechanism (bubblewrap/Landlock, Seatbelt). Windows AppContainer is unverified and admission is refused |
 
 Process environments for workspace runs are cleared and rebuilt (native PATH, private temp, selected dependency resolution, owner-fixed profile variables). This reduces *accidental* inheritance of the daemon's environment variables. It is not credential isolation: a program can still read credential files the account can read.
 
@@ -68,7 +68,7 @@ The environment policy gains an optional `isolation_mode` field:
 Rules (enforced in the single policy loader used at startup, on every admitted operation and by the once-per-second watchdog):
 
 1. `isolation_mode` omitted or `"os_account_permissions"` selects account-permission execution. `allow_account_permissions: true` remains **required**; it is the owner's acknowledgement that programs run with the daemon account's reach. Omitting the field is kept for compatibility with existing policies. It is equivalent because the acknowledgement already names the mode.
-2. `isolation_mode: "finsafe"` is refused with `workspace isolation mode finsafe is not supported; refusing without account-permission fallback`. This check runs **before** the acknowledgement check, so `allow_account_permissions: true` alongside a guarded selection never results in account-permission execution.
+2. `isolation_mode: "finsafe"` requires `allow_guarded_workspace: true`. Without that acknowledgement the loader refuses and does not fall back to account permissions. With it, startup still fails closed unless a FinShield invoker is configured, and Windows refuses with `guarded_platform_unsupported`.
 3. Any other value, including different capitalization, an empty string or a non-string, is refused with `unknown workspace isolation mode; refusing without account-permission fallback`.
 4. After validation the field is normalized away, so an explicit `"os_account_permissions"` keeps the same policy digest as an omitted field (no spurious cancellation of admitted work).
 
@@ -79,7 +79,7 @@ Where a refusal surfaces:
 | `fintetherd connect --environment-policy FILE` startup | Startup fails with the message above. No environment service starts. |
 | Policy edited to a guarded/unknown mode while connected | Every subsequent environment/workspace operation replies `environment_policy_denied`. No new job or workspace is created. |
 | Work already running when the policy changes | The watchdog sees the policy no longer loads and cancels it (same path as any other policy change). |
-| `connect --execution-backend finsafe --environment-policy FILE` | Already refused before this change (`owner execution backend unavailable; no fallback`). Unchanged. Selecting the FinShield backend for file/declared tools does not extend to workspace execution. |
+| `connect --execution-backend finsafe --environment-policy FILE` | Allowed. The environment policy's `isolation_mode` selects account-permission or guarded workspace execution. Missing CLI still fails closed with no fallback. |
 
 ## 6. Capability reporting
 
@@ -93,7 +93,7 @@ Where a refusal surfaces:
   "os_sandbox": false,
   "owner_acknowledged": true,
   "supported_modes": ["os_account_permissions"],
-  "unsupported_modes": [{"mode": "finsafe", "status": "deferred"}]
+  "unsupported_modes": [{"mode": "finsafe", "status": "requires_allow_guarded_workspace_and_finsafe_cli"}]
 }
 ```
 
@@ -105,7 +105,7 @@ Where a refusal surfaces:
 Operator view: when `connect` loads an environment policy it prints
 
 ```text
-Workspace execution: os_account_permissions (programs run as the daemon OS account; not an OS sandbox; guarded mode finsafe unsupported)
+Workspace execution: os_account_permissions (programs run as the daemon OS account; not an OS sandbox)
 ```
 
 and appends a `workspace_isolation` audit event containing the same `isolation` object. The existing `Execution backend: builtin|finsafe` line continues to describe file and declared tools only.
@@ -158,4 +158,25 @@ Guarded execution must not be advertised, offered in UI/docs as available, or ac
 
 - Should `isolation_mode` become **required** in a future policy version, so the mode is always written down rather than implied by `allow_account_permissions`? Kept optional here to avoid breaking existing policies.
 - Should preparation (trusted frozen recipes) and generated-code execution eventually be able to select *different* modes? This design uses one mode for both.
-- Should the gateway/owner web surface `isolation` in grant consent screens? That presentation belongs with I04 (#21).
+- Should the gateway/owner web surface `isolation` in grant consent screens? Discovery and workspace inspection already return the `isolation` object (effective mode, backend, `guarded_task_network`, and `windows_guarded_status: "unverified"`). Presenting that object on grant consent screens remains an owner-web follow-up for I04 (#21).
+
+## 11. Guarded mode as implemented
+
+`allow_guarded_workspace: true` is the guarded acknowledgement. It is not the same statement as `allow_account_permissions`:
+
+- Account-permission acknowledgement: programs run as the daemon OS account. Path checks are not an OS sandbox.
+- Guarded acknowledgement: preparation and task **subprocesses** are launched through FinShield. The daemon process itself is not confined. Hash checks, receipt writes and installation rename stay in the daemon because they do not spawn a program. Wrapper policies set `allow_fallback: false`. A non-zero FinShield wrapper exit fails the job as `finsafe_wrap_mismatch` even if the inner status is success.
+
+Network:
+
+| Path | `network` |
+| --- | --- |
+| Runtime/recipe HTTPS fetch | `host` |
+| Extract, install, probes | `none` |
+| Workspace task steps | `guarded_task_network` (`none` when omitted, or `host`) |
+
+Cancellation and timeout send `SIGKILL` to the FinShield process group (Windows: `taskkill /T`). A program that leaves the group (`setsid`, a new session, or a service outside the job) is not stopped. Side effects already performed are not rolled back.
+
+Credential reach is only what the wrapper policy denies. Probes in `guarded_boundary` use `finsafe_fake`, which enforces deny globs and is not an OS sandbox. Real FinShield on Linux and macOS is still the production boundary; Windows guarded execution is unverified and refused at startup.
+
+Per-step reporting: preparation `verification.subprocess_execution` and workspace `steps` include `finsafe_wrapped` and the `__fintether_exec` object (`execution_backend: "finsafe"` only when FinShield spawned the step).

@@ -1,5 +1,7 @@
 //! Opt-in, grant-bound environment provisioning over the signed owner channel.
 mod execution_trace;
+#[cfg(test)]
+mod guarded_boundary;
 mod https_fetch;
 mod project;
 mod recipes;
@@ -63,6 +65,9 @@ struct Policy {
     /// `os_account_permissions` keeps the omitted-field policy digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     isolation_mode: Option<String>,
+    /// Workspace-task FinShield network: omitted/`none` (no network) or `host`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    guarded_task_network: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     workspace_execution: Option<workspace::ExecutionPolicy>,
 }
@@ -82,6 +87,13 @@ fn normalize_isolation_mode(p: &mut Policy) -> Result<()> {
             p.isolation_mode = Some(GUARDED_MODE.into());
         }
         Some(_) => anyhow::bail!(ISOLATION_MODE_UNKNOWN),
+    }
+    match p.guarded_task_network.as_deref() {
+        None | Some("") | Some("none") => p.guarded_task_network = None,
+        Some("host") => {}
+        Some(_) => anyhow::bail!(
+            "unknown guarded_task_network; refusing without account-permission fallback"
+        ),
     }
     Ok(())
 }
@@ -208,6 +220,7 @@ struct Inner {
     root: PathBuf,
     policy: PathBuf,
     effective_isolation: String,
+    guarded_task_network: String,
     finsafe: Option<Arc<dyn crate::finsafe::FinSafeInvoker>>,
     active: Mutex<HashMap<String, Active>>,
     /// First cancellation cause per active job; lock only after `active`.
@@ -273,6 +286,7 @@ impl Service {
                 finsafe_workspace_task: for_workspace_task,
                 finsafe_environment_prep: !for_workspace_task,
                 finsafe_environment_https_fetch: false,
+                finsafe_task_network: self.0.guarded_task_network.clone(),
             }
         } else {
             crate::declared_tools::process::RunCommandContext::builtin(policy_roots)
@@ -292,6 +306,8 @@ impl Service {
                 "unsupported_modes": [],
                 "workspace_task_execution_backend": "finsafe",
                 "preparation_execution_backend": "finsafe",
+                "guarded_task_network": self.0.guarded_task_network,
+                "windows_guarded_status": "unverified",
             })
         } else {
             isolation_report_account_default()
@@ -353,6 +369,12 @@ impl Service {
             root,
             policy: policy_path,
             effective_isolation: effective.into(),
+            guarded_task_network: if policy_snapshot.guarded_task_network.as_deref() == Some("host")
+            {
+                "host".into()
+            } else {
+                "none".into()
+            },
             finsafe,
             active: Mutex::new(HashMap::new()),
             cancel_reasons: Mutex::new(HashMap::new()),
@@ -1535,6 +1557,12 @@ mod tests {
             }),
         );
         let err = Service::open(t.path(), path, None).err().unwrap();
+        #[cfg(windows)]
+        assert!(
+            err.to_string().contains("guarded_platform_unsupported"),
+            "{err}"
+        );
+        #[cfg(not(windows))]
         assert_eq!(err.to_string(), GUARDED_REQUIRES_INVOKER);
     }
 
@@ -1602,6 +1630,13 @@ mod tests {
         let invoker = Arc::new(StubFinSafeInvoker {
             policy_dir: t.path().join("finsafe-policies"),
         });
+        if cfg!(windows) {
+            let err = Service::open(t.path(), path.clone(), Some(invoker.clone()))
+                .err()
+                .unwrap();
+            assert!(err.to_string().contains("guarded_platform_unsupported"));
+            return;
+        }
         let s = Service::open(t.path(), path, Some(invoker)).unwrap();
         assert!(s.guarded_workspace_runs());
         assert_eq!(
@@ -1668,6 +1703,13 @@ mod tests {
         let invoker = Arc::new(StubFinSafeInvoker {
             policy_dir: t.path().join("finsafe-policies"),
         });
+        if cfg!(windows) {
+            let err = Service::open(t.path(), path.clone(), Some(invoker.clone()))
+                .err()
+                .unwrap();
+            assert!(err.to_string().contains("guarded_platform_unsupported"));
+            return;
+        }
         let s = Service::open(t.path(), path, Some(invoker)).unwrap();
         let found = value(&s, Operation::Discover {});
         assert_eq!(found["protection"], json!(GUARDED_MODE));
@@ -1680,6 +1722,8 @@ mod tests {
             json!([ACCOUNT_PERMISSIONS_MODE, GUARDED_MODE])
         );
         assert_eq!(isolation["unsupported_modes"], json!([]));
+        assert_eq!(isolation["guarded_task_network"], json!("none"));
+        assert_eq!(isolation["windows_guarded_status"], json!("unverified"));
     }
 
     /// A line that mentions sandboxing must say what is *not* provided.

@@ -66,6 +66,7 @@ impl Service {
                 finsafe_workspace_task: false,
                 finsafe_environment_prep: false,
                 finsafe_environment_https_fetch: true,
+                finsafe_task_network: "none".into(),
             }
         } else {
             RunCommandContext::builtin(policy_roots)
