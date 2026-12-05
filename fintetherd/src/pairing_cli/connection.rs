@@ -359,7 +359,7 @@ fn retryable_transport(e: &anyhow::Error) -> bool {
     // rustls / nested IO often surfaces only in the error chain after a dead peer.
     e.chain().any(|c| {
         c.downcast_ref::<std::io::Error>()
-            .is_some_and(|ioe| io(ioe))
+            .is_some_and(&io)
             || c.downcast_ref::<tokio::time::error::Elapsed>().is_some()
     })
 }
