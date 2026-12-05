@@ -101,6 +101,7 @@ pub struct OwnerApp {
     jobs: Arc<Semaphore>,
     pairing_store: Arc<Mutex<PairingStore>>,
     pairing_jobs: Arc<Semaphore>,
+    diagnostics_jobs: Arc<Semaphore>,
     live_devices: Arc<Mutex<std::collections::HashSet<String>>>,
     live_device_context: target_provenance::LiveDeviceContexts,
     read_channels: signed_read::Channels,
@@ -208,6 +209,7 @@ impl OwnerApp {
             jobs: Arc::new(Semaphore::new(2)),
             pairing_store: Arc::new(Mutex::new(pairing_store)),
             pairing_jobs: Arc::new(Semaphore::new(2)),
+            diagnostics_jobs: Arc::new(Semaphore::new(2)),
             default_devices: Arc::new(Mutex::new(HashMap::new())),
             live_devices: Arc::new(Mutex::new(std::collections::HashSet::new())),
             live_device_context: Arc::new(Mutex::new(std::collections::HashMap::new())),
@@ -522,7 +524,7 @@ impl OwnerApp {
             return self.owner_api_challenge(req);
         }
         if path == "/v1/diagnostics/device" {
-            return diagnostics::device_route(self, req).await;
+            return diagnostics::device_route(self, peer, req).await;
         }
         if path == "/v1/diagnostics/connection" {
             return diagnostics::mcp_route(self, req).await;

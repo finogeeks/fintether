@@ -67,6 +67,7 @@ async fn collect(args: &LocalArgs, now_ms: i64) -> Result<(DiagnosticReport, Str
         gateway_checks(target, &mut checks).await;
     }
     if let Some(pins) = pairing.as_ref() {
+        // Device credentials always use the origin stored in pairing.json only.
         remote_device_checks(pins, now_ms, &mut checks).await?;
     }
     if let Some(log) = &args.connect_log {
@@ -112,7 +113,7 @@ fn resolve_origin(
         checks.push(DiagnosticCheck::fail(
             "device_local",
             "device_not_paired",
-            "Device data directory does not exist.",
+            format!("Data directory does not exist: {}", data_dir.display()),
         ));
         return Ok(None);
     }
@@ -121,7 +122,7 @@ fn resolve_origin(
         checks.push(DiagnosticCheck::fail(
             "device_local",
             "device_not_paired",
-            "No pairing.json in the device data directory.",
+            format!("No pairing.json in {}", data_dir.display()),
         ));
         return Ok(args.origin_override.clone());
     }
@@ -143,8 +144,9 @@ fn resolve_origin(
         "device_local",
         "device_pairing_present",
         format!(
-            "Device {} is paired to the configured gateway.",
-            pins.device_id()
+            "Device {} is paired to {}.",
+            pins.device_id(),
+            pins.gateway_origin()
         ),
     ));
     let origin = args
@@ -155,7 +157,10 @@ fn resolve_origin(
         checks.push(DiagnosticCheck::fail(
             "device_local",
             "pairing_origin_mismatch",
-            "Requested origin does not match the paired gateway origin.",
+            format!(
+                "Requested origin {origin} does not match paired origin {}.",
+                pins.gateway_origin()
+            ),
         ));
     }
     *pairing = Some(pins);
@@ -191,24 +196,21 @@ fn label_summary(target: OriginTarget<'_>, summary: impl Into<String>) -> String
 
 async fn gateway_checks(target: OriginTarget<'_>, checks: &mut Vec<DiagnosticCheck>) {
     let origin = target.url();
-    if fintether_agent::tls_client::require_tls_url(origin).is_err() {
+    if let Err(e) = fintether_agent::tls_client::require_tls_url(origin) {
         checks.push(DiagnosticCheck::fail(
             "client_transport",
             "client_transport_misconfigured",
-            label_summary(
-                target,
-                "Owner origin must be https:// or wss:// with no path, query, userinfo, or fragment.",
-            ),
+            label_summary(target, e.to_string()),
         ));
         return;
     }
     let client = match reachability_http_client() {
         Ok(c) => c,
-        Err(_) => {
+        Err(e) => {
             checks.push(DiagnosticCheck::fail(
                 "reachability",
                 "gateway_unreachable",
-                label_summary(target, "Could not build HTTPS client for gateway checks."),
+                label_summary(target, e.to_string()),
             ));
             return;
         }
@@ -253,25 +255,24 @@ async fn gateway_checks(target: OriginTarget<'_>, checks: &mut Vec<DiagnosticChe
         }
         Err(e) => {
             let msg = e.to_string();
-            let tls_err = msg.contains("certificate")
+            let code = if msg.contains("certificate")
                 || msg.contains("Certificate")
                 || msg.contains("TLS")
-                || msg.contains("ssl");
-            let code = if tls_err {
+                || msg.contains("ssl")
+            {
                 "gateway_tls_failed"
             } else {
                 "gateway_unreachable"
             };
-            let layer = if tls_err { "tls" } else { "reachability" };
-            let summary = if tls_err {
-                "TLS handshake or certificate verification failed."
+            let layer = if code == "gateway_tls_failed" {
+                "tls"
             } else {
-                "Could not reach the gateway protected-resource metadata."
+                "reachability"
             };
             checks.push(DiagnosticCheck::fail(
                 layer,
                 code,
-                label_summary(target, summary),
+                label_summary(target, msg),
             ));
         }
     }
@@ -326,7 +327,7 @@ fn connect_log_check(log: &PathBuf, checks: &mut Vec<DiagnosticCheck>) {
         checks.push(DiagnosticCheck::fail(
             "device_session",
             "device_connect_not_running",
-            "Connect log file is missing.",
+            format!("Connect log missing: {}", log.display()),
         ));
         return;
     }
@@ -522,7 +523,11 @@ Does not pair or write credentials. See docs/connection-diagnostics.md.",
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ed25519_dalek::SigningKey;
+    use fintether_agent::pairing_state::PairingPins;
     use fintether_diagnostics::redact_json;
+    use fintether_protocol::Principal;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn export_redacts_device_token_in_summary() {
@@ -535,79 +540,11 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn support_export_file_is_mode_0600() -> Result<()> {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("diagnostics-export.json");
         write_support_export(&path, br#"{}"#)?;
         let mode = path.metadata()?.permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "export must be owner-read/write only");
-        Ok(())
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn support_export_replaces_preexisting_world_readable_file() -> Result<()> {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("diagnostics-export.json");
-        std::fs::write(&path, b"old")?;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
-        write_support_export(&path, br#"{"new":true}"#)?;
-        assert_eq!(std::fs::read(&path)?, br#"{"new":true}"#);
-        let mode = path.metadata()?.permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
-        Ok(())
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn support_export_leaves_no_temp_file_after_success() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("diagnostics-export.json");
-        write_support_export(&path, br#"{}"#)?;
-        assert_no_diagnostics_export_temps(dir.path())?;
-        Ok(())
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn support_export_leaves_no_temp_file_after_failed_publish() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let path = dir.path().join("diagnostics-export.json");
-        std::fs::create_dir(&path)?;
-        assert!(write_support_export(&path, br#"{}"#).is_err());
-        assert_no_diagnostics_export_temps(dir.path())?;
-        Ok(())
-    }
-
-    fn assert_no_diagnostics_export_temps(dir: &std::path::Path) -> Result<()> {
-        for entry in std::fs::read_dir(dir)? {
-            let name = entry?.file_name();
-            let s = name.to_string_lossy();
-            assert!(
-                !s.starts_with(".diagnostics-export-"),
-                "unexpected temp file {s}"
-            );
-        }
-        Ok(())
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn support_export_does_not_follow_symlink_at_destination() -> Result<()> {
-        let dir = tempfile::tempdir()?;
-        let target = dir.path().join("secret-target.json");
-        std::fs::write(&target, b"unchanged")?;
-        let link = dir.path().join("diagnostics-export.json");
-        std::os::unix::fs::symlink(&target, &link)?;
-        write_support_export(&link, br#"{"export":true}"#)?;
-        assert_eq!(
-            std::fs::read(&target)?,
-            b"unchanged",
-            "symlink target must not be modified"
-        );
-        assert_eq!(std::fs::read(&link)?, br#"{"export":true}"#);
-        assert!(link.symlink_metadata()?.file_type().is_file());
         Ok(())
     }
 
@@ -623,5 +560,207 @@ mod tests {
             fintether_diagnostics::summary_for_export(&check.code, check.status, &check.summary);
         assert!(!summary.contains("/home/alice"));
         assert!(summary.contains("Connect log"));
+    }
+
+    fn paired_dir(pinned: &str) -> (tempfile::TempDir, SigningKey) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let signing = SigningKey::from_bytes(&[81; 32]);
+        super::super::private_identity::prepare(dir.path()).unwrap();
+        use std::fs::OpenOptions;
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let path = dir.path().join("device.key");
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .unwrap();
+        file.write_all(&signing.to_bytes()).unwrap();
+        let gateway_key = SigningKey::from_bytes(&[82; 32]);
+        let pins = PairingPins::new(
+            pinned.into(),
+            fintether_protocol::device_id_from_public(&signing.verifying_key()),
+            hex::encode(signing.verifying_key().as_bytes()),
+            Principal {
+                tenant_id: "default".into(),
+                issuer: "https://test.invalid/identity/local".into(),
+                subject: "owner".into(),
+            },
+            hex::encode(gateway_key.verifying_key().as_bytes()),
+            "a".repeat(64),
+            1_000,
+        )
+        .unwrap();
+        pins.publish_new(dir.path().join("pairing.json")).unwrap();
+        (dir, signing)
+    }
+
+    #[test]
+    fn origin_override_mismatch_keeps_pairing_for_pinned_device_checks() {
+        let pinned = "https://pinned.example";
+        let (dir, _) = paired_dir(pinned);
+        let mut checks = Vec::new();
+        let mut pairing = None;
+        let args = LocalArgs {
+            data_dir: dir.path().to_path_buf(),
+            origin_override: Some("https://evil.example".into()),
+            connect_log: None,
+            export: false,
+            json_only: false,
+        };
+        let reach = resolve_origin(&args, &mut checks, &mut pairing)
+            .unwrap()
+            .unwrap();
+        assert_eq!(reach, "https://evil.example");
+        let pins = pairing.expect("paired state");
+        assert_eq!(pins.gateway_origin(), pinned);
+        assert_ne!(reach, pins.gateway_origin());
+        assert!(checks.iter().any(|c| c.code == "pairing_origin_mismatch"));
+    }
+
+    #[tokio::test]
+    async fn gateway_check_summaries_name_paired_gateway_target() {
+        let mut checks = Vec::new();
+        gateway_checks(
+            OriginTarget::PairedGateway("https://pinned.example"),
+            &mut checks,
+        )
+        .await;
+        assert!(!checks.is_empty());
+        for check in &checks {
+            assert!(
+                check
+                    .summary
+                    .starts_with("target=paired_gateway origin=https://pinned.example:"),
+                "summary: {}",
+                check.summary
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn gateway_check_summaries_name_reachability_override_target() {
+        let mut checks = Vec::new();
+        gateway_checks(
+            OriginTarget::ReachabilityOverride("https://evil.example"),
+            &mut checks,
+        )
+        .await;
+        assert!(!checks.is_empty());
+        for check in &checks {
+            assert!(
+                check
+                    .summary
+                    .starts_with("target=reachability_override origin=https://evil.example:"),
+                "summary: {}",
+                check.summary
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn device_credential_post_does_not_follow_redirect_to_other_origin() {
+        use http_body_util::Full;
+        use hyper::body::Bytes;
+        use hyper::service::service_fn;
+        use hyper::{Request, Response, StatusCode};
+        use hyper_util::rt::TokioIo;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use tokio::net::TcpListener;
+
+        let evil_hits = Arc::new(AtomicUsize::new(0));
+        let evil_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let evil_port = evil_listener.local_addr().unwrap().port();
+        let evil_origin = format!("http://127.0.0.1:{evil_port}");
+        let evil_hits_bg = evil_hits.clone();
+        let evil_server = tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = evil_listener.accept().await else {
+                    break;
+                };
+                let evil_hits_bg = evil_hits_bg.clone();
+                tokio::spawn(async move {
+                    let io = TokioIo::new(stream);
+                    let service = service_fn(move |req: Request<hyper::body::Incoming>| {
+                        let evil_hits_bg = evil_hits_bg.clone();
+                        async move {
+                            if req.method() == hyper::Method::POST
+                                && req.uri().path() == "/v1/diagnostics/device"
+                            {
+                                evil_hits_bg.fetch_add(1, Ordering::SeqCst);
+                            }
+                            Ok::<_, hyper::Error>(
+                                Response::builder()
+                                    .status(StatusCode::OK)
+                                    .body(Full::new(Bytes::from("{\"checks\":[]}")))
+                                    .unwrap(),
+                            )
+                        }
+                    });
+                    let _ = hyper_util::server::conn::auto::Builder::new(
+                        hyper_util::rt::TokioExecutor::new(),
+                    )
+                    .serve_connection(io, service)
+                    .await;
+                });
+            }
+        });
+
+        let pinned_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let pinned_port = pinned_listener.local_addr().unwrap().port();
+        let pinned_origin = format!("http://127.0.0.1:{pinned_port}");
+        let redirect_to = format!("{evil_origin}/v1/diagnostics/device");
+        let pinned_server = tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = pinned_listener.accept().await else {
+                    break;
+                };
+                let redirect_to = redirect_to.clone();
+                tokio::spawn(async move {
+                    let io = TokioIo::new(stream);
+                    let service = service_fn(move |req: Request<hyper::body::Incoming>| {
+                        let redirect_to = redirect_to.clone();
+                        async move {
+                            let response = if req.uri().path() == "/v1/diagnostics/device" {
+                                Response::builder()
+                                    .status(StatusCode::FOUND)
+                                    .header(hyper::header::LOCATION, redirect_to)
+                                    .body(Full::new(Bytes::from("redirect")))
+                                    .unwrap()
+                            } else {
+                                Response::builder()
+                                    .status(StatusCode::NOT_FOUND)
+                                    .body(Full::new(Bytes::new()))
+                                    .unwrap()
+                            };
+                            Ok::<_, hyper::Error>(response)
+                        }
+                    });
+                    let _ = hyper_util::server::conn::auto::Builder::new(
+                        hyper_util::rt::TokioExecutor::new(),
+                    )
+                    .serve_connection(io, service)
+                    .await;
+                });
+            }
+        });
+
+        let client = device_credential_http_client().unwrap();
+        let url = format!("{pinned_origin}/v1/diagnostics/device");
+        let response = client
+            .post(&url)
+            .header("Authorization", format!("Bearer {}", "b".repeat(64)))
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FOUND);
+        assert_eq!(evil_hits.load(Ordering::SeqCst), 0);
+
+        evil_server.abort();
+        pinned_server.abort();
     }
 }

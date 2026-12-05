@@ -3,6 +3,7 @@ use super::pairing::{consent_code, exchange_request, grant_device, register_refe
 use super::*;
 use fintether_protocol::owner_read::ReadResult;
 use hyper::Request;
+use std::net::SocketAddr;
 
 const WORKSPACE: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const HASH_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -27,6 +28,10 @@ fn rpc(access: &str, params: serde_json::Value) -> Request<String> {
 fn tool_text(response: &hyper::Response<String>) -> serde_json::Value {
     let body: serde_json::Value = serde_json::from_str(response.body()).unwrap();
     serde_json::from_str(body["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+}
+
+fn peer_at(octet: u8) -> SocketAddr {
+    format!("127.0.0.{octet}:43210").parse().unwrap()
 }
 
 fn bearer(method: &str, path: &str, token: &str, body: &str) -> Request<String> {
@@ -585,4 +590,158 @@ async fn owner_diagnostics_page_shows_offline_device_without_secrets() {
     assert!(body.contains(&device.device.device_id));
     assert!(!body.contains(&device.device_token));
     assert!(!body.contains(&device.device.public_key_hex));
+}
+
+#[tokio::test]
+async fn device_diagnostics_credential_failures_are_byte_identical() {
+    let (_dir, app, clock) = make();
+    provision(&app).await;
+    let device = grant_device(&app, 160);
+    let owner = app.state.lock().owner.clone().unwrap();
+    let enrolled = serde_json::json!({
+        "device_id": device.device.device_id,
+        "device_public_key": device.device.public_key_hex,
+        "owner": owner.clone()
+    });
+    let unknown_id = fintether_protocol::device_id_from_public(
+        &ed25519_dalek::SigningKey::from_bytes(&[99; 32]).verifying_key(),
+    );
+    let unknown = serde_json::json!({
+        "device_id": unknown_id,
+        "device_public_key": device.device.public_key_hex,
+        "owner": owner.clone()
+    });
+    let wrong_owner = serde_json::json!({
+        "device_id": device.device.device_id,
+        "device_public_key": device.device.public_key_hex,
+        "owner": {
+            "tenant_id": "other",
+            "issuer": owner.issuer,
+            "subject": owner.subject
+        }
+    });
+    let source = peer_at(40);
+    clock.0.store(1000, std::sync::atomic::Ordering::SeqCst);
+    let wrong_token = app
+        .route(
+            Context::PublicTls,
+            source,
+            bearer(
+                "POST",
+                "/v1/diagnostics/device",
+                &"f".repeat(64),
+                &enrolled.to_string(),
+            ),
+        )
+        .await;
+    clock.0.store(1002, std::sync::atomic::Ordering::SeqCst);
+    let unknown_device = app
+        .route(
+            Context::PublicTls,
+            source,
+            bearer(
+                "POST",
+                "/v1/diagnostics/device",
+                &device.device_token,
+                &unknown.to_string(),
+            ),
+        )
+        .await;
+    clock.0.store(1004, std::sync::atomic::Ordering::SeqCst);
+    let owner_mismatch = app
+        .route(
+            Context::PublicTls,
+            source,
+            bearer(
+                "POST",
+                "/v1/diagnostics/device",
+                &device.device_token,
+                &wrong_owner.to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(
+        wrong_token.status(),
+        200,
+        "wrong_token: {}",
+        wrong_token.body()
+    );
+    assert_eq!(
+        unknown_device.status(),
+        200,
+        "unknown_device: {}",
+        unknown_device.body()
+    );
+    assert_eq!(
+        owner_mismatch.status(),
+        200,
+        "owner_mismatch: {}",
+        owner_mismatch.body()
+    );
+    assert_eq!(unknown_device.body(), wrong_token.body());
+    assert_eq!(owner_mismatch.body(), wrong_token.body());
+    let parsed: serde_json::Value = serde_json::from_str(wrong_token.body()).unwrap();
+    assert_eq!(parsed["checks"][0]["code"], "device_credential_invalid");
+}
+
+#[tokio::test]
+async fn device_diagnostics_throttle_and_worker_isolation() {
+    let (_dir, app, clock) = make();
+    provision(&app).await;
+    let device = grant_device(&app, 161);
+    let owner = app.state.lock().owner.clone().unwrap();
+    let body = serde_json::json!({
+        "device_id": device.device.device_id,
+        "device_public_key": device.device.public_key_hex,
+        "owner": owner
+    })
+    .to_string();
+    let bad = bearer("POST", "/v1/diagnostics/device", &"a".repeat(64), &body);
+    let source = peer_at(41);
+    clock.0.store(10_000, std::sync::atomic::Ordering::SeqCst);
+    for step in 0..5i64 {
+        clock
+            .0
+            .store(10_000 + step * 10, std::sync::atomic::Ordering::SeqCst);
+        let response = app.route(Context::PublicTls, source, bad.clone()).await;
+        assert_eq!(response.status(), 200, "step {step}: {}", response.body());
+    }
+    clock.0.store(10_050, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        app.route(Context::PublicTls, source, bad.clone())
+            .await
+            .status(),
+        429
+    );
+    clock.0.store(19_000, std::sync::atomic::Ordering::SeqCst);
+    let (cookie, csrf) = login(&app).await;
+    let held = app
+        .diagnostics_jobs
+        .clone()
+        .acquire_many_owned(2)
+        .await
+        .unwrap();
+    assert_eq!(
+        app.route(Context::PublicTls, source, bad.clone())
+            .await
+            .status(),
+        503
+    );
+    assert_eq!(
+        app.route(
+            Context::PublicTls,
+            peer(),
+            req(
+                "POST",
+                "/v1/enroll/mint",
+                ORIGIN,
+                &cookie,
+                &[("csrf", &csrf)]
+            ),
+        )
+        .await
+        .status(),
+        200
+    );
+    drop(held);
 }

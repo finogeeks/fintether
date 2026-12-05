@@ -16,7 +16,7 @@ fintetherd diagnose --data-dir "$FINTETHER_DATA_DIR" \
 | Flag | Purpose |
 |------|---------|
 | `--data-dir` | Paired state directory (default `./fintetherd-data`) |
-| `--origin` | Override owner origin; must match paired origin unless diagnosing mismatch |
+| `--origin` | Override reachability checks only; device credential checks always use the paired gateway origin and never send tokens to a mismatched override |
 | `--connect-log` | Log file that should contain `Owner-authenticated WSS connected` |
 | `--export` | Write redacted `diagnostics-export.json` under the data directory (Unix: file mode `0600`) |
 | `--json` | Print redacted JSON only |
@@ -65,7 +65,7 @@ Owner browser login on a phone does **not** renew host-side owner credentials. F
 
 ## Gateway device check: `POST /v1/diagnostics/device`
 
-Used by `fintetherd diagnose`. Bearer is the **device token** (never log it).
+Used by `fintetherd diagnose`. Bearer is the **device token** (never log it). Until the token verifies, every failure returns the same `device_credential_invalid` export; repeated failures are per-IP throttled.
 
 ```json
 {
