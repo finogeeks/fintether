@@ -137,6 +137,34 @@ impl PairingStore {
     /// A future resource caller must ALSO authenticate the MCP audience/role,
     /// validate credential lifetime and intersect with the device's live policy.
     /// This check alone is NOT an OAuth verifier or execution authorization.
+    /// Current grant tool scope for MCP response enrichment (re-read at delivery time).
+    pub(crate) fn live_grant_scopes(
+        &self,
+        owner: &Principal,
+        grant_id: &str,
+    ) -> Option<Vec<String>> {
+        let grant = read(&self.connection, grant_id, owner).ok()?;
+        (grant.revoked_at.is_none()).then_some(grant.scope)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn replace_grant_scope_for_test(
+        &mut self,
+        owner: &Principal,
+        grant_id: &str,
+        scope: Vec<String>,
+    ) -> Result<()> {
+        let encoded = serde_json::to_string(&scope).map_err(|_| PairingError::Storage)?;
+        let n = self.connection.execute(
+            "UPDATE agent_grants SET scope=?1 WHERE grant_id=?2 AND owner=?3",
+            params![encoded, grant_id, owner_json(owner)?],
+        )?;
+        if n == 0 {
+            return Err(PairingError::Denied);
+        }
+        Ok(())
+    }
+
     pub fn check_grant(
         &self,
         owner: &Principal,

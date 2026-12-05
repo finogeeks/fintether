@@ -252,7 +252,8 @@ async fn forward(
         value = super::target_provenance::enrich_async_delivery(
             app,
             context.device(),
-            context.scopes(),
+            context.owner(),
+            context.grant_id(),
             value,
         );
     }

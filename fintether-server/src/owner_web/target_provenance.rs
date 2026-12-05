@@ -1,7 +1,7 @@
 //! Live device directory identity and file-result provenance for MCP clients.
 use super::OwnerApp;
 use crate::pairing_store::PairedDevice;
-use fintether_protocol::DeviceWorkspaceRoots;
+use fintether_protocol::{DeviceWorkspaceRoots, Principal};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -11,6 +11,13 @@ pub(crate) type LiveDeviceContexts = Arc<Mutex<HashMap<String, DeviceWorkspaceRo
 
 pub(crate) fn grant_includes_fs_write(scopes: &[String]) -> bool {
     scopes.iter().any(|s| s == "fs_write")
+}
+
+fn live_grant_scopes(app: &OwnerApp, owner: &Principal, grant_id: &str) -> Vec<String> {
+    app.pairing_store
+        .lock()
+        .live_grant_scopes(owner, grant_id)
+        .unwrap_or_default()
 }
 
 fn workspace_roots_for_grant(
@@ -32,22 +39,25 @@ fn workspace_roots_for_grant(
 fn live_workspace_roots(
     app: &OwnerApp,
     device_id: &str,
-    scopes: &[String],
+    owner: &Principal,
+    grant_id: &str,
 ) -> Option<DeviceWorkspaceRoots> {
+    let scopes = live_grant_scopes(app, owner, grant_id);
     app.live_device_context
         .lock()
         .get(device_id)
         .cloned()
-        .map(|r| workspace_roots_for_grant(r, scopes))
+        .map(|r| workspace_roots_for_grant(r, &scopes))
 }
 
 pub(crate) fn enrich_list_device(
     app: &OwnerApp,
     device: &PairedDevice,
-    scopes: &[String],
+    owner: &Principal,
+    grant_id: &str,
 ) -> Value {
     let online = app.live_devices.lock().contains(&device.device_id);
-    let workspace_roots = live_workspace_roots(app, &device.device_id, scopes);
+    let workspace_roots = live_workspace_roots(app, &device.device_id, owner, grant_id);
     json!({
         "device_id": device.device_id,
         "display_name": device.display_name,
@@ -76,7 +86,8 @@ pub(crate) fn enrich_list_device(
 pub(crate) fn enrich_async_delivery(
     app: &OwnerApp,
     device: &PairedDevice,
-    scopes: &[String],
+    owner: &Principal,
+    grant_id: &str,
     mut body: Value,
 ) -> Value {
     let delivers = body.as_object().is_some_and(|obj| {
@@ -88,7 +99,7 @@ pub(crate) fn enrich_async_delivery(
         return body;
     }
     let workspace_id = body.get("workspace_id").cloned();
-    let roots = live_workspace_roots(app, &device.device_id, scopes);
+    let roots = live_workspace_roots(app, &device.device_id, owner, grant_id);
     let Some(obj) = body.as_object_mut() else {
         return body;
     };
@@ -116,15 +127,16 @@ pub(crate) fn enrich_async_delivery(
 pub(crate) fn enrich_tool_result(
     app: &OwnerApp,
     device: &PairedDevice,
+    owner: &Principal,
+    grant_id: &str,
     tool: &str,
-    scopes: &[String],
     mut body: Value,
 ) -> Value {
     let Some(obj) = body.as_object_mut() else {
         return body;
     };
     if matches!(tool, "fs_read" | "fs_write" | "fs_list") {
-        if let Some(target) = target_block(app, device, tool, scopes) {
+        if let Some(target) = target_block(app, device, tool, owner, grant_id) {
             obj.insert("target".into(), target);
         }
         obj.insert(
@@ -144,9 +156,10 @@ fn target_block(
     app: &OwnerApp,
     device: &PairedDevice,
     tool: &str,
-    scopes: &[String],
+    owner: &Principal,
+    grant_id: &str,
 ) -> Option<Value> {
-    let roots = live_workspace_roots(app, &device.device_id, scopes)?;
+    let roots = live_workspace_roots(app, &device.device_id, owner, grant_id)?;
     Some(json!({
         "device_id": device.device_id,
         "display_name": device.display_name,

@@ -655,7 +655,7 @@ extra field in `tools/call` params is `-32602 invalid_tool_arguments`, and in
   `needs_approval` with `request_id` and `approval_url`
   `{origin}/approvals/{request_id}`. Successful file-tool JSON may also include
   `content_sha256` (content-version guarantee), `mtime_unix_ms` (metadata
-  only),   `target` (device id, display name, live workspace roots from the
+  only), `target` (device id, display name, live workspace roots from the
   connected session), and `data_provenance` (notes that tool bytes may reach the
   agent model). Live `workspace_roots` and `target.workspace_roots` include
   `write_root` and `write_root_id` only when the active OAuth grant includes

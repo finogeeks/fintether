@@ -7,6 +7,8 @@ use crate::pairing_store::{ConsentDecision, PairingStore};
 use fintether_protocol::owner_read::ReadResult;
 use fintether_protocol::DeviceWorkspaceRoots;
 use hyper::Request;
+const WORKSPACE: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const POLL_HASH: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
 fn rpc(access: &str, method: &str, params: serde_json::Value) -> Request<String> {
     let mut r = req("POST", "/mcp", ORIGIN, "", &[]);
@@ -68,6 +70,47 @@ fn issue_token_with_scopes(
 fn tool_json(response: &hyper::Response<String>) -> serde_json::Value {
     let body: serde_json::Value = serde_json::from_str(response.body()).unwrap();
     serde_json::from_str(body["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
+}
+
+async fn workspace_execution_poll(
+    app: &std::sync::Arc<OwnerApp>,
+    access: &str,
+    device_id: &str,
+) -> serde_json::Value {
+    tool_json(
+        &app.route(
+            Context::PublicTls,
+            peer(),
+            rpc(
+                access,
+                "tools/call",
+                serde_json::json!({
+                    "name": "inspect_device_workspace",
+                    "arguments": {"device_id": device_id, "workspace_id": WORKSPACE}
+                }),
+            ),
+        )
+        .await,
+    );
+    tool_json(
+        &app.route(
+            Context::PublicTls,
+            peer(),
+            rpc(
+                access,
+                "tools/call",
+                serde_json::json!({
+                    "name": "get_workspace_execution",
+                    "arguments": {
+                        "device_id": device_id,
+                        "workspace_id": WORKSPACE,
+                        "execution_id": WORKSPACE
+                    }
+                }),
+            ),
+        )
+        .await,
+    )
 }
 
 #[tokio::test]
@@ -234,6 +277,129 @@ async fn read_only_grant_omits_write_roots_from_list_devices_and_fs_read() {
     );
     assert_eq!(
         read["target"]["workspace_roots"]["write_root"],
+        "/fixture/write"
+    );
+}
+
+#[tokio::test]
+async fn enrich_tool_result_reads_live_grant_scope_after_scope_narrowed() {
+    let (_dir, app, _) = make();
+    provision(&app).await;
+    let x = grant_device(&app, 144);
+    let owner = app.state.lock().owner.clone().unwrap();
+    app.live_device_context
+        .lock()
+        .insert(x.device.device_id.clone(), fixture_workspace_roots());
+    let _access = {
+        let mut s = app.pairing_store.lock();
+        register_reference(&mut s, &owner);
+        issue_token_with_scopes(
+            &mut s,
+            &owner,
+            &x.device.device_id,
+            &["fs_read", "fs_write"],
+            1_000_000,
+        )
+    };
+    let grant_id = {
+        let store = app.pairing_store.lock();
+        store
+            .list_grants(&owner)
+            .unwrap()
+            .into_iter()
+            .find(|g| g.scope.iter().any(|s| s == "fs_write"))
+            .unwrap()
+            .grant_id
+    };
+    app.pairing_store
+        .lock()
+        .replace_grant_scope_for_test(&owner, &grant_id, vec!["fs_read".into()])
+        .unwrap();
+    let body = super::target_provenance::enrich_tool_result(
+        &app,
+        &x.device,
+        &owner,
+        &grant_id,
+        "fs_read",
+        serde_json::json!({"path": "note.txt", "content": "hello"}),
+    );
+    let target_roots = &body["target"]["workspace_roots"];
+    assert_eq!(target_roots["read_root"], "/fixture/read");
+    assert!(target_roots.get("write_root").is_none());
+    assert!(target_roots.get("write_root_id").is_none());
+}
+
+#[tokio::test]
+async fn workspace_execution_poll_honors_grant_scoped_write_roots() {
+    let (_dir, app, _) = make();
+    provision(&app).await;
+    let x = grant_device(&app, 145);
+    let owner = app.state.lock().owner.clone().unwrap();
+    app.live_devices.lock().insert(x.device.device_id.clone());
+    app.live_device_context
+        .lock()
+        .insert(x.device.device_id.clone(), fixture_workspace_roots());
+    let (tx, mut rx) = tokio::sync::mpsc::channel(4);
+    app.environment_channels
+        .lock()
+        .insert(x.device.device_id.clone(), tx);
+    let device_id = x.device.device_id.clone();
+    tokio::spawn(async move {
+        let mut polls = 0u8;
+        while let Some(job) = rx.recv().await {
+            polls += 1;
+            let value = if polls == 1 {
+                serde_json::json!({
+                    "workspace_id": WORKSPACE,
+                    "effective_access": {"task_consent": {"state": "active"}}
+                })
+            } else {
+                serde_json::json!({
+                    "execution_id": WORKSPACE,
+                    "workspace_id": WORKSPACE,
+                    "device_id": device_id,
+                    "state": "succeeded",
+                    "stdout": {"sha256": POLL_HASH, "size": 9}
+                })
+            };
+            let _ = job.reply.send(Ok(fintether_protocol::environment::Reply {
+                request_id: job.call.request_id.clone(),
+                request_digest: fintether_protocol::environment::digest(&job.call),
+                value: Some(value),
+                error_code: None,
+            }));
+        }
+    });
+    let read_access = {
+        let mut s = app.pairing_store.lock();
+        register_reference(&mut s, &owner);
+        issue_token_with_scopes(
+            &mut s,
+            &owner,
+            &x.device.device_id,
+            &["workspace:read", "workspace:execute"],
+            1_000_000,
+        )
+    };
+    let read_poll = workspace_execution_poll(&app, &read_access, &x.device.device_id).await;
+    assert_eq!(read_poll["stdout"]["sha256"], POLL_HASH);
+    let read_roots = &read_poll["target"]["workspace_roots"];
+    assert_eq!(read_roots["read_root"], "/fixture/read");
+    assert!(read_roots.get("write_root").is_none());
+
+    let write_access = {
+        let mut s = app.pairing_store.lock();
+        issue_token_with_scopes(
+            &mut s,
+            &owner,
+            &x.device.device_id,
+            &["workspace:read", "workspace:execute", "fs_write"],
+            1_000_001,
+        )
+    };
+    let write_poll = workspace_execution_poll(&app, &write_access, &x.device.device_id).await;
+    assert_eq!(
+        write_poll["target"]["workspace_roots"]["write_root"],
         "/fixture/write"
     );
 }

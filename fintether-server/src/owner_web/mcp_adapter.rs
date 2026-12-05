@@ -201,8 +201,9 @@ pub(super) async fn respond(
                             let text = super::target_provenance::enrich_tool_result(
                                 app,
                                 device,
+                                context.owner(),
+                                context.grant_id(),
                                 &tool_name,
-                                context.scopes(),
                                 v,
                             )
                             .to_string();
@@ -300,8 +301,9 @@ pub(super) async fn respond(
                                     Some(super::target_provenance::enrich_tool_result(
                                         app,
                                         context.device(),
+                                        context.owner(),
+                                        context.grant_id(),
                                         &r.call.tool,
-                                        context.scopes(),
                                         inner,
                                     ));
                             }
@@ -323,7 +325,8 @@ pub(super) async fn respond(
             let devices = json!([super::target_provenance::enrich_list_device(
                 app,
                 device,
-                context.scopes(),
+                context.owner(),
+                context.grant_id(),
             )]);
             json!({"content":[{"type":"text","text":devices.to_string()}],"isError":false})
         }
