@@ -11,13 +11,26 @@ use super::config::ToolDecl;
 #[cfg(windows)]
 use super::windows_job::ProcessJob;
 use crate::finsafe::{
-    exec_meta_finsafe, policy_for_declared_tool, FinSafeInvoker, FinSafeRunRequest, PolicyRoots,
+    exec_meta_finsafe, policy_for_declared_tool, policy_for_workspace_task, FinSafeInvoker,
+    FinSafeRunRequest, PolicyRoots,
 };
 
 #[derive(Clone)]
 pub struct RunCommandContext {
     pub finsafe: Option<std::sync::Arc<dyn FinSafeInvoker>>,
     pub policy_roots: PolicyRoots,
+    /// Use [`policy_for_workspace_task`] instead of declared-tool policy when wrapping via FinSafe.
+    pub finsafe_workspace_task: bool,
+}
+
+impl RunCommandContext {
+    pub fn builtin(roots: PolicyRoots) -> Self {
+        Self {
+            finsafe: None,
+            policy_roots: roots,
+            finsafe_workspace_task: false,
+        }
+    }
 }
 
 pub struct ExecResult {
@@ -145,6 +158,7 @@ pub async fn run_command_tool(
             &ctx.policy_roots,
             started,
             resolved_command,
+            ctx.finsafe_workspace_task,
         )
         .await;
     }
@@ -347,8 +361,13 @@ async fn run_via_finsafe(
     roots: &PolicyRoots,
     started: Instant,
     _resolved_command: String,
+    workspace_task: bool,
 ) -> anyhow::Result<ExecResult> {
-    let policy = policy_for_declared_tool(roots, decl, decl.long_running);
+    let policy = if workspace_task {
+        policy_for_workspace_task(roots, &decl.command, decl.timeout_secs)
+    } else {
+        policy_for_declared_tool(roots, decl, decl.long_running)
+    };
     let env: Vec<(String, String)> = decl
         .env
         .iter()
@@ -441,15 +460,12 @@ mod tests {
 
     fn noop_ctx() -> RunCommandContext {
         let root = std::env::temp_dir().join("fintether-process-test");
-        RunCommandContext {
-            finsafe: None,
-            policy_roots: PolicyRoots {
-                read_root: root.join("read"),
-                sandbox_root: root.join("sandbox"),
-                data_dir: root.join("data"),
-                policy_dir: root.join("policies"),
-            },
-        }
+        RunCommandContext::builtin(PolicyRoots {
+            read_root: root.join("read"),
+            sandbox_root: root.join("sandbox"),
+            data_dir: root.join("data"),
+            policy_dir: root.join("policies"),
+        })
     }
 
     fn ftest_sleep_bin() -> std::path::PathBuf {

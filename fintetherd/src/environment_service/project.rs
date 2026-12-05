@@ -334,15 +334,12 @@ impl Service {
             include_tools: vec![],
             exclude_tools: vec![],
         };
-        let ctx = RunCommandContext {
-            finsafe: None,
-            policy_roots: PolicyRoots {
-                read_root: root.into(),
-                sandbox_root: root.into(),
-                data_dir: self.0.root.clone(),
-                policy_dir: self.0.root.clone(),
-            },
-        };
+        let ctx = RunCommandContext::builtin(PolicyRoots {
+            read_root: root.into(),
+            sandbox_root: root.into(),
+            data_dir: self.0.root.clone(),
+            policy_dir: self.0.root.clone(),
+        });
         let result = run_command_tool(&decl, args, cancel.clone(), &ctx).await?;
         let out = format!(
             "{}{}",
