@@ -558,7 +558,7 @@ async fn probe(exe: &Path, language: &str) -> Result<String> {
             "runtime self-test failed: {}",
             String::from_utf8_lossy(&err)
         );
-        Ok::<_, anyhow::Error>(parse_probe_stdout(language, &out)?)
+        parse_probe_stdout(language, &out)
     })
     .await;
     match result {

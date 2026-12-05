@@ -30,7 +30,7 @@ pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
     if args.export {
         let path = args.data_dir.join("diagnostics-export.json");
         let export = report.to_support_export();
-        std::fs::write(&path, serde_json::to_vec_pretty(&export)?)?;
+        write_support_export(&path, &serde_json::to_vec_pretty(&export)?)?;
         if !args.json_only {
             println!("support export written to {}", path.display());
         }
@@ -53,11 +53,21 @@ async fn collect(args: &LocalArgs, now_ms: i64) -> Result<(DiagnosticReport, Str
     let mut checks = Vec::new();
     let mut pairing: Option<PairingPins> = None;
     let origin = resolve_origin(args, &mut checks, &mut pairing)?;
-    if let Some(origin) = origin {
-        gateway_checks(&origin, &mut checks).await;
-        if let Some(pins) = pairing.as_ref() {
-            remote_device_checks(&origin, pins, now_ms, &mut checks).await?;
-        }
+    if let Some(reach_origin) = origin {
+        let target =
+            pairing
+                .as_ref()
+                .map_or(OriginTarget::ReachabilityOverride(&reach_origin), |pins| {
+                    if reach_origin == pins.gateway_origin() {
+                        OriginTarget::PairedGateway(pins.gateway_origin())
+                    } else {
+                        OriginTarget::ReachabilityOverride(&reach_origin)
+                    }
+                });
+        gateway_checks(target, &mut checks).await;
+    }
+    if let Some(pins) = pairing.as_ref() {
+        remote_device_checks(pins, now_ms, &mut checks).await?;
     }
     if let Some(log) = &args.connect_log {
         connect_log_check(log, &mut checks);
@@ -102,7 +112,7 @@ fn resolve_origin(
         checks.push(DiagnosticCheck::fail(
             "device_local",
             "device_not_paired",
-            format!("Data directory does not exist: {}", data_dir.display()),
+            "Device data directory does not exist.",
         ));
         return Ok(None);
     }
@@ -111,7 +121,7 @@ fn resolve_origin(
         checks.push(DiagnosticCheck::fail(
             "device_local",
             "device_not_paired",
-            format!("No pairing.json in {}", data_dir.display()),
+            "No pairing.json in the device data directory.",
         ));
         return Ok(args.origin_override.clone());
     }
@@ -133,9 +143,8 @@ fn resolve_origin(
         "device_local",
         "device_pairing_present",
         format!(
-            "Device {} is paired to {}.",
-            pins.device_id(),
-            pins.gateway_origin()
+            "Device {} is paired to the configured gateway.",
+            pins.device_id()
         ),
     ));
     let origin = args
@@ -146,32 +155,60 @@ fn resolve_origin(
         checks.push(DiagnosticCheck::fail(
             "device_local",
             "pairing_origin_mismatch",
-            format!(
-                "Requested origin {origin} does not match paired origin {}.",
-                pins.gateway_origin()
-            ),
+            "Requested origin does not match the paired gateway origin.",
         ));
     }
     *pairing = Some(pins);
     Ok(Some(origin))
 }
 
-async fn gateway_checks(origin: &str, checks: &mut Vec<DiagnosticCheck>) {
-    if let Err(e) = fintether_agent::tls_client::require_tls_url(origin) {
+#[derive(Clone, Copy)]
+enum OriginTarget<'a> {
+    ReachabilityOverride(&'a str),
+    PairedGateway(&'a str),
+}
+
+impl OriginTarget<'_> {
+    fn url(&self) -> &str {
+        match self {
+            OriginTarget::ReachabilityOverride(u) | OriginTarget::PairedGateway(u) => u,
+        }
+    }
+
+    fn summary_prefix(self) -> String {
+        match self {
+            OriginTarget::ReachabilityOverride(url) => {
+                format!("target=reachability_override origin={url}: ")
+            }
+            OriginTarget::PairedGateway(url) => format!("target=paired_gateway origin={url}: "),
+        }
+    }
+}
+
+fn label_summary(target: OriginTarget<'_>, summary: impl Into<String>) -> String {
+    format!("{}{}", target.summary_prefix(), summary.into())
+}
+
+async fn gateway_checks(target: OriginTarget<'_>, checks: &mut Vec<DiagnosticCheck>) {
+    let origin = target.url();
+    if fintether_agent::tls_client::require_tls_url(origin).is_err() {
         checks.push(DiagnosticCheck::fail(
             "client_transport",
             "client_transport_misconfigured",
-            e.to_string(),
+            label_summary(
+                target,
+                "Owner origin must be https:// or wss:// with no path, query, userinfo, or fragment.",
+            ),
         ));
         return;
     }
-    let client = match http_client() {
+    let client = match reachability_http_client() {
         Ok(c) => c,
-        Err(e) => {
+        Err(_) => {
             checks.push(DiagnosticCheck::fail(
                 "reachability",
                 "gateway_unreachable",
-                e.to_string(),
+                label_summary(target, "Could not build HTTPS client for gateway checks."),
             ));
             return;
         }
@@ -189,62 +226,71 @@ async fn gateway_checks(origin: &str, checks: &mut Vec<DiagnosticCheck>) {
                 checks.push(DiagnosticCheck::fail(
                     "owner",
                     "owner_not_provisioned",
-                    "Gateway is refusing work because no owner exists yet.",
+                    label_summary(
+                        target,
+                        "Gateway is refusing work because no owner exists yet.",
+                    ),
                 ));
             } else if !status.is_success() {
                 checks.push(DiagnosticCheck::fail(
                     "reachability",
                     "gateway_metadata_invalid",
-                    format!("Metadata HTTP {}", status),
+                    label_summary(target, format!("Metadata HTTP {status}")),
                 ));
             } else if !body.contains("/mcp") {
                 checks.push(DiagnosticCheck::fail(
                     "reachability",
                     "gateway_metadata_invalid",
-                    "Metadata did not advertise /mcp.",
+                    label_summary(target, "Metadata did not advertise /mcp."),
                 ));
             } else {
                 checks.push(DiagnosticCheck::ok(
                     "reachability",
                     "gateway_metadata_valid",
-                    "OAuth protected-resource metadata is reachable.",
+                    label_summary(target, "OAuth protected-resource metadata is reachable."),
                 ));
             }
         }
         Err(e) => {
             let msg = e.to_string();
-            let code = if msg.contains("certificate")
+            let tls_err = msg.contains("certificate")
                 || msg.contains("Certificate")
                 || msg.contains("TLS")
-                || msg.contains("ssl")
-            {
+                || msg.contains("ssl");
+            let code = if tls_err {
                 "gateway_tls_failed"
             } else {
                 "gateway_unreachable"
             };
-            let layer = if code == "gateway_tls_failed" {
-                "tls"
+            let layer = if tls_err { "tls" } else { "reachability" };
+            let summary = if tls_err {
+                "TLS handshake or certificate verification failed."
             } else {
-                "reachability"
+                "Could not reach the gateway protected-resource metadata."
             };
-            checks.push(DiagnosticCheck::fail(layer, code, msg));
+            checks.push(DiagnosticCheck::fail(
+                layer,
+                code,
+                label_summary(target, summary),
+            ));
         }
     }
 }
 
 async fn remote_device_checks(
-    origin: &str,
     pins: &PairingPins,
     now_ms: i64,
     checks: &mut Vec<DiagnosticCheck>,
 ) -> Result<()> {
-    let client = http_client().context("https client")?;
+    let pinned = pins.gateway_origin();
+    let target = OriginTarget::PairedGateway(pinned);
+    let client = device_credential_http_client().context("https client")?;
     let body = serde_json::json!({
         "device_id": pins.device_id(),
         "device_public_key": pins.device_public_key(),
         "owner": pins.owner(),
     });
-    let url = format!("{}/v1/diagnostics/device", origin.trim_end_matches('/'));
+    let url = format!("{}/v1/diagnostics/device", pinned.trim_end_matches('/'));
     let response = client
         .post(url)
         .header("Authorization", format!("Bearer {}", pins.device_token()))
@@ -256,14 +302,19 @@ async fn remote_device_checks(
         checks.push(DiagnosticCheck::fail(
             "device_enrollment",
             "gateway_unreachable",
-            format!("Device diagnostics HTTP {}", response.status()),
+            label_summary(
+                target,
+                format!("Device diagnostics HTTP {}", response.status()),
+            ),
         ));
         return Ok(());
     }
     let remote: DiagnosticReport = response.json().await.context("decode diagnostics")?;
     for check in remote.checks {
         if check.status != CheckStatus::Skip {
-            checks.push(check);
+            let mut tagged = check;
+            tagged.summary = label_summary(target, tagged.summary);
+            checks.push(tagged);
         }
     }
     let _ = now_ms;
@@ -275,7 +326,7 @@ fn connect_log_check(log: &PathBuf, checks: &mut Vec<DiagnosticCheck>) {
         checks.push(DiagnosticCheck::fail(
             "device_session",
             "device_connect_not_running",
-            format!("Connect log missing: {}", log.display()),
+            "Connect log file is missing.",
         ));
         return;
     }
@@ -295,13 +346,81 @@ fn connect_log_check(log: &PathBuf, checks: &mut Vec<DiagnosticCheck>) {
     }
 }
 
-fn http_client() -> Result<reqwest::Client> {
+fn write_support_export(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::io::AsRawFd;
+
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        std::fs::create_dir_all(parent)?;
+        let temp = parent.join(format!(".diagnostics-export-{}.tmp", ulid::Ulid::new()));
+        struct TempFile(std::path::PathBuf);
+        impl Drop for TempFile {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let temp_guard = TempFile(temp.clone());
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&temp_guard.0)
+            .with_context(|| format!("create temporary export {}", temp_guard.0.display()))?;
+        let chmod_rc = unsafe { libc::fchmod(file.as_raw_fd(), 0o600) };
+        if chmod_rc != 0 {
+            return Err(std::io::Error::last_os_error())
+                .with_context(|| format!("set mode 0600 on {}", temp_guard.0.display()));
+        }
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temp_guard.0, path).with_context(|| {
+            format!(
+                "publish support export to {} (symlinks are replaced, not followed)",
+                path.display()
+            )
+        })?;
+        std::mem::forget(temp_guard);
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(parent)
+            .and_then(|dir| dir.sync_all())
+            .with_context(|| format!("sync export directory {}", parent.display()))?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(path, bytes)?;
+        Ok(())
+    }
+}
+
+fn tls_ca_builder() -> Result<reqwest::ClientBuilder> {
     let mut builder = reqwest::Client::builder();
     if let Ok(path) = std::env::var("FINTETHER_TLS_CA_FILE") {
         let pem = std::fs::read(path)?;
         builder = builder.add_root_certificate(reqwest::Certificate::from_pem(&pem)?);
     }
-    Ok(builder.build()?)
+    Ok(builder)
+}
+
+fn reachability_http_client() -> Result<reqwest::Client> {
+    Ok(tls_ca_builder()?.build()?)
+}
+
+/// Device tokens must never be sent to another origin via redirects.
+fn device_credential_http_client() -> Result<reqwest::Client> {
+    Ok(tls_ca_builder()?
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?)
 }
 
 fn parse_args(values: Vec<OsString>) -> Result<LocalArgs> {
@@ -402,6 +521,7 @@ Does not pair or write credentials. See docs/connection-diagnostics.md.",
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use fintether_diagnostics::redact_json;
 
     #[test]
@@ -410,5 +530,98 @@ mod tests {
         let raw = serde_json::json!({"device_token": secret, "summary": secret});
         let out = redact_json(&raw);
         assert!(!out.to_string().contains(&secret));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn support_export_file_is_mode_0600() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("diagnostics-export.json");
+        write_support_export(&path, br#"{}"#)?;
+        let mode = path.metadata()?.permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "export must be owner-read/write only");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn support_export_replaces_preexisting_world_readable_file() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("diagnostics-export.json");
+        std::fs::write(&path, b"old")?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+        write_support_export(&path, br#"{"new":true}"#)?;
+        assert_eq!(std::fs::read(&path)?, br#"{"new":true}"#);
+        let mode = path.metadata()?.permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn support_export_leaves_no_temp_file_after_success() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("diagnostics-export.json");
+        write_support_export(&path, br#"{}"#)?;
+        assert_no_diagnostics_export_temps(dir.path())?;
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn support_export_leaves_no_temp_file_after_failed_publish() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("diagnostics-export.json");
+        std::fs::create_dir(&path)?;
+        assert!(write_support_export(&path, br#"{}"#).is_err());
+        assert_no_diagnostics_export_temps(dir.path())?;
+        Ok(())
+    }
+
+    fn assert_no_diagnostics_export_temps(dir: &std::path::Path) -> Result<()> {
+        for entry in std::fs::read_dir(dir)? {
+            let name = entry?.file_name();
+            let s = name.to_string_lossy();
+            assert!(
+                !s.starts_with(".diagnostics-export-"),
+                "unexpected temp file {s}"
+            );
+        }
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn support_export_does_not_follow_symlink_at_destination() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let target = dir.path().join("secret-target.json");
+        std::fs::write(&target, b"unchanged")?;
+        let link = dir.path().join("diagnostics-export.json");
+        std::os::unix::fs::symlink(&target, &link)?;
+        write_support_export(&link, br#"{"export":true}"#)?;
+        assert_eq!(
+            std::fs::read(&target)?,
+            b"unchanged",
+            "symlink target must not be modified"
+        );
+        assert_eq!(std::fs::read(&link)?, br#"{"export":true}"#);
+        assert!(link.symlink_metadata()?.file_type().is_file());
+        Ok(())
+    }
+
+    #[test]
+    fn support_export_summary_uses_placeholders_not_home_path() {
+        let pathy = "/home/alice/fintetherd-data/connect.log";
+        let check = fintether_diagnostics::DiagnosticCheck::fail(
+            "device_session",
+            "device_connect_not_running",
+            format!("Connect log missing: {pathy}"),
+        );
+        let summary =
+            fintether_diagnostics::summary_for_export(&check.code, check.status, &check.summary);
+        assert!(!summary.contains("/home/alice"));
+        assert!(summary.contains("Connect log"));
     }
 }

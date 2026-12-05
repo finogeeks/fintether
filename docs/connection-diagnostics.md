@@ -18,7 +18,7 @@ fintetherd diagnose --data-dir "$FINTETHER_DATA_DIR" \
 | `--data-dir` | Paired state directory (default `./fintetherd-data`) |
 | `--origin` | Override owner origin; must match paired origin unless diagnosing mismatch |
 | `--connect-log` | Log file that should contain `Owner-authenticated WSS connected` |
-| `--export` | Write redacted `diagnostics-export.json` under the data directory |
+| `--export` | Write redacted `diagnostics-export.json` under the data directory (Unix: file mode `0600`) |
 | `--json` | Print redacted JSON only |
 
 Re-run after each fix. A successful enrollment check does **not** require pairing again.
@@ -81,7 +81,9 @@ A signed-in owner can open `/owner/diagnostics`. The page lists session checks f
 
 ## Support export
 
-`--export` and API responses use schema `fintether.connection_diagnostics.v1` with a `correlation_id`. Human-readable `diagnose` stdout applies the same string redaction to check summaries and remediation lines.
+`--export` and API responses use schema `fintether.connection_diagnostics.v1` with a `correlation_id`. On Unix, `diagnostics-export.json` is written through a private temporary file in the same directory (mode `0600`, `O_NOFOLLOW`), then renamed over the destination so an existing file cannot keep looser permissions and a symlink at the destination is replaced without writing through it. Human-readable `diagnose` stdout applies string redaction to check summaries and remediation lines.
+
+Gateway reachability summaries prefix failures with `target=paired_gateway origin=<URL>:` or `target=reachability_override origin=<URL>:` (the URL is the origin under test). The label delimiter is the **first** `": "` after `origin=`; anything after that is the message tail (remote diagnostic text cannot inject a second `target=… origin=…:` prefix into the kept origin). Support-export check `summary` values keep that `target=…` label with the origin rewritten to **scheme and `<host>` only** (`https://<host>` or `wss://<host>` — lowercase scheme in export, no userinfo, port, path, query, or fragment). Scheme matching is case-insensitive (`HTTPS://…` is scrubbed the same as `https://…`). A schemeless `origin=host:port:` in the label is rewritten to `origin=<host>:`. Apply stable templates for documented failure codes on the message tail (no raw HTTP/TLS error chains), then scrub credentials and replace any remaining URL occurrences the same way (including mixed-case schemes in the tail) and paths with `<path>` (Windows `C:\...` paths, `~/` / `~/…` home-relative paths). Bare `host:port` without a URL scheme elsewhere in text, filesystem paths containing spaces, and UNC paths (`\\server\share\...`) are not matched today.
 
 Redaction covers:
 

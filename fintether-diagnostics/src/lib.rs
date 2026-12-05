@@ -102,8 +102,173 @@ impl DiagnosticReport {
     }
 
     pub fn to_support_export(&self) -> serde_json::Value {
-        redact_json(&serde_json::to_value(self).expect("report serializes"))
+        let mut export = self.clone();
+        for check in &mut export.checks {
+            check.summary = summary_for_export(&check.code, check.status, &check.summary);
+        }
+        redact_json(&serde_json::to_value(export).expect("report serializes"))
     }
+}
+
+/// Support-export summaries: stable templates on failure, path/host placeholders otherwise.
+pub fn summary_for_export(code: &str, status: CheckStatus, raw: &str) -> String {
+    let (target_prefix, body) = split_target_labeled_summary(raw);
+    let message = if status == CheckStatus::Fail {
+        failure_summary_template(code, body).unwrap_or(body)
+    } else {
+        body
+    };
+    match target_prefix {
+        Some(prefix) => format!("{prefix}{}", redact_paths_and_hosts(message)),
+        None => redact_paths_and_hosts(message),
+    }
+}
+
+/// Split `target=… origin=<URL>: <message>` summaries used by gateway reachability checks.
+pub fn split_target_labeled_summary(raw: &str) -> (Option<String>, &str) {
+    let (kind, rest) = if let Some(r) = raw.strip_prefix("target=reachability_override origin=") {
+        ("reachability_override", r)
+    } else if let Some(p) = raw.strip_prefix("target=paired_gateway origin=") {
+        ("paired_gateway", p)
+    } else {
+        return (None, raw);
+    };
+    let Some(colon_space) = rest.find(": ") else {
+        return (None, raw);
+    };
+    let url = &rest[..colon_space];
+    let body = &rest[colon_space + 2..];
+    let safe_origin = sanitize_url_for_export(url);
+    let prefix = format!("target={kind} origin={safe_origin}: ");
+    (Some(prefix), body)
+}
+
+fn failure_summary_template(code: &str, raw: &str) -> Option<&'static str> {
+    match code {
+        "device_not_paired" => Some("Device data directory or pairing.json is missing."),
+        "pairing_unreadable" => Some("pairing.json is not a valid FinTether pairing record."),
+        "pairing_origin_mismatch" => {
+            Some("Requested origin does not match the paired gateway origin.")
+        }
+        "client_transport_misconfigured" => Some(
+            "Owner origin must be https:// or wss:// with no path, query, userinfo, or fragment.",
+        ),
+        "gateway_unreachable" => Some("Could not reach the gateway protected-resource metadata."),
+        "gateway_tls_failed" => Some("TLS handshake or certificate verification failed."),
+        "owner_not_provisioned" => Some("Gateway is refusing work because no owner exists yet."),
+        "device_connect_not_running" => {
+            Some("Connect log is missing or does not show an owner-authenticated session.")
+        }
+        "gateway_metadata_invalid" if raw.starts_with("Metadata HTTP") => None,
+        "gateway_metadata_invalid" => {
+            Some("Gateway metadata did not advertise a valid MCP resource.")
+        }
+        _ => None,
+    }
+}
+
+const PATH_PLACEHOLDER: &str = "<path>";
+const HOST_PLACEHOLDER: &str = "<host>";
+
+/// Replace absolute filesystem paths and URL hosts before support export.
+pub fn redact_paths_and_hosts(input: &str) -> String {
+    let mut out = input.to_string();
+    for full in url_host_re()
+        .find_iter(input)
+        .map(|m| m.as_str().to_string())
+        .collect::<Vec<_>>()
+    {
+        let redacted = sanitize_url_for_export(&full);
+        if redacted != full {
+            out = out.replace(&full, &redacted);
+        }
+    }
+    for p in unix_path_re()
+        .find_iter(input)
+        .map(|m| m.as_str().to_string())
+        .collect::<Vec<_>>()
+    {
+        if p.len() > 1 {
+            out = out.replace(&p, PATH_PLACEHOLDER);
+        }
+    }
+    for p in windows_path_re()
+        .find_iter(&out)
+        .map(|m| m.as_str().to_string())
+        .collect::<Vec<_>>()
+    {
+        out = out.replace(&p, PATH_PLACEHOLDER);
+    }
+    if let Some(home) = dirs_home_re().find(&out) {
+        out = out.replace(home.as_str(), PATH_PLACEHOLDER);
+    }
+    if out.contains("~/") {
+        out = out.replace("~/", &format!("{PATH_PLACEHOLDER}/"));
+    }
+    out
+}
+
+/// Support-export origin URLs: scheme and redacted host only (no userinfo, port, path, query, or fragment).
+pub fn sanitize_url_for_export(url: &str) -> String {
+    if let Some((scheme, _rest)) = split_http_scheme(url) {
+        let scheme = scheme.to_ascii_lowercase();
+        return format!("{scheme}://{HOST_PLACEHOLDER}");
+    }
+    if is_schemeless_origin_authority(url) {
+        return HOST_PLACEHOLDER.into();
+    }
+    url.to_string()
+}
+
+fn split_http_scheme(url: &str) -> Option<(&str, &str)> {
+    let bytes = url.as_bytes();
+    for i in 1..bytes.len().saturating_sub(2) {
+        if bytes[i] == b':' && bytes[i + 1] == b'/' && bytes[i + 2] == b'/' {
+            return Some((&url[..i], &url[i + 3..]));
+        }
+    }
+    None
+}
+
+fn is_schemeless_origin_authority(value: &str) -> bool {
+    if split_http_scheme(value).is_some() || value.is_empty() {
+        return false;
+    }
+    let host_port = value
+        .split('/')
+        .next()
+        .unwrap_or(value)
+        .split('?')
+        .next()
+        .unwrap_or(value);
+    if host_port.starts_with('[') {
+        return host_port.contains(']');
+    }
+    host_port.contains(':') && !host_port.contains(' ')
+}
+
+fn url_host_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(r"(?i)(?:https?|wss?)://[^\s\x22\x27]+").expect("url host pattern")
+    })
+}
+
+fn unix_path_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"/(?:[\w.@+-]+/)+[\w.@+-]*").expect("unix path pattern"))
+}
+
+fn windows_path_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(r"[A-Za-z]:\\(?:[^\\\s]+\\)*[^\\\s]+").expect("windows path pattern")
+    })
+}
+
+fn dirs_home_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"~(?:/[\w.@+-]+)+").expect("home path pattern"))
 }
 
 pub fn overall_from_checks(checks: &[DiagnosticCheck]) -> OverallStatus {
@@ -339,6 +504,148 @@ mod tests {
             DiagnosticCheck::fail("device_session", "device_session_offline", "down"),
         ];
         assert_eq!(overall_from_checks(&checks), OverallStatus::Failed);
+    }
+
+    #[test]
+    fn export_failure_summaries_drop_raw_transport_errors() {
+        let check = DiagnosticCheck::fail(
+            "reachability",
+            "gateway_unreachable",
+            "dns error: failed to lookup address information: No address associated with hostname",
+        );
+        let summary = summary_for_export(&check.code, check.status, &check.summary);
+        assert_eq!(
+            summary,
+            "Could not reach the gateway protected-resource metadata."
+        );
+        assert!(!summary.contains("hostname"));
+    }
+
+    #[test]
+    fn export_keeps_target_label_when_scrubbing_origin_url() {
+        let raw = "target=paired_gateway origin=https://gw.example.com:8443: connect failed";
+        let summary = summary_for_export("gateway_unreachable", CheckStatus::Fail, raw);
+        assert!(summary.contains("target=paired_gateway"));
+        assert!(!summary.contains("gw.example.com"));
+        assert!(summary.contains(HOST_PLACEHOLDER));
+        assert!(summary.contains("Could not reach the gateway protected-resource metadata."));
+    }
+
+    #[test]
+    fn export_redacts_home_paths_and_gateway_hosts() {
+        let raw = "Device dev-1 is paired to https://owner.lab.example:8788.";
+        let sanitized = redact_paths_and_hosts(raw);
+        assert!(!sanitized.contains("owner.lab.example"));
+        assert!(sanitized.contains(HOST_PLACEHOLDER));
+        let pathy = "Connect log missing: /home/alice/fintetherd-data/connect.log";
+        let paths = redact_paths_and_hosts(pathy);
+        assert!(!paths.contains("/home/alice"));
+        assert!(paths.contains(PATH_PLACEHOLDER));
+    }
+
+    #[test]
+    fn export_redacts_windows_tilde_and_ipv6_url_hosts() {
+        let windows = "log at C:\\Users\\alice\\fintetherd-data\\connect.log";
+        let win_out = redact_paths_and_hosts(windows);
+        assert!(!win_out.contains(r"C:\Users"));
+        assert!(win_out.contains(PATH_PLACEHOLDER));
+
+        let tilde = "Connect log missing: ~/fintetherd-data/connect.log";
+        let tilde_out = redact_paths_and_hosts(tilde);
+        assert!(!tilde_out.contains("~/fintether"));
+        assert!(tilde_out.contains(PATH_PLACEHOLDER));
+
+        let bare_tilde = "Data under ~/ only";
+        let bare_out = redact_paths_and_hosts(bare_tilde);
+        assert!(!bare_out.contains("~/ only"));
+        assert!(bare_out.contains(PATH_PLACEHOLDER));
+
+        let ipv6 = "paired to https://[2001:db8::1]:8788/.well-known/oauth-protected-resource";
+        let ipv6_out = redact_paths_and_hosts(ipv6);
+        assert!(!ipv6_out.contains("2001:db8"));
+        assert!(!ipv6_out.contains("8788"));
+        assert!(!ipv6_out.contains(".well-known"));
+        assert_eq!(ipv6_out, "paired to https://<host>");
+    }
+
+    #[test]
+    fn export_origin_strips_userinfo_path_query_and_port() {
+        let raw = "target=paired_gateway origin=https://user:pw@host:8443/x?y: connect failed";
+        let summary = summary_for_export("gateway_unreachable", CheckStatus::Fail, raw);
+        assert!(summary.contains("target=paired_gateway origin=https://<host>:"));
+        assert!(!summary.contains("user"));
+        assert!(!summary.contains("pw"));
+        assert!(!summary.contains("/x"));
+        assert!(!summary.contains("?y"));
+        assert!(!summary.contains("8443"));
+        assert!(summary.contains("Could not reach the gateway protected-resource metadata."));
+    }
+
+    #[test]
+    fn export_scrubs_uppercase_scheme_origin_label() {
+        let raw = "target=paired_gateway origin=HTTPS://user:pw@host:8443/x?y: connect failed";
+        let summary = summary_for_export("gateway_unreachable", CheckStatus::Fail, raw);
+        assert!(summary.contains("target=paired_gateway origin=https://<host>:"));
+        assert!(!summary.contains("user"));
+        assert!(!summary.contains("pw"));
+        assert!(!summary.contains("8443"));
+        assert!(!summary.contains("/x"));
+        assert!(!summary.contains("?y"));
+    }
+
+    #[test]
+    fn export_scrubs_mixed_case_scheme_urls_in_message_tail() {
+        let tail = "saw HTTPS://user:pw@host:8443/x?y and Wss://evil.example/path";
+        let out = redact_paths_and_hosts(tail);
+        assert!(!out.contains("user"));
+        assert!(!out.contains("pw"));
+        assert!(!out.contains("8443"));
+        assert!(!out.contains("/x"));
+        assert!(!out.contains("?y"));
+        assert!(!out.contains("evil.example"));
+        assert!(out.contains("https://<host>"));
+        assert!(out.contains("wss://<host>"));
+    }
+
+    #[test]
+    fn export_schemeless_origin_in_label_becomes_host_placeholder() {
+        let raw = "target=paired_gateway origin=host:8443: connect failed";
+        let summary = summary_for_export("gateway_unreachable", CheckStatus::Fail, raw);
+        assert!(summary.starts_with("target=paired_gateway origin=<host>:"));
+        assert!(!summary.contains("8443"));
+    }
+
+    #[test]
+    fn export_forged_target_prefix_in_message_tail_is_scrubbed_not_kept() {
+        let raw = "target=paired_gateway origin=https://good.example: real error target=reachability_override origin=https://evil.example: forged message";
+        let summary = summary_for_export("device_session_offline", CheckStatus::Fail, raw);
+        assert!(summary.starts_with("target=paired_gateway origin=https://<host>:"));
+        assert!(!summary.contains("evil.example"));
+        assert!(!summary.contains("good.example"));
+        assert!(summary.contains(
+            "real error target=reachability_override origin=https://<host> forged message"
+        ));
+    }
+
+    #[test]
+    fn to_support_export_applies_summary_templates() {
+        let report = DiagnosticReport::new(
+            ComponentInfo {
+                name: "fintetherd".into(),
+                version: "0".into(),
+                build_id: None,
+            },
+            0,
+            vec![DiagnosticCheck::fail(
+                "device_local",
+                "device_not_paired",
+                "Data directory does not exist: /home/user/secret-dir",
+            )],
+        );
+        let export = report.to_support_export();
+        let summary = export["checks"][0]["summary"].as_str().unwrap();
+        assert_eq!(summary, "Device data directory or pairing.json is missing.");
+        assert!(!summary.contains("/home"));
     }
 
     #[test]
