@@ -51,11 +51,30 @@ pub struct ExecResult {
     #[allow(dead_code)]
     pub duration_ms: u64,
     pub timed_out: bool,
+    #[allow(dead_code)]
     pub resolved_command: String,
     /// Executable path as launched. Traces record only its basename.
     pub program: String,
     /// Number of arguments passed to `program`, not including the program itself.
     pub arg_count: usize,
+}
+
+/// Drop execution metadata before a tool value is returned to the caller.
+pub fn without_exec_meta(mut value: Value) -> Value {
+    if let Some(obj) = value.as_object_mut() {
+        obj.remove("__fintether_exec");
+    }
+    value
+}
+
+/// Caller-visible execution summary: executable basename and argument count.
+pub fn execution_summary(program: &str, arg_count: usize) -> String {
+    let base = std::path::Path::new(program)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or(program);
+    format!("{base} arg_count={arg_count}")
 }
 
 fn is_whole_placeholder(part: &str) -> bool {

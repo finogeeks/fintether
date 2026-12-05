@@ -11,7 +11,9 @@ use tokio::sync::{watch, Semaphore};
 
 use super::config::{ToolDecl, ToolKind};
 use super::mcp_stdio::{audit_mcp_event, McpSession, McpToolEntry};
-use super::process::{resolve_argv, run_command_tool, RunCommandContext};
+use super::process::{
+    execution_summary, resolve_argv, run_command_tool, without_exec_meta, RunCommandContext,
+};
 use super::reload::ReloadingDeclaredTools;
 use super::schema::validate_arguments;
 use crate::finsafe::{exec_meta_finsafe, FinSafeInvoker, PolicyRoots};
@@ -465,11 +467,13 @@ impl DelegateCatalog for CompositeToolProvider {
         } else {
             TaskStatus::Failed
         };
+        let summary = execution_summary(&res.program, res.arg_count);
+        let value = without_exec_meta(res.value);
         Ok(TaskResult {
             call_id: call_id.to_string(),
             status,
-            summary: Some(res.resolved_command.clone()),
-            outputs: vec![res.value],
+            summary: Some(summary),
+            outputs: vec![value],
             local_audit_refs: vec![],
             steps_n: Some(1),
         })
