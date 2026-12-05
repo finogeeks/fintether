@@ -27,12 +27,34 @@ fn file_mtime_unix_ms(root: &crate::safe_fs::RootDir, rel: &str) -> Option<i64> 
     i64::try_from(modified.duration_since(UNIX_EPOCH).ok()?.as_millis()).ok()
 }
 
+fn io_error_is_not_found(err: &std::io::Error) -> bool {
+    err.kind() == std::io::ErrorKind::NotFound
+}
+
+fn anyhow_is_not_found(err: &anyhow::Error) -> bool {
+    err.chain()
+        .filter_map(|e| e.downcast_ref::<std::io::Error>())
+        .any(io_error_is_not_found)
+}
+
 fn existing_content_sha256(root: &crate::safe_fs::RootDir, rel: &str) -> anyhow::Result<String> {
-    if crate::safe_fs::file_size(root, rel).is_ok() {
-        let content = crate::safe_fs::read_capped(root, rel)?;
-        Ok(content_sha256_label(content.as_bytes()))
-    } else {
-        Ok(EMPTY_FILE_SHA256.into())
+    match crate::safe_fs::read_capped(root, rel) {
+        Ok(content) => Ok(content_sha256_label(content.as_bytes())),
+        Err(e) if io_error_is_not_found(&e) => Ok(EMPTY_FILE_SHA256.into()),
+        Err(e) => Err(anyhow::anyhow!("{e}")),
+    }
+}
+
+async fn existing_content_sha256_finsafe(
+    fs: &crate::finsafe::FinSafeFsContext,
+    root: &crate::safe_fs::RootDir,
+    rel: &str,
+    cancel: watch::Receiver<bool>,
+) -> anyhow::Result<String> {
+    match fs.read_file(root, rel, cancel).await {
+        Ok((content, _out)) => Ok(content_sha256_label(content.as_bytes())),
+        Err(e) if anyhow_is_not_found(&e) => Ok(EMPTY_FILE_SHA256.into()),
+        Err(e) => Err(e),
     }
 }
 
@@ -270,17 +292,22 @@ impl ToolProvider for HostToolProvider {
                     .get("content")
                     .and_then(|v| v.as_str())
                     .unwrap_or("");
+                crate::safe_fs::normalize_relative(rel).map_err(|e| anyhow::anyhow!("{e}"))?;
                 if let Some(expected) = request
                     .arguments
                     .get("expected_content_sha256")
                     .and_then(|v| v.as_str())
                 {
-                    let actual = existing_content_sha256(&self.sandbox_root, rel)?;
+                    let actual = if let Some(fs) = &self.finsafe_fs {
+                        existing_content_sha256_finsafe(fs, &self.sandbox_root, rel, cancel.clone())
+                            .await?
+                    } else {
+                        existing_content_sha256(&self.sandbox_root, rel)?
+                    };
                     if actual != normalize_sha256_label(expected) {
                         anyhow::bail!("content_stale");
                     }
                 }
-                crate::safe_fs::normalize_relative(rel).map_err(|e| anyhow::anyhow!("{e}"))?;
                 if let Some(fs) = &self.finsafe_fs {
                     let out = fs
                         .write_file(&self.sandbox_root, rel, content, cancel)
@@ -529,5 +556,213 @@ mod tests {
             "current"
         );
         Ok(())
+    }
+
+    #[tokio::test]
+    #[cfg(unix)]
+    async fn fs_write_precheck_non_not_found_does_not_treat_as_absent() -> anyhow::Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = TempDir::new()?;
+        let sandbox = tmp.path().join("write");
+        std::fs::create_dir_all(&sandbox)?;
+        let path = sandbox.join("secret.txt");
+        std::fs::write(&path, "current")?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000))?;
+        let provider = HostToolProvider::new(sandbox.clone(), sandbox.clone())?;
+        let req = fintether_protocol::tool::ToolCallRequest {
+            call_id: uuid::Uuid::new_v4().to_string(),
+            tool: "fs_write".into(),
+            arguments: json!({
+                "path": "secret.txt",
+                "content": "next",
+                "expected_content_sha256": EMPTY_FILE_SHA256,
+            }),
+            intent: fintether_protocol::tool::ToolIntent::Write,
+            deadline_unix_ms: None,
+            tenant: None,
+            caller_user_id: None,
+            report_task_on_deny: false,
+        };
+        let (_tx, cancel) = watch::channel(false);
+        let err = provider.call_tool(&req, cancel).await.unwrap_err();
+        assert!(!err.to_string().contains("content_stale"), "{err}");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    mod finsafe_precheck_tests {
+        use super::*;
+        use async_trait::async_trait;
+        use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        fn finsafe_fake_bin() -> std::path::PathBuf {
+            if let Ok(p) = std::env::var("CARGO_BIN_EXE_finsafe_fake") {
+                let path = std::path::PathBuf::from(&p);
+                assert!(
+                    path.is_file(),
+                    "CARGO_BIN_EXE_finsafe_fake points to missing file: {}",
+                    path.display()
+                );
+                return path;
+            }
+            let manifest = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+            let target = std::env::var_os("CARGO_TARGET_DIR")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| manifest.parent().expect("workspace").join("target"));
+            let profile = std::env::var("PROFILE").unwrap_or_else(|_| "debug".into());
+            let direct = target.join(&profile).join("finsafe_fake");
+            if direct.is_file() {
+                return direct;
+            }
+            panic!(
+                "finsafe_fake binary required: \
+                 cargo build -p fintether-testkit --bin finsafe_fake"
+            );
+        }
+
+        struct CountingInvoker {
+            inner: Arc<dyn crate::finsafe::FinSafeInvoker>,
+            fs_read_runs: Arc<AtomicUsize>,
+        }
+
+        #[async_trait]
+        impl crate::finsafe::FinSafeInvoker for CountingInvoker {
+            async fn run(
+                &self,
+                req: crate::finsafe::FinSafeRunRequest,
+                cancel: watch::Receiver<bool>,
+            ) -> anyhow::Result<crate::finsafe::RunOutputV1> {
+                if req.policy_name == "fs-read" {
+                    self.fs_read_runs.fetch_add(1, Ordering::SeqCst);
+                }
+                self.inner.run(req, cancel).await
+            }
+
+            async fn spawn_stdio(
+                &self,
+                req: crate::finsafe::FinSafeRunRequest,
+            ) -> anyhow::Result<crate::finsafe::FinSafeStdioChild> {
+                self.inner.spawn_stdio(req).await
+            }
+        }
+
+        impl crate::finsafe::FinSafePolicyMaterializer for CountingInvoker {
+            fn materialize_policy(
+                &self,
+                req: &crate::finsafe::FinSafeRunRequest,
+            ) -> anyhow::Result<(std::path::PathBuf, String)> {
+                self.inner.materialize_policy(req)
+            }
+        }
+
+        fn host_with_fake_finsafe(
+            tmp: &TempDir,
+            sandbox: &std::path::Path,
+        ) -> (HostToolProvider, Arc<AtomicUsize>) {
+            let policy_dir = tmp.path().join("policy-dir");
+            std::fs::create_dir_all(&policy_dir).unwrap();
+            std::fs::set_permissions(&policy_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let bin = finsafe_fake_bin();
+            assert!(
+                bin.is_file(),
+                "build finsafe_fake: cargo build -p fintether-testkit --bin finsafe_fake"
+            );
+            let inner =
+                Arc::new(crate::finsafe::ShellFinSafeInvoker::open(bin, policy_dir).unwrap());
+            let fs_read_runs = Arc::new(AtomicUsize::new(0));
+            let invoker = Arc::new(CountingInvoker {
+                inner,
+                fs_read_runs: fs_read_runs.clone(),
+            });
+            let roots = crate::finsafe::PolicyRoots::from_daemon_paths(
+                sandbox.to_path_buf(),
+                sandbox.to_path_buf(),
+                tmp.path().join("data"),
+                tmp.path().join("policies"),
+            );
+            let mut host =
+                HostToolProvider::new(sandbox.to_path_buf(), sandbox.to_path_buf()).unwrap();
+            host.selected_backend = Some("finsafe".into());
+            host.finsafe_fs = Some(Arc::new(crate::finsafe::FinSafeFsContext {
+                invoker,
+                roots,
+                selected_backend: "finsafe".into(),
+            }));
+            (host, fs_read_runs)
+        }
+
+        #[tokio::test]
+        async fn fs_write_precheck_with_finsafe_routes_read_through_invoker() -> anyhow::Result<()>
+        {
+            let tmp = TempDir::new()?;
+            let sandbox = tmp.path().join("sandbox");
+            std::fs::create_dir_all(&sandbox)?;
+            std::fs::write(sandbox.join("draft.txt"), "current")?;
+            let (provider, fs_read_runs) = host_with_fake_finsafe(&tmp, &sandbox);
+            let req = fintether_protocol::tool::ToolCallRequest {
+                call_id: uuid::Uuid::new_v4().to_string(),
+                tool: "fs_write".into(),
+                arguments: json!({
+                    "path": "draft.txt",
+                    "content": "next",
+                    "expected_content_sha256": EMPTY_FILE_SHA256,
+                }),
+                intent: fintether_protocol::tool::ToolIntent::Write,
+                deadline_unix_ms: None,
+                tenant: None,
+                caller_user_id: None,
+                report_task_on_deny: false,
+            };
+            let (_tx, cancel) = watch::channel(false);
+            let err = match provider.call_tool(&req, cancel).await {
+                Err(e) => e,
+                Ok(v) => panic!("expected stale write to fail, got Ok: {v:?}"),
+            };
+            assert!(
+                err.to_string().contains("content_stale"),
+                "unexpected error: {err}"
+            );
+            assert!(
+                fs_read_runs.load(Ordering::SeqCst) >= 1,
+                "expected fs-read invoker run during precheck"
+            );
+            assert_eq!(
+                std::fs::read_to_string(sandbox.join("draft.txt"))?,
+                "current"
+            );
+            Ok(())
+        }
+
+        #[tokio::test]
+        async fn fs_write_precheck_finsafe_non_not_found_not_treated_as_absent(
+        ) -> anyhow::Result<()> {
+            let tmp = TempDir::new()?;
+            let sandbox = tmp.path().join("sandbox");
+            std::fs::create_dir_all(&sandbox)?;
+            let path = sandbox.join("secret.txt");
+            std::fs::write(&path, "current")?;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000))?;
+            let (provider, _) = host_with_fake_finsafe(&tmp, &sandbox);
+            let req = fintether_protocol::tool::ToolCallRequest {
+                call_id: uuid::Uuid::new_v4().to_string(),
+                tool: "fs_write".into(),
+                arguments: json!({
+                    "path": "secret.txt",
+                    "content": "next",
+                    "expected_content_sha256": EMPTY_FILE_SHA256,
+                }),
+                intent: fintether_protocol::tool::ToolIntent::Write,
+                deadline_unix_ms: None,
+                tenant: None,
+                caller_user_id: None,
+                report_task_on_deny: false,
+            };
+            let (_tx, cancel) = watch::channel(false);
+            let err = provider.call_tool(&req, cancel).await.unwrap_err();
+            assert!(!err.to_string().contains("content_stale"), "{err}");
+            Ok(())
+        }
     }
 }

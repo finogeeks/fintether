@@ -27,7 +27,7 @@ When `execution_backend=finsafe`, the device still exposes the same tool names; 
 | `surface_info` | In-process Rust (hostname / OS / uptime) | `builtin` (`selected_backend=finsafe`) |
 | `fs_list` | FinShield-wrapped `ls` / `dir` | `finsafe` |
 | `fs_read` | FinShield-wrapped `cat` / `type` | `finsafe` |
-| `fs_write` | FinShield-wrapped `cp` into sandbox | `finsafe` |
+| `fs_write` | FinShield-wrapped `cp` into sandbox; optional `expected_content_sha256` precheck hashes existing bytes via the same FinShield `cat` path as `fs_read` | `finsafe` |
 | `fs_delete` | FinShield-wrapped `rm` / `del` | `finsafe` |
 
 With `execution_backend=builtin`, all of the above run in-process via `safe_fs` and omit FinShield exec metadata.
