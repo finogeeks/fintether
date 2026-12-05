@@ -1,4 +1,4 @@
-//! Issue #23: explicit device targets, live directories, and file version fields.
+//! Issue #23 / #59: explicit device targets, live directories, and MCP path redaction.
 use super::pairing::{
     consent_code, exchange_request, grant_device, oauth_request, register_reference,
 };
@@ -9,6 +9,9 @@ use fintether_protocol::DeviceWorkspaceRoots;
 use hyper::Request;
 const WORKSPACE: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const POLL_HASH: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const SECRET_HOME_SEGMENT: &str = "leak-user-59";
+const SECRET_READ_ABS: &str = "/var/tmp/leak-user-59/nested/read";
+const SECRET_WRITE_ABS: &str = "/var/tmp/leak-user-59/nested/write";
 
 fn rpc(access: &str, method: &str, params: serde_json::Value) -> Request<String> {
     let mut r = req("POST", "/mcp", ORIGIN, "", &[]);
@@ -24,9 +27,9 @@ fn rpc(access: &str, method: &str, params: serde_json::Value) -> Request<String>
 
 fn fixture_workspace_roots() -> DeviceWorkspaceRoots {
     DeviceWorkspaceRoots {
-        read_root: "/fixture/read".into(),
+        read_root: SECRET_READ_ABS.into(),
         read_root_id: "unix-devino:1:2".into(),
-        write_root: Some("/fixture/write".into()),
+        write_root: Some(SECRET_WRITE_ABS.into()),
         write_root_id: Some("unix-devino:1:3".into()),
     }
 }
@@ -72,6 +75,22 @@ fn tool_json(response: &hyper::Response<String>) -> serde_json::Value {
     serde_json::from_str(body["result"]["content"][0]["text"].as_str().unwrap()).unwrap()
 }
 
+fn mcp_rpc_result_json(response: &hyper::Response<String>) -> serde_json::Value {
+    serde_json::from_str(response.body()).unwrap()
+}
+
+/// Recursively scan MCP JSON for host path leaks (username segment or configured abs roots).
+fn json_leaks_host_paths(value: &serde_json::Value, secrets: &[&str]) -> bool {
+    match value {
+        serde_json::Value::String(s) => secrets.iter().any(|sec| s.contains(sec)),
+        serde_json::Value::Array(a) => a.iter().any(|v| json_leaks_host_paths(v, secrets)),
+        serde_json::Value::Object(o) => o.values().any(|v| json_leaks_host_paths(v, secrets)),
+        _ => false,
+    }
+}
+
+const MCP_PATH_SECRETS: &[&str] = &[SECRET_HOME_SEGMENT, SECRET_READ_ABS, SECRET_WRITE_ABS];
+
 async fn workspace_execution_poll(
     app: &std::sync::Arc<OwnerApp>,
     access: &str,
@@ -114,7 +133,7 @@ async fn workspace_execution_poll(
 }
 
 #[tokio::test]
-async fn list_devices_includes_live_workspace_roots() {
+async fn list_devices_includes_live_workspace_root_ids_and_labels() {
     let (_dir, app, _) = make();
     provision(&app).await;
     let x = grant_device(&app, 140);
@@ -141,10 +160,56 @@ async fn list_devices_includes_live_workspace_roots() {
             ),
         )
         .await;
-    let body: serde_json::Value = serde_json::from_str(response.body()).unwrap();
-    let listed: Vec<serde_json::Value> =
-        serde_json::from_str(body["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(listed[0]["workspace_roots"]["read_root"], "/fixture/read");
+    let listed = tool_json(&response);
+    let roots = &listed[0]["workspace_roots"];
+    assert_eq!(roots["read_root_id"], "unix-devino:1:2");
+    assert_eq!(roots["read_root_label"], "read");
+    assert!(roots.get("read_root").is_none());
+    assert!(!json_leaks_host_paths(&listed, MCP_PATH_SECRETS));
+    assert!(!json_leaks_host_paths(
+        &mcp_rpc_result_json(&response),
+        MCP_PATH_SECRETS
+    ));
+}
+
+#[tokio::test]
+async fn mcp_tools_list_and_initialize_contain_no_absolute_host_paths() {
+    let (_dir, app, _) = make();
+    provision(&app).await;
+    let x = grant_device(&app, 140);
+    let owner = app.state.lock().owner.clone().unwrap();
+    let issued = {
+        let mut s = app.pairing_store.lock();
+        register_reference(&mut s, &owner);
+        let code = consent_code(&mut s, &owner, &x.device.device_id, 1_000_000);
+        s.token_oauth(&owner, exchange_request(&code), 1_000_000)
+            .unwrap()
+    };
+    for (method, params) in [
+        (
+            "initialize",
+            serde_json::json!({"protocolVersion":"2025-06-18","capabilities":{}}),
+        ),
+        ("tools/list", serde_json::json!({})),
+    ] {
+        let response = app
+            .route(
+                Context::PublicTls,
+                peer(),
+                rpc(&issued.access_token, method, params),
+            )
+            .await;
+        let body = mcp_rpc_result_json(&response);
+        assert!(
+            !json_leaks_host_paths(&body, MCP_PATH_SECRETS),
+            "{method} leaked host paths"
+        );
+        let raw = response.body();
+        assert!(
+            !raw.contains(SECRET_HOME_SEGMENT) && !raw.contains(SECRET_READ_ABS),
+            "{method} raw body leaked secrets"
+        );
+    }
 }
 
 #[tokio::test]
@@ -198,9 +263,11 @@ async fn read_only_grant_omits_write_roots_from_list_devices_and_fs_read() {
         &device["workspace_roots"],
         &device["target_prelude"]["workspace_roots"],
     ] {
-        assert_eq!(roots["read_root"], "/fixture/read");
+        assert_eq!(roots["read_root_label"], "read");
+        assert_eq!(roots["read_root_id"], "unix-devino:1:2");
         assert!(roots.get("write_root").is_none());
         assert!(roots.get("write_root_id").is_none());
+        assert!(roots.get("write_root_label").is_none());
     }
     let read = tool_json(
         &app.route(
@@ -223,9 +290,9 @@ async fn read_only_grant_omits_write_roots_from_list_devices_and_fs_read() {
         .await,
     );
     let target_roots = &read["target"]["workspace_roots"];
-    assert_eq!(target_roots["read_root"], "/fixture/read");
-    assert!(target_roots.get("write_root").is_none());
+    assert_eq!(target_roots["read_root_label"], "read");
     assert!(target_roots.get("write_root_id").is_none());
+    assert!(!json_leaks_host_paths(&read, MCP_PATH_SECRETS));
 
     let write_access = {
         let mut s = app.pairing_store.lock();
@@ -250,7 +317,7 @@ async fn read_only_grant_omits_write_roots_from_list_devices_and_fs_read() {
         .await,
     );
     let device = listed.as_array().unwrap()[0].clone();
-    assert_eq!(device["workspace_roots"]["write_root"], "/fixture/write");
+    assert_eq!(device["workspace_roots"]["write_root_label"], "write");
     assert_eq!(
         device["workspace_roots"]["write_root_id"],
         "unix-devino:1:3"
@@ -276,8 +343,8 @@ async fn read_only_grant_omits_write_roots_from_list_devices_and_fs_read() {
         .await,
     );
     assert_eq!(
-        read["target"]["workspace_roots"]["write_root"],
-        "/fixture/write"
+        read["target"]["workspace_roots"]["write_root_label"],
+        "write"
     );
 }
 
@@ -324,9 +391,9 @@ async fn enrich_tool_result_reads_live_grant_scope_after_scope_narrowed() {
         serde_json::json!({"path": "note.txt", "content": "hello"}),
     );
     let target_roots = &body["target"]["workspace_roots"];
-    assert_eq!(target_roots["read_root"], "/fixture/read");
-    assert!(target_roots.get("write_root").is_none());
+    assert_eq!(target_roots["read_root_label"], "read");
     assert!(target_roots.get("write_root_id").is_none());
+    assert!(!json_leaks_host_paths(&body, MCP_PATH_SECRETS));
 }
 
 #[tokio::test]
@@ -384,8 +451,9 @@ async fn workspace_execution_poll_honors_grant_scoped_write_roots() {
     let read_poll = workspace_execution_poll(&app, &read_access, &x.device.device_id).await;
     assert_eq!(read_poll["stdout"]["sha256"], POLL_HASH);
     let read_roots = &read_poll["target"]["workspace_roots"];
-    assert_eq!(read_roots["read_root"], "/fixture/read");
-    assert!(read_roots.get("write_root").is_none());
+    assert_eq!(read_roots["read_root_label"], "read");
+    assert!(read_roots.get("write_root_label").is_none());
+    assert!(!json_leaks_host_paths(&read_poll, MCP_PATH_SECRETS));
 
     let write_access = {
         let mut s = app.pairing_store.lock();
@@ -399,8 +467,126 @@ async fn workspace_execution_poll_honors_grant_scoped_write_roots() {
     };
     let write_poll = workspace_execution_poll(&app, &write_access, &x.device.device_id).await;
     assert_eq!(
-        write_poll["target"]["workspace_roots"]["write_root"],
-        "/fixture/write"
+        write_poll["target"]["workspace_roots"]["write_root_label"],
+        "write"
+    );
+}
+
+#[tokio::test]
+async fn get_task_poll_enrichment_omits_absolute_workspace_paths() {
+    use super::approvals::pause;
+    let (_dir, app, _) = make();
+    provision(&app).await;
+    let x = grant_device(&app, 146);
+    let owner = app.state.lock().owner.clone().unwrap();
+    app.live_device_context
+        .lock()
+        .insert(x.device.device_id.clone(), fixture_workspace_roots());
+    app.live_devices.lock().insert(x.device.device_id.clone());
+    let access = {
+        let mut s = app.pairing_store.lock();
+        register_reference(&mut s, &owner);
+        issue_token_with_scopes(&mut s, &owner, &x.device.device_id, &["fs_read"], 1_000_000)
+    };
+    let paused = pause(
+        &app,
+        &owner,
+        &access,
+        &x.device.device_id,
+        &x.device.public_key_hex,
+        1_000_000,
+    );
+    {
+        let mut s = app.pairing_store.lock();
+        s.decide_approval(
+            &owner,
+            &paused.needs.request_id,
+            &paused.needs.args_digest,
+            "approve",
+            app.signer.signing_key_id(),
+            1_000_000,
+        )
+        .unwrap();
+        s.start_approval(&owner, &paused.needs.request_id, 1_000_001)
+            .unwrap();
+        let data = ReadResult {
+            call_id: paused.call.call_id.clone(),
+            request_digest: paused.call.digest().unwrap(),
+            result: Some(serde_json::json!({
+                "path": "note.txt",
+                "content": "poll-body",
+                "content_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+            })),
+            error_code: None,
+            approval: None,
+        };
+        s.finish_approval(&owner, &paused.needs.request_id, Some(data), 1_000_002)
+            .unwrap();
+    }
+    let task = tool_json(
+        &app.route(
+            Context::PublicTls,
+            peer(),
+            rpc(
+                &access,
+                "tools/call",
+                serde_json::json!({
+                    "name": "get_task",
+                    "arguments": {"request_id": paused.needs.request_id}
+                }),
+            ),
+        )
+        .await,
+    );
+    assert!(!json_leaks_host_paths(&task, MCP_PATH_SECRETS));
+    assert_eq!(task["state"], "succeeded");
+    let inner = &task["result"]["result"];
+    assert_eq!(
+        inner["target"]["workspace_roots"]["read_root_label"],
+        "read"
+    );
+    assert_eq!(inner["target"]["tool_root"], "read");
+}
+
+#[tokio::test]
+async fn owner_oauth_consent_still_shows_absolute_read_root() {
+    let (_dir, app, _) = make();
+    provision(&app).await;
+    let x = grant_device(&app, 147);
+    let owner = app.state.lock().owner.clone().unwrap();
+    app.live_devices.lock().insert(x.device.device_id.clone());
+    app.live_device_context
+        .lock()
+        .insert(x.device.device_id.clone(), fixture_workspace_roots());
+    let (auth, _csrf) = login(&app).await;
+    let session_id = auth
+        .strip_prefix(&format!("{OWNER_COOKIE}="))
+        .unwrap()
+        .to_string();
+    {
+        let mut s = app.pairing_store.lock();
+        register_reference(&mut s, &owner);
+        s.begin_oauth(&owner, &session_id, oauth_request(), 1_000_000)
+            .unwrap();
+    }
+    let request = serde_json::to_value(oauth_request()).unwrap();
+    let mut query = url::form_urlencoded::Serializer::new(String::new());
+    for (k, v) in request.as_object().unwrap() {
+        query.append_pair(k, v.as_str().unwrap());
+    }
+    let r = req(
+        "GET",
+        &format!("/oauth/authorize?{}", query.finish()),
+        ORIGIN,
+        &auth,
+        &[],
+    );
+    let response = app.route(Context::PublicTls, peer(), r).await;
+    assert_eq!(response.status(), 200);
+    let body = response.body();
+    assert!(
+        body.contains(SECRET_READ_ABS),
+        "owner consent must show full read path for operator visibility"
     );
 }
 

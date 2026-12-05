@@ -75,7 +75,7 @@ Gateway install (on the Linux server, as root): download `install-gateway.sh` fr
 
 6. **See the target, the directory, and the access before any tool call.**
    - **Device:** the consent page lists each device by name and id. **v0.1.2** shows unnamed pairings like `My device · <id> · live read <path>` while connected (v0.1.1 showed only `My device` and the id). Match the id to `device_id` in `pairing.json` (do not open the rest of that file; it holds the device token).
-   - **Shared directory:** the path from step 5. While the device is connected, the OAuth consent device list can show that live read path next to the device name. `list_devices` and successful `fs_read` results also carry the live directory and `content_sha256`. An offline device stays listed by id without a live path. See [I06](https://github.com/finogeeks/fintether/issues/23).
+   - **Shared directory:** the path from step 5. While the device is connected, the OAuth consent device list can show that live read path next to the device name. Over MCP, `list_devices` and file-tool `target.workspace_roots` use stable root ids and short labels (not absolute host paths); owner sign-in and consent UIs may still show the live directory. Successful `fs_read` results include `content_sha256`. An offline device stays listed by id without live roots. See [I06](https://github.com/finogeeks/fintether/issues/23).
    - **Access:** type `fs_read` and nothing else. The field is empty until you type. Do not type a wildcard. Do not grant `fs_write` for this task. Approving `fs_read` does not approve a write.
 
 7. **Register and sign in the client.** [connect-an-agent.md](connect-an-agent.md). For the manual check, use the Cursor section and the callback `http://localhost:8787/callback`.

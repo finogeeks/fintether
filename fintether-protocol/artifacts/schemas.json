@@ -194,6 +194,36 @@
   "device_hello": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "definitions": {
+      "DeviceWorkspaceRoots": {
+        "additionalProperties": false,
+        "description": "Owner-configured directory roots for the current `fintetherd connect` session.",
+        "properties": {
+          "read_root": {
+            "type": "string"
+          },
+          "read_root_id": {
+            "description": "Stable directory identity for the read root (for example `unix-devino:…`).",
+            "type": "string"
+          },
+          "write_root": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "write_root_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "read_root",
+          "read_root_id"
+        ],
+        "type": "object"
+      },
       "ToolDescriptor": {
         "properties": {
           "description": {
@@ -269,6 +299,16 @@
         "format": "uint32",
         "minimum": 0.0,
         "type": "integer"
+      },
+      "workspace_roots": {
+        "anyOf": [
+          {
+            "$ref": "#/definitions/DeviceWorkspaceRoots"
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "required": [
@@ -487,6 +527,36 @@
   "envelope": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "definitions": {
+      "DeviceWorkspaceRoots": {
+        "additionalProperties": false,
+        "description": "Owner-configured directory roots for the current `fintetherd connect` session.",
+        "properties": {
+          "read_root": {
+            "type": "string"
+          },
+          "read_root_id": {
+            "description": "Stable directory identity for the read root (for example `unix-devino:…`).",
+            "type": "string"
+          },
+          "write_root": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "write_root_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "read_root",
+          "read_root_id"
+        ],
+        "type": "object"
+      },
       "EnvelopePayload": {
         "oneOf": [
           {
@@ -534,6 +604,16 @@
                 "format": "uint32",
                 "minimum": 0.0,
                 "type": "integer"
+              },
+              "workspace_roots": {
+                "anyOf": [
+                  {
+                    "$ref": "#/definitions/DeviceWorkspaceRoots"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -1907,6 +1987,13 @@
       "ReadArguments": {
         "properties": {
           "content": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "expected_content_sha256": {
+            "description": "When set on `fs_write`, the device requires the on-disk file to match this digest (or be absent with the empty-file digest) before applying the write.",
             "type": [
               "string",
               "null"

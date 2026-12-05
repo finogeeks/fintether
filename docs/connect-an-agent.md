@@ -51,7 +51,7 @@ Your gateway offers these MCP tools:
 | Tool | Use |
 |---|---|
 | `list_devices` | See which devices this agent may use, and whether they are online |
-| `call_device_tool` | Run a tool on a device: `{"device_id": …, "tool": "fs_read", "args": {"path": "hello.txt"}, "intent": "read"}` |
+| `call_device_tool` | Run a tool on a device: `{"device_id": …, "tool": "fs_read", "args": {"path": "hello.txt"}, "intent": "read"}` — paths are relative to the device read or write root; `list_devices` `workspace_roots` metadata uses gateway-derived `read_root_id` / `read_root_label` (not absolute host paths in those fields) |
 | `get_task`, `cancel_task` | Follow up on a call that is waiting for your approval |
 | Workspace and environment tools | Managed workspaces on a device (advanced; see [workspace-execution.md](workspace-execution.md)) |
 

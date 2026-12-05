@@ -27,6 +27,7 @@ mod owner_backend;
 mod pairing_cli;
 mod policy_source;
 mod reloading_policy;
+mod root_ids;
 mod runtime_cli;
 mod safe_fs;
 
