@@ -105,6 +105,7 @@ sudo FINTETHER_VERSION=0.1.1 sh install-gateway.sh
 | 在设备上读取一个示例文件 | [第一次成功的任务](docs/first-task.md)（英文） |
 | 可选单机试用（仅 Linux x64 二进制） | [快速开始 → 先在一台电脑上试用](docs/getting-started.zh-Hans.md#先在一台电脑上试用) |
 | 在云服务器上部署真正的网关，并配置 TLS 证书 | [部署网关](docs/gateway-setup.zh-Hans.md) |
+| 可选：用 Docker 运行标准模式网关（从本仓库构建；不是主要安装方式） | [packaging/gateway/README.md](packaging/gateway/README.md) |
 | 在设备上安装并运行 `fintetherd`，弄懂每个参数 | [fintetherd 使用指南](docs/fintetherd.zh-Hans.md) |
 | 允许设备连接我的网关，审批智能体的操作 | [配对与审批](docs/pairing-and-approvals.zh-Hans.md) |
 
