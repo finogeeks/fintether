@@ -215,6 +215,7 @@ impl Reader {
             policy_roots: self.policy_roots(),
             finsafe_workspace_task: false,
             finsafe_environment_prep: false,
+            finsafe_environment_https_fetch: false,
         }
     }
     fn finsafe_ledger(&self) -> bool {

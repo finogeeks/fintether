@@ -1,4 +1,5 @@
 //! Opt-in, grant-bound environment provisioning over the signed owner channel.
+mod https_fetch;
 mod project;
 mod recipes;
 mod workspace;
@@ -279,6 +280,7 @@ impl Service {
                 policy_roots,
                 finsafe_workspace_task: for_workspace_task,
                 finsafe_environment_prep: !for_workspace_task,
+                finsafe_environment_https_fetch: false,
             }
         } else {
             crate::declared_tools::process::RunCommandContext::builtin(policy_roots)
@@ -296,11 +298,10 @@ impl Service {
                 "supported_modes": [ACCOUNT_PERMISSIONS_MODE, GUARDED_MODE],
                 "unsupported_modes": [],
                 "dev_limitations": [
-                    "runtime_manager_download_and_extract_not_finsafe_wrapped",
-                    "recipe_https_package_fetch_not_finsafe_wrapped"
+                    "runtime_archive_extract_and_self_test_in_process",
                 ],
                 "workspace_task_execution_backend": "finsafe",
-                "preparation_execution_backend": "finsafe_for_recipe_commands_only",
+                "preparation_execution_backend": "finsafe",
             })
         } else {
             isolation_report_account_default()
@@ -309,7 +310,7 @@ impl Service {
 
     pub fn connect_isolation_banner(&self) -> &'static str {
         if self.guarded_workspace_runs() {
-            "Workspace execution (DEV): recipe commands and task runs use FinShield; runtime/package HTTPS fetch still in-process; not production-ready"
+            "Workspace execution (DEV): preparation HTTPS fetches, recipe commands, and task runs use FinShield; runtime extract/self-test still in-process; not production-ready"
         } else {
             ISOLATION_BANNER
         }
@@ -1625,7 +1626,7 @@ mod tests {
         assert!(s.guarded_workspace_runs());
         assert_eq!(
             s.isolation_report()["preparation_execution_backend"],
-            "finsafe_for_recipe_commands_only"
+            "finsafe"
         );
         let w = value(
             &s,
