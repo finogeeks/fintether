@@ -81,9 +81,9 @@ A signed-in owner can open `/owner/diagnostics`. The page lists session checks f
 
 ## Support export
 
-`--export` and API responses use schema `fintether.connection_diagnostics.v1` with a `correlation_id`. On Unix, `diagnostics-export.json` is created with mode `0600` (owner read/write only). Human-readable `diagnose` stdout applies string redaction to check summaries and remediation lines.
+`--export` and API responses use schema `fintether.connection_diagnostics.v1` with a `correlation_id`. On Unix, `diagnostics-export.json` is written through a private temporary file in the same directory (mode `0600`, `O_NOFOLLOW`), then renamed over the destination so an existing file cannot keep looser permissions and a symlink at the destination is replaced without writing through it. Human-readable `diagnose` stdout applies string redaction to check summaries and remediation lines.
 
-Support-export check `summary` values use stable templates for documented failure codes (no raw HTTP/TLS error chains). Remaining free text is scrubbed for credentials, then absolute paths are replaced with `<path>` and URL hosts with `<host>`.
+Support-export check `summary` values use stable templates for documented failure codes (no raw HTTP/TLS error chains). Remaining free text is scrubbed for credentials, then absolute paths are replaced with `<path>` and URL scheme hosts with `<host>` (including `https://[IPv6]:port` authorities, Windows `C:\...` paths, and `~/...` home-relative paths). Bare `host:port` text without a URL scheme and UNC paths (`\\server\share\...`) are not matched today.
 
 Redaction covers:
 

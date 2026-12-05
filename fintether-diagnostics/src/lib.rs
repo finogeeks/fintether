@@ -153,10 +153,7 @@ pub fn redact_paths_and_hosts(input: &str) -> String {
     for m in url_host_re().find_iter(input) {
         let full = m.as_str();
         if let Some(rest) = full.split("://").nth(1) {
-            let host_end = rest
-                .find(|c: char| ['/', '?', '#'].contains(&c))
-                .unwrap_or(rest.len());
-            let host = &rest[..host_end];
+            let host = url_authority_host(rest);
             if !host.is_empty() && host != HOST_PLACEHOLDER {
                 out = out.replace(host, HOST_PLACEHOLDER);
             }
@@ -182,6 +179,22 @@ pub fn redact_paths_and_hosts(input: &str) -> String {
         out = out.replace(home.as_str(), PATH_PLACEHOLDER);
     }
     out
+}
+
+fn url_authority_host(authority_and_path: &str) -> &str {
+    if authority_and_path.starts_with('[') {
+        if let Some(close) = authority_and_path.find(']') {
+            let tail = &authority_and_path[close + 1..];
+            if let Some(path_start) = tail.find(|c: char| ['/', '?', '#'].contains(&c)) {
+                return &authority_and_path[..close + 1 + path_start];
+            }
+            return authority_and_path;
+        }
+    }
+    let host_end = authority_and_path
+        .find(|c: char| ['/', '?', '#'].contains(&c))
+        .unwrap_or(authority_and_path.len());
+    &authority_and_path[..host_end]
 }
 
 fn url_host_re() -> &'static regex::Regex {
@@ -469,6 +482,24 @@ mod tests {
         let paths = redact_paths_and_hosts(pathy);
         assert!(!paths.contains("/home/alice"));
         assert!(paths.contains(PATH_PLACEHOLDER));
+    }
+
+    #[test]
+    fn export_redacts_windows_tilde_and_ipv6_url_hosts() {
+        let windows = "log at C:\\Users\\alice\\fintetherd-data\\connect.log";
+        let win_out = redact_paths_and_hosts(windows);
+        assert!(!win_out.contains(r"C:\Users"));
+        assert!(win_out.contains(PATH_PLACEHOLDER));
+
+        let tilde = "Connect log missing: ~/fintetherd-data/connect.log";
+        let tilde_out = redact_paths_and_hosts(tilde);
+        assert!(!tilde_out.contains("~/fintether"));
+        assert!(tilde_out.contains(PATH_PLACEHOLDER));
+
+        let ipv6 = "paired to https://[2001:db8::1]:8788/.well-known/oauth-protected-resource";
+        let ipv6_out = redact_paths_and_hosts(ipv6);
+        assert!(!ipv6_out.contains("2001:db8"));
+        assert!(ipv6_out.contains(HOST_PLACEHOLDER));
     }
 
     #[test]

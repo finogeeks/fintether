@@ -297,16 +297,50 @@ fn write_support_export(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
+        use std::os::unix::io::AsRawFd;
+
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        std::fs::create_dir_all(parent)?;
+        let temp = parent.join(format!(".diagnostics-export-{}.tmp", ulid::Ulid::new()));
+        struct TempFile(std::path::PathBuf);
+        impl Drop for TempFile {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+        let temp_guard = TempFile(temp.clone());
         let mut file = std::fs::OpenOptions::new()
             .write(true)
-            .create(true)
-            .truncate(true)
+            .create_new(true)
             .mode(0o600)
-            .open(path)
-            .with_context(|| format!("create {}", path.display()))?;
+            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(&temp_guard.0)
+            .with_context(|| format!("create temporary export {}", temp_guard.0.display()))?;
+        let chmod_rc = unsafe { libc::fchmod(file.as_raw_fd(), 0o600) };
+        if chmod_rc != 0 {
+            return Err(std::io::Error::last_os_error())
+                .with_context(|| format!("set mode 0600 on {}", temp_guard.0.display()));
+        }
         file.write_all(bytes)?;
         file.sync_all()?;
-        Ok(())
+        drop(file);
+        std::fs::rename(&temp_guard.0, path).with_context(|| {
+            format!(
+                "publish support export to {} (symlinks are replaced, not followed)",
+                path.display()
+            )
+        })?;
+        std::mem::forget(temp_guard);
+        std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
+            .open(parent)
+            .and_then(|dir| dir.sync_all())
+            .with_context(|| format!("sync export directory {}", parent.display()))?;
+        return Ok(());
     }
     #[cfg(not(unix))]
     {
@@ -442,6 +476,40 @@ mod tests {
         write_support_export(&path, br#"{}"#)?;
         let mode = path.metadata()?.permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "export must be owner-read/write only");
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn support_export_replaces_preexisting_world_readable_file() -> Result<()> {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("diagnostics-export.json");
+        std::fs::write(&path, b"old")?;
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644))?;
+        write_support_export(&path, br#"{"new":true}"#)?;
+        assert_eq!(std::fs::read(&path)?, br#"{"new":true}"#);
+        let mode = path.metadata()?.permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn support_export_does_not_follow_symlink_at_destination() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let target = dir.path().join("secret-target.json");
+        std::fs::write(&target, b"unchanged")?;
+        let link = dir.path().join("diagnostics-export.json");
+        std::os::unix::fs::symlink(&target, &link)?;
+        write_support_export(&link, br#"{"export":true}"#)?;
+        assert_eq!(
+            std::fs::read(&target)?,
+            b"unchanged",
+            "symlink target must not be modified"
+        );
+        assert_eq!(std::fs::read(&link)?, br#"{"export":true}"#);
+        assert!(link.symlink_metadata()?.file_type().is_file());
         Ok(())
     }
 
