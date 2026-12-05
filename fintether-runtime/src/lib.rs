@@ -3,6 +3,7 @@
 mod archive;
 pub mod catalog;
 mod existing;
+pub mod prepare_hooks;
 
 use anyhow::{ensure, Context, Result};
 use fs2::FileExt;
@@ -82,7 +83,7 @@ impl Manager {
                 Some("run `fintetherd env prepare` on the device".into()),
             )
         } else {
-            match verify_installation(&dir, &package).await {
+            match verify_installation(&dir, &package, None).await {
                 Ok(()) => (Status::Ready, None),
                 Err(e) => (Status::Broken, Some(format!("{e:#}"))),
             }
@@ -109,6 +110,17 @@ impl Manager {
         language: &str,
         offline_archive: Option<&Path>,
     ) -> Result<Environment> {
+        self.prepare_with_hooks(language, offline_archive, None)
+            .await
+    }
+
+    /// Same as [`prepare`] but routes extract/self-test through optional hooks.
+    pub async fn prepare_with_hooks(
+        &self,
+        language: &str,
+        offline_archive: Option<&Path>,
+        hooks: Option<&dyn prepare_hooks::RuntimePrepareHooks>,
+    ) -> Result<Environment> {
         let package = catalog::host_package(language)?;
         let lock_path = self.root.join(format!("{}.lock", package.id()));
         let lock = OpenOptions::new()
@@ -121,7 +133,9 @@ impl Manager {
             .context("another preparation is running; retry after it finishes")?;
         let destination = self.installation(&package);
         if destination.try_exists()? {
-            verify_installation(&destination, &package).await.context(
+            verify_installation(&destination, &package, hooks)
+                .await
+                .context(
                 "existing installation is broken; move it aside explicitly before preparing again",
             )?;
             return ready(self.inspect(language).await?);
@@ -151,18 +165,26 @@ impl Manager {
             .await??;
         let unpacked = staging.path().join("installation");
         fs::create_dir(&unpacked)?;
-        let a = archive.clone();
-        let d = unpacked.clone();
-        let p = package.clone();
-        tokio::task::spawn_blocking(move || archive::extract(&a, &d, &p.archive, &p.root))
-            .await??;
+        if let Some(hooks) = hooks {
+            hooks.extract_archive(&archive, &unpacked, &package).await?;
+        } else {
+            let a = archive.clone();
+            let d = unpacked.clone();
+            let p = package.clone();
+            tokio::task::spawn_blocking(move || archive::extract(&a, &d, &p.archive, &p.root))
+                .await??;
+        }
         let exe = unpacked.join(&package.root).join(&package.executable);
         ensure!(
             exe.canonicalize()?.starts_with(unpacked.canonicalize()?),
             "interpreter outside package"
         );
         // Test before committing, then again at the final path (relocatability).
-        self_test(&exe, &package).await?;
+        if let Some(hooks) = hooks {
+            hooks.run_self_test(&exe, &package).await?;
+        } else {
+            self_test(&exe, &package).await?;
+        }
         let hash_path = exe.clone();
         let executable_sha256 =
             tokio::task::spawn_blocking(move || hash_file(&hash_path)).await??;
@@ -180,7 +202,7 @@ impl Manager {
         // Windows cannot rename the parent directory while this file is open.
         drop(f);
         fs::rename(&unpacked, &destination).context("publish runtime installation")?;
-        if let Err(e) = verify_installation(&destination, &package).await {
+        if let Err(e) = verify_installation(&destination, &package, hooks).await {
             // Roll back our own newly published installation. No successful
             // receipt/status is returned for a non-relocatable package.
             fs::rename(&destination, staging.path().join("failed-installation"))?;
@@ -423,14 +445,22 @@ fn verify_archive(path: &Path, expected: &str) -> Result<()> {
     Ok(())
 }
 
-async fn verify_installation(dir: &Path, package: &catalog::Package) -> Result<()> {
+async fn verify_installation(
+    dir: &Path,
+    package: &catalog::Package,
+    hooks: Option<&dyn prepare_hooks::RuntimePrepareHooks>,
+) -> Result<()> {
     let dir = dir.to_path_buf();
     let package = package.clone();
     let check_package = package.clone();
     let exe =
         tokio::task::spawn_blocking(move || verify_installation_metadata(&dir, &check_package))
             .await??;
-    self_test(&exe, &package).await
+    if let Some(hooks) = hooks {
+        hooks.run_self_test(&exe, &package).await
+    } else {
+        self_test(&exe, &package).await
+    }
 }
 
 fn verify_installation_metadata(dir: &Path, package: &catalog::Package) -> Result<PathBuf> {
@@ -466,6 +496,11 @@ async fn self_test(exe: &Path, package: &catalog::Package) -> Result<()> {
         "runtime version self-test mismatch"
     );
     Ok(())
+}
+
+/// Probe an on-disk interpreter after a FinShield-wrapped self-test subprocess.
+pub async fn probe_interpreter_version(exe: &Path, language: &str) -> Result<String> {
+    probe(exe, language).await
 }
 
 async fn probe(exe: &Path, language: &str) -> Result<String> {
@@ -511,19 +546,7 @@ async fn probe(exe: &Path, language: &str) -> Result<String> {
             "runtime self-test failed: {}",
             String::from_utf8_lossy(&err)
         );
-        let value: serde_json::Value = serde_json::from_slice(&out)?;
-        ensure!(
-            value["bits"] == 64 && value["arch"].as_str() == Some(std::env::consts::ARCH),
-            "runtime architecture self-test mismatch"
-        );
-        let version = value["version"]
-            .as_str()
-            .context("runtime version missing")?;
-        ensure!(
-            !version.is_empty() && version.len() <= 128 && version.is_ascii(),
-            "invalid runtime version"
-        );
-        Ok::<_, anyhow::Error>(version.to_owned())
+        Ok::<_, anyhow::Error>(parse_probe_stdout(language, &out)?)
     })
     .await;
     match result {
@@ -533,6 +556,25 @@ async fn probe(exe: &Path, language: &str) -> Result<String> {
             anyhow::bail!("runtime self-test timed out")
         }
     }
+}
+
+/// Validate JSON emitted by the runtime self-test probe command.
+pub fn parse_probe_stdout(language: &str, stdout: &[u8]) -> Result<String> {
+    ensure!(stdout.len() <= 8192, "self-test output too large");
+    let value: serde_json::Value = serde_json::from_slice(stdout)
+        .with_context(|| format!("runtime self-test output for {language}"))?;
+    ensure!(
+        value["bits"] == 64 && value["arch"].as_str() == Some(std::env::consts::ARCH),
+        "runtime architecture self-test mismatch"
+    );
+    let version = value["version"]
+        .as_str()
+        .context("runtime version missing")?;
+    ensure!(
+        !version.is_empty() && version.len() <= 128 && version.is_ascii(),
+        "invalid runtime version"
+    );
+    Ok(version.to_owned())
 }
 
 #[cfg(test)]
