@@ -3,6 +3,7 @@ name: Release packaging hygiene
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
     paths:
       - "scripts/package-release.sh"
       - "scripts/check-release-artifact.sh"
@@ -18,6 +19,7 @@ on:
       - ".github/workflows/release-packaging-hygiene.yml"
   push:
     branches: [main]
+    tags: ['*']
     paths:
       - "scripts/package-release.sh"
       - "scripts/check-release-artifact.sh"
@@ -36,20 +38,43 @@ permissions:
 
 concurrency:
   group: release-packaging-hygiene-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      full_ci: ${{ steps.full_ci.outputs.full_ci }}
+    steps:
+      - id: full_ci
+        shell: bash
+        run: |
+          full=false
+          case "${{ github.event_name }}" in
+            push) full=true ;;
+            pull_request)
+              if [[ "${{ github.event.pull_request.draft }}" != "true" ]]; then
+                full=true
+              fi
+              ;;
+          esac
+          echo "full_ci=${full}" >> "$GITHUB_OUTPUT"
+
   packaging-check-linux:
     name: package + hygiene check (linux)
+    needs: gate
+    if: needs.gate.outputs.full_ci == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Release unit tests (offline, full)
         run: python3 scripts/tests/test_release_scripts.py -v
       - name: Build release CLI with path remapping
@@ -67,12 +92,16 @@ jobs:
 
   packaging-check-macos:
     name: package + hygiene check (macOS)
+    needs: gate
+    if: needs.gate.outputs.full_ci == 'true'
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build and package fintetherd
         run: |
           # shellcheck source=scripts/release-rustflags.sh
@@ -85,15 +114,19 @@ jobs:
             dist/hygiene/fintetherd-v0.0.0-hygiene-macos-arm64.tar.gz
 
   packaging-check-windows:
+    needs: gate
+    if: needs.gate.outputs.full_ci == 'true'
     name: package + hygiene check (Windows)
     # Offline release-script tests shell out to bash. On windows-latest, `bash`
     # from Python is the WSL stub (no distro), so the suite stays on Linux.
     runs-on: windows-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Build and package fintetherd
         shell: bash
         run: |

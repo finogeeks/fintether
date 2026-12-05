@@ -18,6 +18,8 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
+On **draft** pull requests, hosted CI runs only `cargo fmt --all -- --check` and scoped `clippy` on Linux. A green **`PR CI complete`** on a draft means that quick path only — **no unit, integration, or e2e tests**, and no macOS/Windows jobs. Mark the PR **ready for review** to run the full test matrix and integration jobs; pushes to **`main`** and **tags** also run the full suite at that commit.
+
 Some integration and E2E flows require optional bring-your-own components (FinSafe, FinClaw) or Docker; see the docs linked above.
 
 ## Pull requests

@@ -275,7 +275,14 @@ cargo build -p fintether-server --bin fintether-gateway -p fintetherd -p finteth
 cargo test -p fintether-integration
 ```
 
-CI: `cargo test --workspace --exclude fintether-integration`, then build the three binaries, then `cargo test -p fintether-integration` (see `.github/workflows/ci.yml`).
+Hosted Actions (see `.github/workflows/ci.yml`):
+
+- **Draft pull requests** (every push): Linux-only `cargo fmt --all -- --check` and `cargo clippy` on crates touched in the diff plus workspace members that depend on them (`scripts/ci/affected-crates.py`). **No tests** on draft pushes. A green **PR CI complete** on a draft confirms only that fmt/scoped-clippy path — not tests or other OSes.
+- **Ready-for-review PRs**, **pushes to `main`**, and **tags**: full suite — cross-platform `fmt`/clippy/**tests**, integration binaries, compose and remote-control e2e when path filters match, plus `runtime-environments.yml` and `release-packaging-hygiene.yml` when their paths match.
+- **Docs-only** diffs still skip workflows via `paths-ignore`. **PR CI complete** fails closed: it checks `detect changed paths`, requires `full_ci` to be set, and treats unexpected skipped jobs on the active path as failure.
+- A **merge queue** is not enabled today; exact-SHA coverage comes from ready-for-review PR heads, `main`, and tags. If a merge queue is added later, reintroduce a `merge_group` trigger on the CI workflows and verify **PR CI complete** against queue runs.
+
+Locally: `cargo test --workspace --exclude fintether-integration`, then build the three binaries, then `cargo test -p fintether-integration`.
 
 Declared-tool unit tests that need a no-output success executable resolve `true` at runtime (`/usr/bin/true` on macOS, `/bin/true` on many Linux images) instead of hard-coding a single path.
 
