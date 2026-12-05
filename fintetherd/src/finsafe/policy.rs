@@ -544,7 +544,9 @@ pub fn policy_for_fs_sandbox_read(roots: &PolicyRoots) -> WrapperPolicyFile {
     }
     #[cfg(windows)]
     {
-        read_only.extend(finsafe_allow_program_paths("C:\\Windows\\System32\\cmd.exe"));
+        read_only.extend(finsafe_allow_program_paths(
+            "C:\\Windows\\System32\\cmd.exe",
+        ));
     }
     shell_policy(
         roots,
@@ -609,11 +611,13 @@ mod tests {
             "sandbox root must appear in read_only_paths: {ro:?}"
         );
         assert!(
-            !ro.iter().any(|path| path.contains("/bin/cp") || path.ends_with("/cp")),
+            !ro.iter()
+                .any(|path| path.contains("/bin/cp") || path.ends_with("/cp")),
             "sandbox read must not allow cp: {ro:?}"
         );
         assert!(
-            !ro.iter().any(|path| path.contains("/bin/rm") || path.ends_with("/rm")),
+            !ro.iter()
+                .any(|path| path.contains("/bin/rm") || path.ends_with("/rm")),
             "sandbox read must not allow rm: {ro:?}"
         );
         #[cfg(unix)]
