@@ -405,3 +405,29 @@ async fn switching_isolation_mode_cancels_running_work() {
         Some("policy_changed")
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn guarded_run_without_a_result_envelope_fails() {
+    let t = tempfile::tempdir().unwrap();
+    let service = open_guarded(t.path(), "");
+    let sandbox = service.0.root.join("envelope-sandbox");
+    fs::create_dir_all(&sandbox).unwrap();
+    let ctx = service.run_command_context_for_snapshot(&sandbox, true, service.loaded_isolation());
+    let mut decl = command_decl("/bin/true", &sandbox, 10);
+    decl.env.push(crate::declared_tools::config::EnvPair {
+        key: "FINSAFE_FAKE_OMIT_ENVELOPE".into(),
+        value: "1".into(),
+    });
+    let Err(err) = run_command_tool(&decl, vec![], watch::channel(false).1, &ctx).await else {
+        panic!("a run without a result envelope must fail");
+    };
+    assert!(
+        err.to_string().starts_with("finsafe_invoke_failed"),
+        "{err:#}"
+    );
+    assert_eq!(
+        execution_trace::preparation_error_code(&err),
+        "finsafe_invoke_failed"
+    );
+}

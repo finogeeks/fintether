@@ -338,22 +338,20 @@ impl FinSafeInvoker for ShellFinSafeInvoker {
             return Ok(out);
         }
 
+        // Without an envelope there is no confined exit code or posture, so
+        // only a run this process killed on timeout has a reportable outcome.
         let exit_code = exit_status.map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
-        if exit_code != 0 && !timed_out {
+        if !timed_out {
             anyhow::bail!(
-                "finsafe run failed (exit {exit_code}): stdout={finsafe_stdout} stderr={finsafe_stderr}"
+                "finsafe run returned no RunOutputV1 envelope (exit {exit_code}): stdout={finsafe_stdout} stderr={finsafe_stderr}"
             );
         }
 
         Ok(RunOutputV1 {
             schema: Some("RunOutputV1".into()),
-            exit_code: if timed_out { -1 } else { exit_code },
+            exit_code: -1,
             timed_out,
-            termination_reason: if timed_out {
-                Some("timeout".into())
-            } else {
-                None
-            },
+            termination_reason: Some("timeout".into()),
             stdout: finsafe_stdout,
             stderr: finsafe_stderr,
             attestation: None,

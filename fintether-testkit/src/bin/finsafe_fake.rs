@@ -186,6 +186,10 @@ fn main() -> anyhow::Result<()> {
             None
         },
     };
+    // Test switch: behave like a wrapper that ran the program but printed no envelope.
+    if std::env::var_os("FINSAFE_FAKE_OMIT_ENVELOPE").is_some() {
+        return Ok(());
+    }
     if json_mode {
         emit_json(
             finsafe_mode,
