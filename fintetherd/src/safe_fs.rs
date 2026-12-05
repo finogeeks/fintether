@@ -870,6 +870,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn normalize_windows_drive_and_unc_on_unix() {
         // Drive letter paths are plain filename components on Unix; leading `\\` is rejected.
         assert!(normalize_relative(r"C:\secret.txt").is_ok());
