@@ -620,12 +620,21 @@ async fn device_diagnostics_credential_failures_are_byte_identical() {
             "subject": owner.subject
         }
     });
-    let source = peer_at(40);
-    clock.0.store(1000, std::sync::atomic::Ordering::SeqCst);
+    let wrong_key = serde_json::json!({
+        "device_id": device.device.device_id,
+        "device_public_key": HASH_B,
+        "owner": owner.clone()
+    });
+    let mut at = 10_000i64;
+    let mut bump = || {
+        at += 950;
+        at
+    };
+    clock.0.store(bump(), std::sync::atomic::Ordering::SeqCst);
     let wrong_token = app
         .route(
             Context::PublicTls,
-            source,
+            peer_at(40),
             bearer(
                 "POST",
                 "/v1/diagnostics/device",
@@ -634,11 +643,11 @@ async fn device_diagnostics_credential_failures_are_byte_identical() {
             ),
         )
         .await;
-    clock.0.store(1002, std::sync::atomic::Ordering::SeqCst);
+    clock.0.store(bump(), std::sync::atomic::Ordering::SeqCst);
     let unknown_device = app
         .route(
             Context::PublicTls,
-            source,
+            peer_at(41),
             bearer(
                 "POST",
                 "/v1/diagnostics/device",
@@ -647,11 +656,11 @@ async fn device_diagnostics_credential_failures_are_byte_identical() {
             ),
         )
         .await;
-    clock.0.store(1004, std::sync::atomic::Ordering::SeqCst);
+    clock.0.store(bump(), std::sync::atomic::Ordering::SeqCst);
     let owner_mismatch = app
         .route(
             Context::PublicTls,
-            source,
+            peer_at(42),
             bearer(
                 "POST",
                 "/v1/diagnostics/device",
@@ -660,28 +669,157 @@ async fn device_diagnostics_credential_failures_are_byte_identical() {
             ),
         )
         .await;
-    assert_eq!(
-        wrong_token.status(),
-        200,
-        "wrong_token: {}",
-        wrong_token.body()
-    );
-    assert_eq!(
-        unknown_device.status(),
-        200,
-        "unknown_device: {}",
-        unknown_device.body()
-    );
-    assert_eq!(
-        owner_mismatch.status(),
-        200,
-        "owner_mismatch: {}",
-        owner_mismatch.body()
-    );
-    assert_eq!(unknown_device.body(), wrong_token.body());
-    assert_eq!(owner_mismatch.body(), wrong_token.body());
-    let parsed: serde_json::Value = serde_json::from_str(wrong_token.body()).unwrap();
+    clock.0.store(bump(), std::sync::atomic::Ordering::SeqCst);
+    let wrong_public_key = app
+        .route(
+            Context::PublicTls,
+            peer_at(43),
+            bearer(
+                "POST",
+                "/v1/diagnostics/device",
+                &device.device_token,
+                &wrong_key.to_string(),
+            ),
+        )
+        .await;
+    clock.0.store(bump(), std::sync::atomic::Ordering::SeqCst);
+    let empty_token = app
+        .route(
+            Context::PublicTls,
+            peer_at(44),
+            bearer("POST", "/v1/diagnostics/device", "", &enrolled.to_string()),
+        )
+        .await;
+    for (label, response) in [
+        ("wrong_token", &wrong_token),
+        ("unknown_device", &unknown_device),
+        ("owner_mismatch", &owner_mismatch),
+        ("wrong_public_key", &wrong_public_key),
+        ("empty_token", &empty_token),
+    ] {
+        assert_eq!(response.status(), 200, "{label}: {}", response.body());
+    }
+    let expected = wrong_token.body();
+    for (label, response) in [
+        ("unknown_device", &unknown_device),
+        ("owner_mismatch", &owner_mismatch),
+        ("wrong_public_key", &wrong_public_key),
+        ("empty_token", &empty_token),
+    ] {
+        assert_eq!(response.body(), expected, "{label}");
+    }
+    let parsed: serde_json::Value = serde_json::from_str(expected).unwrap();
     assert_eq!(parsed["checks"][0]["code"], "device_credential_invalid");
+    assert_eq!(parsed["schema"], fintether_diagnostics::SCHEMA);
+}
+
+async fn owner_login_status(app: &OwnerApp, source: SocketAddr, password: &str) -> u16 {
+    let page = app
+        .route(
+            Context::PublicTls,
+            source,
+            req("GET", "/owner/login", ORIGIN, "", &[]),
+        )
+        .await;
+    let pre = cookie(&page, LOGIN_COOKIE);
+    let csrf = hidden(page.body(), "csrf");
+    app.route(
+        Context::PublicTls,
+        source,
+        req(
+            "POST",
+            "/owner/login",
+            ORIGIN,
+            &pre,
+            &[("csrf", &csrf), ("password", password)],
+        ),
+    )
+    .await
+    .status()
+    .as_u16()
+}
+
+#[tokio::test]
+async fn device_diagnostics_throttle_does_not_block_owner_sign_in() {
+    let (_dir, app, clock) = make();
+    provision(&app).await;
+    let device = grant_device(&app, 162);
+    let owner = app.state.lock().owner.clone().unwrap();
+    let enrolled = serde_json::json!({
+        "device_id": device.device.device_id,
+        "device_public_key": device.device.public_key_hex,
+        "owner": owner
+    })
+    .to_string();
+    let bad = bearer("POST", "/v1/diagnostics/device", &"x".repeat(64), &enrolled);
+    let source = peer_at(50);
+    clock.0.store(20_000, std::sync::atomic::Ordering::SeqCst);
+    for step in 0..5i64 {
+        clock
+            .0
+            .store(20_000 + step * 10, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            app.route(Context::PublicTls, source, bad.clone())
+                .await
+                .status(),
+            200
+        );
+    }
+    clock.0.store(20_050, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        app.route(Context::PublicTls, source, bad.clone())
+            .await
+            .status(),
+        429
+    );
+    clock.0.store(20_100, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        owner_login_status(&app, source, PASSWORD).await,
+        303,
+        "owner sign-in must stay available when only diagnostics throttle tripped"
+    );
+    assert_eq!(app.state.lock().limits.source_failures(source.ip()), 0);
+}
+
+#[tokio::test]
+async fn device_diagnostics_success_does_not_reset_sign_in_throttle() {
+    let (_dir, app, clock) = make();
+    provision(&app).await;
+    let device = grant_device(&app, 163);
+    let owner = app.state.lock().owner.clone().unwrap();
+    let good_body = serde_json::json!({
+        "device_id": device.device.device_id,
+        "device_public_key": device.device.public_key_hex,
+        "owner": owner
+    })
+    .to_string();
+    let good = bearer(
+        "POST",
+        "/v1/diagnostics/device",
+        &device.device_token,
+        &good_body,
+    );
+    let source = peer_at(51);
+    const WRONG: &str = "wrong password value for sign-in throttle test";
+    for at in [30_000, 30_001, 30_003, 30_007] {
+        clock.0.store(at, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(owner_login_status(&app, source, WRONG).await, 401);
+    }
+    assert_eq!(app.state.lock().limits.source_failures(source.ip()), 4);
+    clock.0.store(30_010, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        app.route(Context::PublicTls, source, good.clone())
+            .await
+            .status(),
+        200
+    );
+    assert_eq!(app.state.lock().limits.source_failures(source.ip()), 4);
+    clock.0.store(30_011, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        owner_login_status(&app, source, WRONG).await,
+        429,
+        "sign-in limiter must not reset after a successful diagnostics check"
+    );
 }
 
 #[tokio::test]

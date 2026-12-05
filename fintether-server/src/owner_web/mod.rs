@@ -89,7 +89,10 @@ impl Clock for SystemClock {
 struct WebState {
     owner: Option<Principal>,
     sessions: Sessions,
+    /// Owner password sign-in and password-gated operator hooks.
     limits: throttle::Limits,
+    /// Gateway `POST /v1/diagnostics/device` only; isolated from sign-in throttling.
+    diagnostics_limits: throttle::Limits,
 }
 
 /// Server-side state with a fixed-size password worker admission pool. This is

@@ -10,6 +10,7 @@ use fintether_protocol::Principal;
 use hyper::{Request, Response, StatusCode};
 use serde::Deserialize;
 use std::net::SocketAddr;
+use subtle::ConstantTimeEq;
 
 const UNVERIFIED_CORRELATION_ID: &str = "unverified-device-credential";
 const UNVERIFIED_SUMMARY: &str =
@@ -41,7 +42,7 @@ pub(super) async fn device_route(
     let attempt = app
         .state
         .lock()
-        .limits
+        .diagnostics_limits
         .reserve(peer.ip(), app.clock.now())
         .ok_or(StatusCode::TOO_MANY_REQUESTS)?;
     let permit = match app.diagnostics_jobs.clone().try_acquire_owned() {
@@ -67,10 +68,11 @@ pub(super) async fn device_route(
             let state = state.lock();
             state.owner.clone().ok_or(StatusCode::SERVICE_UNAVAILABLE)?
         };
-        let verified = gateway_owner == body_owner
-            && store
-                .session_device(&body_device_id, &body_key, &token, &body_owner)
-                .is_ok();
+        let owner_matches = principals_constant_time_eq(&gateway_owner, &body_owner);
+        let device_ok = store
+            .session_device(&body_device_id, &body_key, &token, &body_owner)
+            .is_ok();
+        let verified = owner_matches && device_ok;
         let report = if verified {
             let checks = device_checks(
                 &store,
@@ -110,8 +112,18 @@ pub(super) async fn device_route(
 fn finish_throttle(app: &OwnerApp, attempt: Attempt, verified: bool) {
     app.state
         .lock()
-        .limits
+        .diagnostics_limits
         .finish(attempt, verified, app.clock.now());
+}
+
+fn principals_constant_time_eq(a: &Principal, b: &Principal) -> bool {
+    let Ok(a) = serde_json::to_string(a) else {
+        return false;
+    };
+    let Ok(b) = serde_json::to_string(b) else {
+        return false;
+    };
+    bool::from(a.as_bytes().ct_eq(b.as_bytes()))
 }
 
 fn unverified_device_report(version: &str) -> DiagnosticReport {
