@@ -1483,6 +1483,13 @@ mod tests {
             json!({"allowed_recipes":["python"],"allow_guarded_workspace":true,"isolation_mode":"finsafe"}),
         );
         let error = Service::open(t.path(), path.clone(), None).err().unwrap();
+        // Windows refuses the OS before it can ask for a FinSafe CLI.
+        #[cfg(windows)]
+        assert!(
+            error.to_string().contains("guarded_platform_unsupported"),
+            "{error}"
+        );
+        #[cfg(not(windows))]
         assert_eq!(error.to_string(), GUARDED_REQUIRES_INVOKER);
         for (mode, expected) in [
             (json!("sandbox"), ISOLATION_MODE_UNKNOWN),
