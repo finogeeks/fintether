@@ -277,9 +277,10 @@ cargo test -p fintether-integration
 
 Hosted Actions (see `.github/workflows/ci.yml`):
 
-- **Draft pull requests** (every push): Linux-only `cargo fmt --all -- --check` and `cargo clippy` on crates touched in the diff plus workspace members that depend on them (`scripts/ci/affected-crates.py`). No unit or integration tests on draft pushes.
-- **Ready-for-review PRs**, **merge queue**, **pushes to `main`**, and **tags**: full suite — cross-platform `fmt`/clippy/tests, integration binaries, compose and remote-control e2e when path filters match, plus the workflows in `runtime-environments.yml` and `release-packaging-hygiene.yml` when their paths match.
-- **Docs-only** diffs still skip workflows via `paths-ignore`. The aggregate job **PR CI complete** reports overall PR status when matrix jobs are intentionally skipped on drafts.
+- **Draft pull requests** (every push): Linux-only `cargo fmt --all -- --check` and `cargo clippy` on crates touched in the diff plus workspace members that depend on them (`scripts/ci/affected-crates.py`). **No tests** on draft pushes. A green **PR CI complete** on a draft confirms only that fmt/scoped-clippy path — not tests or other OSes.
+- **Ready-for-review PRs**, **pushes to `main`**, and **tags**: full suite — cross-platform `fmt`/clippy/**tests**, integration binaries, compose and remote-control e2e when path filters match, plus `runtime-environments.yml` and `release-packaging-hygiene.yml` when their paths match.
+- **Docs-only** diffs still skip workflows via `paths-ignore`. **PR CI complete** fails closed: it checks `detect changed paths`, requires `full_ci` to be set, and treats unexpected skipped jobs on the active path as failure.
+- A **merge queue** is not enabled today; exact-SHA coverage comes from ready-for-review PR heads, `main`, and tags. If a merge queue is added later, reintroduce a `merge_group` trigger on the CI workflows and verify **PR CI complete** against queue runs.
 
 Locally: `cargo test --workspace --exclude fintether-integration`, then build the three binaries, then `cargo test -p fintether-integration`.
 

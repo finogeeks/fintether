@@ -70,6 +70,18 @@ def changed_files(base: str, head: str, root: Path) -> list[str]:
     return [line.strip() for line in out.splitlines() if line.strip()]
 
 
+def path_triggers_whole_workspace(norm: str) -> bool:
+    if norm in ("Cargo.toml", "Cargo.lock", "rust-toolchain.toml"):
+        return True
+    if norm in ("rustfmt.toml", ".rustfmt.toml", "clippy.toml", ".clippy.toml"):
+        return True
+    if norm.startswith(".github/workflows/ci.yml"):
+        return True
+    if norm.startswith(".cargo/"):
+        return True
+    return False
+
+
 def crates_from_paths(
     paths: list[str],
     pkg_dirs: dict[str, str],
@@ -80,9 +92,7 @@ def crates_from_paths(
     touched: set[str] = set()
     for path in paths:
         norm = path.replace("\\", "/")
-        if norm in ("Cargo.toml", "Cargo.lock"):
-            return set(all_names)
-        if norm.startswith(".github/workflows/ci.yml"):
+        if path_triggers_whole_workspace(norm):
             return set(all_names)
         for name, prefix in pkg_dirs.items():
             if prefix == ".":

@@ -27,11 +27,13 @@ on:
       - "**/*.gif"
       - "**/*.svg"
       - "**/*.webp"
-  merge_group:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_TERM_COLOR: always
@@ -47,13 +49,13 @@ jobs:
       protocol: ${{ steps.filter.outputs.protocol }}
       full_ci: ${{ steps.full_ci.outputs.full_ci }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - id: full_ci
         shell: bash
         run: |
           full=false
           case "${{ github.event_name }}" in
-            push|merge_group) full=true ;;
+            push) full=true ;;
             pull_request)
               if [[ "${{ github.event.pull_request.draft }}" != "true" ]]; then
                 full=true
@@ -61,7 +63,7 @@ jobs:
               ;;
           esac
           echo "full_ci=${full}" >> "$GITHUB_OUTPUT"
-      - uses: dorny/paths-filter@v3
+      - uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3
         id: filter
         with:
           filters: |
@@ -109,7 +111,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: Release script unit tests (offline)
         run: python3 scripts/tests/test_release_scripts.py -v
 
@@ -123,13 +125,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           fetch-depth: 0
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           shared-key: draft-quick-${{ hashFiles('Cargo.lock') }}
       - name: fmt
@@ -145,9 +147,11 @@ jobs:
           echo "packages=${pkgs}" >> "$GITHUB_OUTPUT"
       - name: clippy (changed crates and workspace dependents)
         shell: bash
+        env:
+          AFFECTED_PACKAGES: ${{ steps.crates.outputs.packages }}
         run: |
           set -euo pipefail
-          pkgs="${{ steps.crates.outputs.packages }}"
+          pkgs="${AFFECTED_PACKAGES}"
           if [[ -z "$pkgs" ]]; then
             echo "No workspace crate diff; skipping clippy."
             exit 0
@@ -165,11 +169,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 55
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: Install Ubuntu deps (FinSafe)
         run: sudo apt-get update && sudo apt-get install -y zstd bubblewrap
       - name: fmt
@@ -271,11 +275,11 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 55
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy
@@ -369,11 +373,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 55
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
         with:
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: fmt
         run: cargo fmt --all -- --check
       - name: clippy (device-focused crates)
@@ -403,8 +407,8 @@ jobs:
       && (github.event_name == 'push' || needs.changes.outputs.protocol == 'true')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
       - run: cargo run -p fintether-protocol --bin export-schemas -- fintether-protocol/artifacts
       - run: test -f fintether-protocol/artifacts/schemas.json
 
@@ -417,7 +421,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - name: assert default compose has no FINTETHER_COMPOSE_E2E
         run: chmod +x scripts/check-compose-default.sh && ./scripts/check-compose-default.sh
       - name: docker compose up --abort-on-container-exit e2e
@@ -432,8 +436,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # stable
       - name: deps (finsafe + finclaw)
         run: |
           sudo apt-get update && sudo apt-get install -y zstd bubblewrap jq curl openssl
@@ -472,8 +476,12 @@ jobs:
       - name: Validate required outcomes for this pull request
         shell: bash
         env:
+          CHANGES_RESULT: ${{ needs.changes.result }}
           FULL_CI: ${{ needs.changes.outputs.full_ci }}
           RUST: ${{ needs.changes.outputs.rust }}
+          PACKAGING: ${{ needs.changes.outputs.packaging }}
+          HEAVY_E2E: ${{ needs.changes.outputs.heavy_e2e }}
+          PROTOCOL: ${{ needs.changes.outputs.protocol }}
           DRAFT: ${{ github.event.pull_request.draft }}
           QUICK: ${{ needs.fmt-clippy-quick.result }}
           UBUNTU: ${{ needs.fmt-clippy-test.result }}
@@ -485,22 +493,83 @@ jobs:
           PACK_SMOKE: ${{ needs.packaging-only-smoke.result }}
         run: |
           set -euo pipefail
-          fail() { echo "$1"; exit 1; }
+          fail() { echo "PR CI complete: $1" >&2; exit 1; }
+
+          [[ "${CHANGES_RESULT}" == "success" ]] \
+            || fail "detect changed paths result was '${CHANGES_RESULT}'"
+
+          [[ -n "${FULL_CI}" ]] || fail "full_ci output is empty or unset"
+          [[ "${FULL_CI}" == "true" || "${FULL_CI}" == "false" ]] \
+            || fail "full_ci output invalid: '${FULL_CI}'"
+
+          require_success() {
+            local title="$1" result="$2"
+            [[ "${result}" == "success" ]] \
+              || fail "${title} required success, got '${result}'"
+          }
 
           for label in QUICK UBUNTU MACOS WINDOWS SCHEMAS COMPOSE REMOTE PACK_SMOKE; do
             result="${!label}"
-            if [[ "$result" == "failure" || "$result" == "cancelled" ]]; then
-              fail "Job result for ${label} was ${result}"
+            if [[ "${result}" == "failure" || "${result}" == "cancelled" ]]; then
+              fail "${label} result was '${result}'"
             fi
           done
 
-          if [[ "$RUST" == "true" && "$DRAFT" == "true" ]]; then
-            [[ "$QUICK" == "success" ]] \
-              || fail "Draft PR quick path (fmt + scoped clippy) did not succeed."
+          if [[ "${FULL_CI}" == "false" ]]; then
+            if [[ "${RUST}" == "true" ]]; then
+              require_success "fmt, clippy (draft quick)" "${QUICK}"
+              for label in UBUNTU MACOS WINDOWS SCHEMAS COMPOSE REMOTE; do
+                result="${!label}"
+                [[ "${result}" == "skipped" ]] \
+                  || fail "on draft with Rust changes, ${label} must be skipped (got ${result})"
+              done
+            else
+              [[ "${QUICK}" == "skipped" ]] \
+                || fail "quick job must not run without Rust path changes (got ${QUICK})"
+            fi
+            if [[ "${PACKAGING}" == "true" && "${RUST}" != "true" ]]; then
+              require_success "packaging scripts (PR smoke)" "${PACK_SMOKE}"
+            fi
+            echo "Draft PR: green here means fmt plus scoped clippy only (no tests or OS matrix)."
+            exit 0
           fi
 
-          if [[ "$FULL_CI" == "true" ]]; then
-            echo "Full CI path: tests, e2e, and OS matrix completed or were not required for this diff."
+          [[ "${DRAFT}" != "true" ]] || fail "full_ci is true but pull_request.draft is still true"
+          [[ "${QUICK}" == "skipped" ]] \
+            || fail "quick job must not run on the full path (got ${QUICK})"
+
+          if [[ "${RUST}" == "true" ]]; then
+            require_success "fmt, clippy, test (ubuntu)" "${UBUNTU}"
+            require_success "fmt, clippy, test (macOS)" "${MACOS}"
+            require_success "fmt, clippy, test (Windows)" "${WINDOWS}"
           else
-            echo "Draft PR: only fmt and scoped clippy ran; mark ready for review to execute the full suite."
+            for label in UBUNTU MACOS WINDOWS; do
+              result="${!label}"
+              [[ "${result}" == "skipped" ]] \
+                || fail "without Rust path changes, ${label} must be skipped (got ${result})"
+            done
           fi
+
+          if [[ "${PROTOCOL}" == "true" ]]; then
+            require_success "export-schemas" "${SCHEMAS}"
+          else
+            [[ "${SCHEMAS}" == "skipped" ]] \
+              || fail "export-schemas must be skipped without protocol changes (got ${SCHEMAS})"
+          fi
+
+          if [[ "${HEAVY_E2E}" == "true" ]]; then
+            require_success "docker-compose e2e" "${COMPOSE}"
+            require_success "remote-control FinClaw + FinSafe e2e" "${REMOTE}"
+          else
+            for label in COMPOSE REMOTE; do
+              result="${!label}"
+              [[ "${result}" == "skipped" ]] \
+                || fail "without heavy_e2e path changes, ${label} must be skipped (got ${result})"
+            done
+          fi
+
+          if [[ "${PACKAGING}" == "true" && "${RUST}" != "true" ]]; then
+            require_success "packaging scripts (PR smoke)" "${PACK_SMOKE}"
+          fi
+
+          echo "Full CI path: all applicable jobs succeeded."
