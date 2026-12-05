@@ -30,7 +30,6 @@ mod reloading_policy;
 mod root_ids;
 mod runtime_cli;
 mod safe_fs;
-mod workspace_root_label;
 
 use approval_modes::TtyApproval;
 use execution_backend::{BackendPaths, ExecutionBackendKind, FinsafeOptions};

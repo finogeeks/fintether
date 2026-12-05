@@ -205,13 +205,6 @@
             "description": "Stable directory identity for the read root (for example `unix-devino:…`).",
             "type": "string"
           },
-          "read_root_label": {
-            "description": "MCP-safe display label from the device (for example `home` or a directory name).",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "write_root": {
             "type": [
               "string",
@@ -219,12 +212,6 @@
             ]
           },
           "write_root_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "write_root_label": {
             "type": [
               "string",
               "null"
@@ -551,13 +538,6 @@
             "description": "Stable directory identity for the read root (for example `unix-devino:…`).",
             "type": "string"
           },
-          "read_root_label": {
-            "description": "MCP-safe display label from the device (for example `home` or a directory name).",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "write_root": {
             "type": [
               "string",
@@ -565,12 +545,6 @@
             ]
           },
           "write_root_id": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "write_root_label": {
             "type": [
               "string",
               "null"

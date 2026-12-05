@@ -43,17 +43,43 @@ impl RootIdStore {
 
     fn save(&self) -> std::io::Result<()> {
         let text = serde_json::to_string(&self.map).map_err(std::io::Error::other)?;
-        let mut opts = OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            opts.mode(0o600);
+        let parent = self
+            .path
+            .parent()
+            .ok_or_else(|| std::io::Error::other("root id store has no parent directory"))?;
+        fs::create_dir_all(parent)?;
+        let tmp = parent.join(format!("{MAP_FILE}.new"));
+        if tmp.exists() {
+            fs::remove_file(&tmp)?;
         }
-        let mut file = opts.open(&self.path)?;
-        file.write_all(text.as_bytes())?;
-        file.sync_all()
+        {
+            let mut opts = OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::OpenOptionsExt;
+                opts.mode(0o600);
+            }
+            let mut file = opts.open(&tmp)?;
+            file.write_all(text.as_bytes())?;
+            file.sync_all()?;
+        }
+        fs::rename(&tmp, &self.path)?;
+        sync_parent_dir(parent)
     }
+}
+
+fn sync_parent_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let d = OpenOptions::new().read(true).open(dir)?;
+        d.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+    }
+    Ok(())
 }
 
 #[cfg(test)]

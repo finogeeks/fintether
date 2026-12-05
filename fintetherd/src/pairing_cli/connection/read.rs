@@ -36,7 +36,7 @@ fn directory_root_id(
     }
     store
         .id_for(root.path())
-        .unwrap_or_else(|_| format!("local-root:unavailable"))
+        .unwrap_or_else(|_| "local-root:unavailable".into())
 }
 
 // Result data only, scoped to one authenticated connection. Never execution authority.
@@ -463,29 +463,22 @@ impl Reader {
     pub(super) fn workspace_roots_for_hello(&mut self) -> fintether_protocol::DeviceWorkspaceRoots {
         let read_root = self.provider.read_root.path().display().to_string();
         let read_root_id = directory_root_id(&self.provider.read_root, &mut self.root_ids);
-        let read_root_label =
-            crate::workspace_root_label::workspace_root_label(self.provider.read_root.path());
-        let (write_root, write_root_id, write_root_label) = if self.write_enabled {
+        let (write_root, write_root_id) = if self.write_enabled {
             (
                 Some(self.provider.sandbox_root.path().display().to_string()),
                 Some(directory_root_id(
                     &self.provider.sandbox_root,
                     &mut self.root_ids,
                 )),
-                Some(crate::workspace_root_label::workspace_root_label(
-                    self.provider.sandbox_root.path(),
-                )),
             )
         } else {
-            (None, None, None)
+            (None, None)
         };
         fintether_protocol::DeviceWorkspaceRoots {
             read_root,
             read_root_id,
-            read_root_label: Some(read_root_label),
             write_root,
             write_root_id,
-            write_root_label,
         }
     }
 

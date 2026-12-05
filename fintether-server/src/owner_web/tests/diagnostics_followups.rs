@@ -171,10 +171,8 @@ async fn list_devices_prelude_is_advisory_and_stub_preserves_hash_and_stale_writ
         fintether_protocol::DeviceWorkspaceRoots {
             read_root: "/fixture/read".into(),
             read_root_id: "unix-devino:1:2".into(),
-            read_root_label: Some("read".into()),
             write_root: Some("/fixture/write".into()),
             write_root_id: Some("unix-devino:1:3".into()),
-            write_root_label: Some("write".into()),
         },
     );
     let (tx, mut rx) = tokio::sync::mpsc::channel(4);

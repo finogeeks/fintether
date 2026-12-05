@@ -870,10 +870,11 @@ mod tests {
     }
 
     #[test]
-    fn normalize_windows_drive_and_unc_are_not_absolute_on_unix() {
-        // On Unix these are plain filename components, not rooted paths.
+    fn normalize_windows_drive_and_unc_on_unix() {
+        // Drive letter paths are plain filename components on Unix; leading `\\` is rejected.
         assert!(normalize_relative(r"C:\secret.txt").is_ok());
-        assert!(normalize_relative(r"\\server\share\file").is_ok());
+        let err = normalize_relative(r"\\server\share\file").unwrap_err();
+        assert!(err.to_string().contains("invalid path"));
     }
 
     #[cfg(windows)]

@@ -127,14 +127,6 @@ mod root_ids;
 )]
 #[path = "../../fintetherd/src/safe_fs.rs"]
 mod safe_fs;
-#[cfg(all(test, unix))]
-#[allow(
-    dead_code,
-    unused_imports,
-    reason = "daemon entry points are absent here"
-)]
-#[path = "../../fintetherd/src/workspace_root_label.rs"]
-mod workspace_root_label;
 
 #[cfg(all(test, unix))]
 #[path = "../../fintetherd/src/environment_service/mod.rs"]

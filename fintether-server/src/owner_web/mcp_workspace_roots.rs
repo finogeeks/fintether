@@ -1,7 +1,9 @@
 //! MCP-facing workspace root identity: stable ids and short labels only.
 //!
 //! Absolute host paths stay in `DeviceWorkspaceRoots` for owner UI and device
-//! sessions; MCP clients receive `McpWorkspaceRoots` instead.
+//! sessions; MCP clients receive `McpWorkspaceRoots` instead. Labels are derived
+//! on the gateway from host paths only — device-supplied labels need protocol
+//! version negotiation before they can be added to Hello.
 use fintether_protocol::DeviceWorkspaceRoots;
 use serde::Serialize;
 use serde_json::Value;
@@ -21,7 +23,7 @@ pub(crate) struct McpWorkspaceRoots {
 fn sanitize_root_label(label: &str) -> String {
     let clean: String = label
         .chars()
-        .filter(|c| !c.is_control())
+        .filter(|c| !c.is_control() && *c != '/' && *c != '\\')
         .take(MAX_LABEL_LEN)
         .collect();
     if clean.is_empty() {
@@ -48,9 +50,10 @@ pub(crate) fn is_home_directory_path(path: &str) -> bool {
 }
 
 fn home_unix_exact(s: &str) -> bool {
-    let rest = if let Some(tail) = s.strip_prefix("/home/") {
+    let lower = s.to_ascii_lowercase();
+    let rest = if let Some(tail) = lower.strip_prefix("/home/") {
         tail
-    } else if let Some(tail) = s.strip_prefix("/Users/") {
+    } else if let Some(tail) = lower.strip_prefix("/users/") {
         tail
     } else {
         return false;
@@ -61,10 +64,8 @@ fn home_unix_exact(s: &str) -> bool {
 
 fn home_windows_tail(s: &str) -> bool {
     let s = s.trim_start_matches('/');
-    if let Some(rest) = s
-        .strip_prefix("Users/")
-        .or_else(|| s.strip_prefix("users/"))
-    {
+    let lower = s.to_ascii_lowercase();
+    if let Some(rest) = lower.strip_prefix("users/") {
         let user = rest.trim_end_matches('/');
         return !user.is_empty() && !user.contains('/');
     }
@@ -85,29 +86,20 @@ pub(crate) fn root_label_from_host_path(path: &str) -> String {
     sanitize_root_label(component)
 }
 
-fn label_from_device_or_path(device_label: Option<String>, host_path: &str) -> String {
-    device_label
-        .map(|l| sanitize_root_label(&l))
-        .unwrap_or_else(|| root_label_from_host_path(host_path))
-}
-
 pub(crate) fn mcp_workspace_roots_for_grant(
     roots: DeviceWorkspaceRoots,
     grant_includes_fs_write: bool,
 ) -> McpWorkspaceRoots {
     McpWorkspaceRoots {
         read_root_id: roots.read_root_id,
-        read_root_label: label_from_device_or_path(roots.read_root_label, &roots.read_root),
+        read_root_label: root_label_from_host_path(&roots.read_root),
         write_root_id: if grant_includes_fs_write {
             roots.write_root_id
         } else {
             None
         },
         write_root_label: if grant_includes_fs_write {
-            roots
-                .write_root
-                .as_deref()
-                .map(|p| label_from_device_or_path(roots.write_root_label.clone(), p))
+            roots.write_root.as_deref().map(root_label_from_host_path)
         } else {
             None
         },
@@ -128,11 +120,12 @@ mod tests {
             "/home/alice",
             "/home/alice/",
             "/Users/alice",
-            "/Users/alice/",
+            "/users/alice",
+            "/USERS/alice/",
             r"C:\Users\alice",
-            r"C:\Users\alice\",
+            r"c:\users\alice\",
             r"\\?\C:\Users\alice",
-            r"\\?\C:\Users\alice\",
+            r"\\?\c:\users\alice\",
         ] {
             assert_eq!(root_label_from_host_path(path), "home", "path {path}");
         }
@@ -152,14 +145,18 @@ mod tests {
     }
 
     #[test]
+    fn sanitize_empty_final_component_falls_back_to_root() {
+        assert_eq!(root_label_from_host_path("/only/\u{1}\u{7}"), "root");
+        assert_eq!(sanitize_root_label("\u{1}\u{7}/\\"), "root");
+    }
+
+    #[test]
     fn read_only_grant_omits_write_fields() {
         let internal = DeviceWorkspaceRoots {
             read_root: "/secret/abs/read".into(),
             read_root_id: "id-read".into(),
-            read_root_label: None,
             write_root: Some("/secret/abs/write".into()),
             write_root_id: Some("id-write".into()),
-            write_root_label: None,
         };
         let mcp = mcp_workspace_roots_for_grant(internal, false);
         assert_eq!(mcp.read_root_label, "read");
@@ -169,21 +166,5 @@ mod tests {
         assert!(v.get("write_root").is_none());
         assert!(v.get("write_root_id").is_none());
         assert!(v.get("read_root").is_none());
-    }
-
-    #[test]
-    fn prefers_device_supplied_label() {
-        let internal = DeviceWorkspaceRoots {
-            read_root: "/home/alice".into(),
-            read_root_id: "id".into(),
-            read_root_label: Some("home".into()),
-            write_root: None,
-            write_root_id: None,
-            write_root_label: None,
-        };
-        assert_eq!(
-            mcp_workspace_roots_for_grant(internal, false).read_root_label,
-            "home"
-        );
     }
 }

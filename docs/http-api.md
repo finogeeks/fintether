@@ -659,8 +659,11 @@ extra field in `tools/call` params is `-32602 invalid_tool_arguments`, and in
   connected session), and `data_provenance` (notes that tool bytes may reach the
   agent model). MCP-facing `workspace_roots` and `target.workspace_roots` expose
   only `read_root_id` / `read_root_label` and, when the grant includes `fs_write`,
-  `write_root_id` / `write_root_label` (stable ids and short labels — not
-  absolute host paths in those fields). Read-only grants omit all write-root fields.
+  `write_root_id` / `write_root_label` (stable ids and short labels derived on
+  the gateway from the device’s configured roots — not absolute host paths in
+  those fields). Read-only grants omit all write-root fields. No special gateway
+  or device upgrade order is required for labels: Hello still carries the same
+  `workspace_roots` fields as older releases.
   Tool stdout/stderr, environment-preparation logs, and file bodies may still
   contain paths as operational data. File tool `args.path` values are relative
   to the granted read or write root. Absolute host paths appear only on

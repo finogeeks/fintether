@@ -29,10 +29,8 @@ fn fixture_workspace_roots() -> DeviceWorkspaceRoots {
     DeviceWorkspaceRoots {
         read_root: SECRET_READ_ABS.into(),
         read_root_id: "unix-devino:1:2".into(),
-        read_root_label: Some("read".into()),
         write_root: Some(SECRET_WRITE_ABS.into()),
         write_root_id: Some("unix-devino:1:3".into()),
-        write_root_label: Some("write".into()),
     }
 }
 
