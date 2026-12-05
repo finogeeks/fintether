@@ -102,8 +102,111 @@ impl DiagnosticReport {
     }
 
     pub fn to_support_export(&self) -> serde_json::Value {
-        redact_json(&serde_json::to_value(self).expect("report serializes"))
+        let mut export = self.clone();
+        for check in &mut export.checks {
+            check.summary = summary_for_export(&check.code, check.status, &check.summary);
+        }
+        redact_json(&serde_json::to_value(export).expect("report serializes"))
     }
+}
+
+/// Support-export summaries: stable templates on failure, path/host placeholders otherwise.
+pub fn summary_for_export(code: &str, status: CheckStatus, raw: &str) -> String {
+    if status == CheckStatus::Fail {
+        if let Some(text) = failure_summary_template(code, raw) {
+            return text.into();
+        }
+    }
+    redact_paths_and_hosts(raw)
+}
+
+fn failure_summary_template(code: &str, raw: &str) -> Option<&'static str> {
+    match code {
+        "device_not_paired" => Some("Device data directory or pairing.json is missing."),
+        "pairing_unreadable" => Some("pairing.json is not a valid FinTether pairing record."),
+        "pairing_origin_mismatch" => {
+            Some("Requested origin does not match the paired gateway origin.")
+        }
+        "client_transport_misconfigured" => Some(
+            "Owner origin must be https:// or wss:// with no path, query, userinfo, or fragment.",
+        ),
+        "gateway_unreachable" => Some("Could not reach the gateway protected-resource metadata."),
+        "gateway_tls_failed" => Some("TLS handshake or certificate verification failed."),
+        "owner_not_provisioned" => Some("Gateway is refusing work because no owner exists yet."),
+        "device_connect_not_running" => {
+            Some("Connect log is missing or does not show an owner-authenticated session.")
+        }
+        "gateway_metadata_invalid" if raw.starts_with("Metadata HTTP") => None,
+        "gateway_metadata_invalid" => {
+            Some("Gateway metadata did not advertise a valid MCP resource.")
+        }
+        _ => None,
+    }
+}
+
+const PATH_PLACEHOLDER: &str = "<path>";
+const HOST_PLACEHOLDER: &str = "<host>";
+
+/// Replace absolute filesystem paths and URL hosts before support export.
+pub fn redact_paths_and_hosts(input: &str) -> String {
+    let mut out = input.to_string();
+    for m in url_host_re().find_iter(input) {
+        let full = m.as_str();
+        if let Some(rest) = full.split("://").nth(1) {
+            let host_end = rest
+                .find(|c: char| ['/', '?', '#'].contains(&c))
+                .unwrap_or(rest.len());
+            let host = &rest[..host_end];
+            if !host.is_empty() && host != HOST_PLACEHOLDER {
+                out = out.replace(host, HOST_PLACEHOLDER);
+            }
+        }
+    }
+    for p in unix_path_re()
+        .find_iter(input)
+        .map(|m| m.as_str().to_string())
+        .collect::<Vec<_>>()
+    {
+        if p.len() > 1 {
+            out = out.replace(&p, PATH_PLACEHOLDER);
+        }
+    }
+    for p in windows_path_re()
+        .find_iter(&out)
+        .map(|m| m.as_str().to_string())
+        .collect::<Vec<_>>()
+    {
+        out = out.replace(&p, PATH_PLACEHOLDER);
+    }
+    if let Some(home) = dirs_home_re().find(&out) {
+        out = out.replace(home.as_str(), PATH_PLACEHOLDER);
+    }
+    out
+}
+
+fn url_host_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(r"https?://[^\s\x22\x27]+|wss?://[^\s\x22\x27]+")
+            .expect("url host pattern")
+    })
+}
+
+fn unix_path_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"/(?:[\w.@+-]+/)+[\w.@+-]*").expect("unix path pattern"))
+}
+
+fn windows_path_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(r"[A-Za-z]:\\(?:[^\\\s]+\\)*[^\\\s]+").expect("windows path pattern")
+    })
+}
+
+fn dirs_home_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"~(?:/[\w.@+-]+)+").expect("home path pattern"))
 }
 
 pub fn overall_from_checks(checks: &[DiagnosticCheck]) -> OverallStatus {
@@ -339,6 +442,54 @@ mod tests {
             DiagnosticCheck::fail("device_session", "device_session_offline", "down"),
         ];
         assert_eq!(overall_from_checks(&checks), OverallStatus::Failed);
+    }
+
+    #[test]
+    fn export_failure_summaries_drop_raw_transport_errors() {
+        let check = DiagnosticCheck::fail(
+            "reachability",
+            "gateway_unreachable",
+            "dns error: failed to lookup address information: No address associated with hostname",
+        );
+        let summary = summary_for_export(&check.code, check.status, &check.summary);
+        assert_eq!(
+            summary,
+            "Could not reach the gateway protected-resource metadata."
+        );
+        assert!(!summary.contains("hostname"));
+    }
+
+    #[test]
+    fn export_redacts_home_paths_and_gateway_hosts() {
+        let raw = "Device dev-1 is paired to https://owner.lab.example:8788.";
+        let sanitized = redact_paths_and_hosts(raw);
+        assert!(!sanitized.contains("owner.lab.example"));
+        assert!(sanitized.contains(HOST_PLACEHOLDER));
+        let pathy = "Connect log missing: /home/alice/fintetherd-data/connect.log";
+        let paths = redact_paths_and_hosts(pathy);
+        assert!(!paths.contains("/home/alice"));
+        assert!(paths.contains(PATH_PLACEHOLDER));
+    }
+
+    #[test]
+    fn to_support_export_applies_summary_templates() {
+        let report = DiagnosticReport::new(
+            ComponentInfo {
+                name: "fintetherd".into(),
+                version: "0".into(),
+                build_id: None,
+            },
+            0,
+            vec![DiagnosticCheck::fail(
+                "device_local",
+                "device_not_paired",
+                "Data directory does not exist: /home/user/secret-dir",
+            )],
+        );
+        let export = report.to_support_export();
+        let summary = export["checks"][0]["summary"].as_str().unwrap();
+        assert_eq!(summary, "Device data directory or pairing.json is missing.");
+        assert!(!summary.contains("/home"));
     }
 
     #[test]

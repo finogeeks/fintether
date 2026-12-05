@@ -18,7 +18,7 @@ fintetherd diagnose --data-dir "$FINTETHER_DATA_DIR" \
 | `--data-dir` | Paired state directory (default `./fintetherd-data`) |
 | `--origin` | Override owner origin; must match paired origin unless diagnosing mismatch |
 | `--connect-log` | Log file that should contain `Owner-authenticated WSS connected` |
-| `--export` | Write redacted `diagnostics-export.json` under the data directory |
+| `--export` | Write redacted `diagnostics-export.json` under the data directory (Unix: file mode `0600`) |
 | `--json` | Print redacted JSON only |
 
 Re-run after each fix. A successful enrollment check does **not** require pairing again.
@@ -81,7 +81,9 @@ A signed-in owner can open `/owner/diagnostics`. The page lists session checks f
 
 ## Support export
 
-`--export` and API responses use schema `fintether.connection_diagnostics.v1` with a `correlation_id`. Human-readable `diagnose` stdout applies the same string redaction to check summaries and remediation lines.
+`--export` and API responses use schema `fintether.connection_diagnostics.v1` with a `correlation_id`. On Unix, `diagnostics-export.json` is created with mode `0600` (owner read/write only). Human-readable `diagnose` stdout applies string redaction to check summaries and remediation lines.
+
+Support-export check `summary` values use stable templates for documented failure codes (no raw HTTP/TLS error chains). Remaining free text is scrubbed for credentials, then absolute paths are replaced with `<path>` and URL hosts with `<host>`.
 
 Redaction covers:
 

@@ -73,6 +73,14 @@ fn redacts_json_sensitive_key_variants() {
 }
 
 #[test]
+fn redacts_base64url_secret_in_export_string() {
+    let secret = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789ab";
+    let out = redact_string(&format!("log had token {secret} trailing"));
+    assert!(!out.contains(secret));
+    assert!(out.contains(REDACTED));
+}
+
+#[test]
 fn leaves_ordinary_diagnostic_text_untouched() {
     let plain = "gateway_unreachable: DNS lookup failed for owner.example.com (no secrets).";
     assert_eq!(redact_string(plain), plain);
