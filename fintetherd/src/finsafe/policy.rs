@@ -349,6 +349,31 @@ fn shell_policy(
     }
 }
 
+/// FinShield wrapper for frozen environment recipe commands (offline pip/npm, probes).
+pub fn policy_for_environment_prep(
+    roots: &PolicyRoots,
+    program: &str,
+    timeout_secs: u64,
+) -> WrapperPolicyFile {
+    let mut read_only = roots.host_read_paths();
+    read_only.push(finsafe_policy_path(&roots.read_root));
+    read_only.extend(finsafe_allow_program_paths(program));
+    let read_write = vec![finsafe_policy_path(&roots.sandbox_root)];
+    let mut policy = shell_policy(
+        roots,
+        "short-lived",
+        "none",
+        read_only,
+        read_write,
+        Some(timeout_secs.saturating_mul(1000)),
+        Some(StdioPolicy {
+            mode: finsafe_stdio_capture_mode(),
+        }),
+    );
+    policy.filesystem.deny_read_paths = deny_read_paths_under_writable(roots);
+    policy
+}
+
 /// FinShield wrapper for an owner-authorized workspace task step (short-lived, RW sandbox).
 pub fn policy_for_workspace_task(
     roots: &PolicyRoots,

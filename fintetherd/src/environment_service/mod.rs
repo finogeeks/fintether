@@ -29,9 +29,8 @@ pub const GUARDED_MODE_UNSUPPORTED: &str =
 pub const ISOLATION_MODE_UNKNOWN: &str =
     "unknown workspace isolation mode; refusing without account-permission fallback";
 pub const ISOLATION_BANNER: &str = "Workspace execution: os_account_permissions (programs run as the daemon OS account; not an OS sandbox; guarded mode finsafe unsupported)";
-/// Enable `isolation_mode: "finsafe"` in environment policy (task runs only; preparation refused).
+/// Enable `isolation_mode: "finsafe"` in environment policy (dev-only guarded workspace runs).
 pub const WORKSPACE_FINSAFE_DEV_ENV: &str = "FINTETHER_WORKSPACE_FINSAFE_DEV";
-pub const GUARDED_PREP_UNSUPPORTED: &str = "workspace_finsafe_preparation_not_implemented";
 pub const GUARDED_REQUIRES_INVOKER: &str =
     "workspace isolation mode finsafe requires finsafe execution backend and FinSafe CLI";
 
@@ -259,6 +258,33 @@ impl Service {
         }
     }
 
+    pub(super) fn prep_snapshot_roots(&self, root: &Path) -> crate::finsafe::PolicyRoots {
+        crate::finsafe::PolicyRoots {
+            read_root: root.to_path_buf(),
+            sandbox_root: root.to_path_buf(),
+            data_dir: self.0.root.clone(),
+            policy_dir: self.0.root.join("finsafe-policies"),
+        }
+    }
+
+    pub(super) fn run_command_context_for_snapshot(
+        &self,
+        root: &Path,
+        for_workspace_task: bool,
+    ) -> crate::declared_tools::process::RunCommandContext {
+        let policy_roots = self.prep_snapshot_roots(root);
+        if self.guarded_workspace_runs() {
+            crate::declared_tools::process::RunCommandContext {
+                finsafe: self.0.finsafe.clone(),
+                policy_roots,
+                finsafe_workspace_task: for_workspace_task,
+                finsafe_environment_prep: !for_workspace_task,
+            }
+        } else {
+            crate::declared_tools::process::RunCommandContext::builtin(policy_roots)
+        }
+    }
+
     pub fn isolation_report(&self) -> Value {
         if self.guarded_workspace_runs() {
             json!({
@@ -269,9 +295,12 @@ impl Service {
                 "owner_acknowledged": true,
                 "supported_modes": [ACCOUNT_PERMISSIONS_MODE, GUARDED_MODE],
                 "unsupported_modes": [],
-                "dev_limitations": ["environment_preparation_not_finsafe_wrapped"],
+                "dev_limitations": [
+                    "runtime_manager_download_and_extract_not_finsafe_wrapped",
+                    "recipe_https_package_fetch_not_finsafe_wrapped"
+                ],
                 "workspace_task_execution_backend": "finsafe",
-                "preparation_execution_backend": "refused",
+                "preparation_execution_backend": "finsafe_for_recipe_commands_only",
             })
         } else {
             isolation_report_account_default()
@@ -280,7 +309,7 @@ impl Service {
 
     pub fn connect_isolation_banner(&self) -> &'static str {
         if self.guarded_workspace_runs() {
-            "Workspace execution (DEV): workspace task runs use FinShield (finsafe); environment preparation is refused; not production-ready"
+            "Workspace execution (DEV): recipe commands and task runs use FinShield; runtime/package HTTPS fetch still in-process; not production-ready"
         } else {
             ISOLATION_BANNER
         }
@@ -577,11 +606,6 @@ impl Service {
                 plan_digest,
                 idempotency_key,
             } => {
-                ensure!(
-                    !self.guarded_workspace_runs(),
-                    "{}",
-                    GUARDED_PREP_UNSUPPORTED
-                );
                 // Serialize the plan read and job creation with plan reclamation.
                 let _records = self.0.records.lock();
                 let saved: SavedPlan = read_json(&self.0.root.join("plans").join(plan_id))
@@ -1581,7 +1605,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn guarded_dev_prepare_is_refused_with_stub_invoker() {
+    async fn guarded_dev_prepare_admits_with_stub_invoker() {
         let t = tempfile::tempdir().unwrap();
         let path = t.path().join("policy.json");
         write_policy(
@@ -1601,7 +1625,7 @@ mod tests {
         assert!(s.guarded_workspace_runs());
         assert_eq!(
             s.isolation_report()["preparation_execution_backend"],
-            "refused"
+            "finsafe_for_recipe_commands_only"
         );
         let w = value(
             &s,
@@ -1624,10 +1648,8 @@ mod tests {
                 idempotency_key: uuid::Uuid::new_v4().to_string(),
             },
         ));
-        assert_eq!(
-            prepare.error_code.as_deref(),
-            Some(GUARDED_PREP_UNSUPPORTED)
-        );
+        assert!(prepare.error_code.is_none(), "{:?}", prepare.error_code);
+        assert_eq!(prepare.value.as_ref().unwrap()["state"], "running");
     }
 
     #[tokio::test]

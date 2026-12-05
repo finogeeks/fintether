@@ -11,8 +11,8 @@ use super::config::ToolDecl;
 #[cfg(windows)]
 use super::windows_job::ProcessJob;
 use crate::finsafe::{
-    exec_meta_finsafe, policy_for_declared_tool, policy_for_workspace_task, FinSafeInvoker,
-    FinSafeRunRequest, PolicyRoots,
+    exec_meta_finsafe, policy_for_declared_tool, policy_for_environment_prep,
+    policy_for_workspace_task, FinSafeInvoker, FinSafeRunRequest, PolicyRoots,
 };
 
 #[derive(Clone)]
@@ -21,6 +21,8 @@ pub struct RunCommandContext {
     pub policy_roots: PolicyRoots,
     /// Use [`policy_for_workspace_task`] instead of declared-tool policy when wrapping via FinSafe.
     pub finsafe_workspace_task: bool,
+    /// Use [`policy_for_environment_prep`] for frozen recipe install/probe commands.
+    pub finsafe_environment_prep: bool,
 }
 
 impl RunCommandContext {
@@ -29,6 +31,7 @@ impl RunCommandContext {
             finsafe: None,
             policy_roots: roots,
             finsafe_workspace_task: false,
+            finsafe_environment_prep: false,
         }
     }
 }
@@ -159,6 +162,7 @@ pub async fn run_command_tool(
             started,
             resolved_command,
             ctx.finsafe_workspace_task,
+            ctx.finsafe_environment_prep,
         )
         .await;
     }
@@ -362,9 +366,12 @@ async fn run_via_finsafe(
     started: Instant,
     _resolved_command: String,
     workspace_task: bool,
+    environment_prep: bool,
 ) -> anyhow::Result<ExecResult> {
     let policy = if workspace_task {
         policy_for_workspace_task(roots, &decl.command, decl.timeout_secs)
+    } else if environment_prep {
+        policy_for_environment_prep(roots, &decl.command, decl.timeout_secs)
     } else {
         policy_for_declared_tool(roots, decl, decl.long_running)
     };
