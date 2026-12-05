@@ -1,4 +1,7 @@
 //! Live device directory identity and file-result provenance for MCP clients.
+use super::mcp_workspace_roots::{
+    mcp_workspace_roots_for_grant, mcp_workspace_roots_json, McpWorkspaceRoots,
+};
 use super::OwnerApp;
 use crate::pairing_store::PairedDevice;
 use fintether_protocol::{DeviceWorkspaceRoots, Principal};
@@ -20,34 +23,18 @@ fn live_grant_scopes(app: &OwnerApp, owner: &Principal, grant_id: &str) -> Vec<S
         .unwrap_or_default()
 }
 
-fn workspace_roots_for_grant(
-    roots: DeviceWorkspaceRoots,
-    scopes: &[String],
-) -> DeviceWorkspaceRoots {
-    if grant_includes_fs_write(scopes) {
-        roots
-    } else {
-        DeviceWorkspaceRoots {
-            read_root: roots.read_root,
-            read_root_id: roots.read_root_id,
-            write_root: None,
-            write_root_id: None,
-        }
-    }
-}
-
-fn live_workspace_roots(
+fn live_mcp_workspace_roots(
     app: &OwnerApp,
     device_id: &str,
     owner: &Principal,
     grant_id: &str,
-) -> Option<DeviceWorkspaceRoots> {
+) -> Option<McpWorkspaceRoots> {
     let scopes = live_grant_scopes(app, owner, grant_id);
     app.live_device_context
         .lock()
         .get(device_id)
         .cloned()
-        .map(|r| workspace_roots_for_grant(r, &scopes))
+        .map(|r| mcp_workspace_roots_for_grant(r, grant_includes_fs_write(&scopes)))
 }
 
 pub(crate) fn enrich_list_device(
@@ -57,7 +44,8 @@ pub(crate) fn enrich_list_device(
     grant_id: &str,
 ) -> Value {
     let online = app.live_devices.lock().contains(&device.device_id);
-    let workspace_roots = live_workspace_roots(app, &device.device_id, owner, grant_id);
+    let workspace_roots = live_mcp_workspace_roots(app, &device.device_id, owner, grant_id)
+        .map(mcp_workspace_roots_json);
     json!({
         "device_id": device.device_id,
         "display_name": device.display_name,
@@ -75,7 +63,7 @@ pub(crate) fn enrich_list_device(
             "enforcement": "advisory",
             "device_id": device.device_id,
             "display_name": device.display_name,
-            "workspace_roots": workspace_roots,
+            "workspace_roots": workspace_roots.clone(),
         },
     })
 }
@@ -99,7 +87,8 @@ pub(crate) fn enrich_async_delivery(
         return body;
     }
     let workspace_id = body.get("workspace_id").cloned();
-    let roots = live_workspace_roots(app, &device.device_id, owner, grant_id);
+    let roots = live_mcp_workspace_roots(app, &device.device_id, owner, grant_id)
+        .map(mcp_workspace_roots_json);
     let Some(obj) = body.as_object_mut() else {
         return body;
     };
@@ -159,7 +148,8 @@ fn target_block(
     owner: &Principal,
     grant_id: &str,
 ) -> Option<Value> {
-    let roots = live_workspace_roots(app, &device.device_id, owner, grant_id)?;
+    let roots = live_mcp_workspace_roots(app, &device.device_id, owner, grant_id)
+        .map(mcp_workspace_roots_json)?;
     Some(json!({
         "device_id": device.device_id,
         "display_name": device.display_name,

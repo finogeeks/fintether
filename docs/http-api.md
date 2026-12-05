@@ -657,9 +657,13 @@ extra field in `tools/call` params is `-32602 invalid_tool_arguments`, and in
   `content_sha256` (content-version guarantee), `mtime_unix_ms` (metadata
   only), `target` (device id, display name, live workspace roots from the
   connected session), and `data_provenance` (notes that tool bytes may reach the
-  agent model). Live `workspace_roots` and `target.workspace_roots` include
-  `write_root` and `write_root_id` only when the active OAuth grant includes
-  `fs_write`; read-only grants expose read roots only. `list_devices` includes
+  agent model). MCP-facing `workspace_roots` and `target.workspace_roots` expose
+  `read_root_id` / `read_root_label` and, when the grant includes `fs_write`,
+  `write_root_id` / `write_root_label` (short final-path-component labels — not
+  absolute host paths). Read-only grants omit all write-root fields. File tool
+  `args.path` values are relative to the granted read or write root. Absolute
+  host paths appear only on owner-authenticated UI surfaces (for example OAuth
+  consent device options while a device is connected). `list_devices` includes
   `workspace_roots` while the device WSS is up. Wrong or offline `device_id`
   values return `grant_denied` or
   `device_unavailable`; the gateway does not switch devices.
