@@ -183,4 +183,4 @@ Cancellation and timeout send `SIGKILL` to the FinShield process group (Windows:
 
 Credential reach is only what the wrapper policy denies. Probes in `guarded_boundary` use `finsafe_fake`, which enforces deny globs and is not an OS sandbox. Real FinShield on Linux and macOS is still the production boundary; Windows guarded execution is unverified and refused at startup.
 
-Per-step reporting: preparation `verification.subprocess_execution` and workspace `steps` include `finsafe_wrapped` and the `__fintether_exec` object (`execution_backend: "finsafe"` only when FinShield spawned the step).
+Per-step reporting: preparation `verification.subprocess_execution` and workspace `steps` include `finsafe_wrapped` and a compact `execution` object (`execution_backend`, `exit_code`, `duration_ms`, `program`, `arg_count`). `program` is the executable basename and `arg_count` is the number of arguments; argument text is not recorded. `execution_backend` is `finsafe` only when FinShield spawned the step.

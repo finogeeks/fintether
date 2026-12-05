@@ -6,7 +6,7 @@ use tokio::sync::watch;
 
 use crate::safe_fs::RootDir;
 
-use super::invoker::{exec_meta_finsafe, FinSafeInvoker, FinSafeRunRequest};
+use super::invoker::{exec_meta_finsafe, redact_bounded_text, FinSafeInvoker, FinSafeRunRequest};
 use super::output::RunOutputV1;
 use super::policy::{policy_for_fs_read, policy_for_fs_sandbox, PolicyRoots};
 
@@ -81,7 +81,10 @@ impl FinSafeFsContext {
             )
             .await?;
         if out.exit_code != 0 || out.timed_out {
-            anyhow::bail!("finsafe fs list denied or failed: {}", out.stderr);
+            anyhow::bail!(
+                "finsafe fs list denied or failed: {}",
+                redact_bounded_text(&out.stderr)
+            );
         }
         let names: Vec<String> = out
             .stdout
@@ -140,7 +143,10 @@ impl FinSafeFsContext {
                 )
                 .await?;
             if out.exit_code != 0 || out.timed_out {
-                anyhow::bail!("finsafe fs write denied or failed: {}", out.stderr);
+                anyhow::bail!(
+                    "finsafe fs write denied or failed: {}",
+                    redact_bounded_text(&out.stderr)
+                );
             }
             Ok(out)
         }
@@ -184,7 +190,10 @@ impl FinSafeFsContext {
             )
             .await?;
         if out.exit_code != 0 || out.timed_out {
-            anyhow::bail!("finsafe fs delete denied or failed: {}", out.stderr);
+            anyhow::bail!(
+                "finsafe fs delete denied or failed: {}",
+                redact_bounded_text(&out.stderr)
+            );
         }
         Ok(out)
     }
@@ -220,7 +229,10 @@ impl FinSafeFsContext {
             )
             .await?;
         if out.exit_code != 0 {
-            anyhow::bail!("finsafe fs read denied or failed: {}", out.stderr);
+            anyhow::bail!(
+                "finsafe fs read denied or failed: {}",
+                redact_bounded_text(&out.stderr)
+            );
         }
         Ok((out.stdout.clone(), out))
     }

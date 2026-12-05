@@ -71,14 +71,13 @@ impl GuardedRuntimePrepareHooks {
             result.exit_code == 0 && !result.timed_out,
             "runtime prepare command failed (exit {}): {}",
             result.exit_code,
-            result
-                .value
-                .get("stderr")
-                .and_then(|v| v.as_str())
-                .unwrap_or("")
-                .chars()
-                .take(800)
-                .collect::<String>()
+            crate::finsafe::redact_bounded_text(
+                result
+                    .value
+                    .get("stderr")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or(""),
+            )
         );
         Ok(result)
     }

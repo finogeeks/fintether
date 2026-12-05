@@ -6,8 +6,9 @@ mod policy;
 pub use host_fs::FinSafeFsContext;
 
 pub use invoker::{
-    exec_meta_builtin, exec_meta_finsafe, finsafe_wrapper_verb, FinSafeInvoker,
-    FinSafePolicyMaterializer, FinSafeRunRequest, FinSafeStdioChild, ShellFinSafeInvoker,
+    exec_meta_builtin, exec_meta_finsafe, finsafe_wrapper_verb, redact_bounded_text,
+    FinSafeInvoker, FinSafePolicyMaterializer, FinSafeRunRequest, FinSafeStdioChild,
+    ShellFinSafeInvoker,
 };
 pub use output::{RunOutputInner, RunOutputV1};
 pub use policy::{

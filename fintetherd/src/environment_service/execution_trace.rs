@@ -118,15 +118,10 @@ fn subprocess_record(
             json!({
                 "execution_backend": "builtin",
                 "selected_backend": service.workspace_task_execution_backend(),
-                "resolved_command": result.resolved_command,
                 "duration_ms": result.duration_ms,
             })
         });
     let wrapped = exec.get("execution_backend").and_then(|v| v.as_str()) == Some("finsafe");
-    let resolved = exec
-        .get("resolved_command")
-        .and_then(|v| v.as_str())
-        .unwrap_or(result.resolved_command.as_str());
     let mut record = json!({
         "phase": phase,
         "protection": service.protection_label(),
@@ -135,7 +130,8 @@ fn subprocess_record(
             "execution_backend": exec.get("execution_backend").cloned().unwrap_or(json!("builtin")),
             "exit_code": exec.get("exit_code").cloned().unwrap_or(json!(result.exit_code)),
             "duration_ms": exec.get("duration_ms").cloned().unwrap_or(json!(result.duration_ms)),
-            "resolved_command": resolved.chars().take(96).collect::<String>(),
+            "program": program_basename(&result.program),
+            "arg_count": result.arg_count,
         },
     });
     if let Some(digest) = exec.get("policy_digest").and_then(|v| v.as_str()) {
@@ -158,6 +154,15 @@ fn subprocess_record(
         record.as_object_mut().map(|o| o.remove("phase"));
     }
     record
+}
+
+fn program_basename(program: &str) -> String {
+    std::path::Path::new(program)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or(program)
+        .to_string()
 }
 
 pub(super) fn preparation_error_code(err: &anyhow::Error) -> &'static str {

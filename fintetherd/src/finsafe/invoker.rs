@@ -215,7 +215,8 @@ impl FinSafeInvoker for ShellFinSafeInvoker {
         }
         let child = cmd.spawn().map_err(|e| {
             anyhow::anyhow!(
-                "finsafe mcp_stdio spawn failed (fail-closed): {e:#} (cmd: {resolved_command})"
+                "finsafe mcp_stdio spawn failed (fail-closed): {e:#} ({})",
+                invocation_summary(&req.program, req.argv.len())
             )
         })?;
         Ok(FinSafeStdioChild {
@@ -234,24 +235,7 @@ impl FinSafeInvoker for ShellFinSafeInvoker {
         let (policy_path, digest) = self.materialize_policy(&req)?;
         let verb = finsafe_wrapper_verb(&req.policy.program_mode);
         let _started = Instant::now();
-        let resolved_command = if verb == "run" {
-            format!(
-                "{} --json --policy {} run --stdio {} {} {}",
-                self.bin.display(),
-                policy_path.display(),
-                finsafe_run_stdio_flag(),
-                req.program,
-                req.argv.join(" ")
-            )
-        } else {
-            format!(
-                "{} --json --policy {} self-confine {} {}",
-                self.bin.display(),
-                policy_path.display(),
-                req.program,
-                req.argv.join(" ")
-            )
-        };
+        let summary = invocation_summary(&req.program, req.argv.len());
 
         let mut cmd = Command::new(&self.bin);
         cmd.arg("--json")
@@ -278,9 +262,7 @@ impl FinSafeInvoker for ShellFinSafeInvoker {
         }
 
         let mut child = cmd.spawn().map_err(|e| {
-            anyhow::anyhow!(
-                "finsafe execution failed (fail-closed): {e:#} (cmd: {resolved_command})"
-            )
+            anyhow::anyhow!("finsafe execution failed (fail-closed): {e:#} ({summary})")
         })?;
 
         let stdout = child.stdout.take().expect("stdout");
@@ -342,8 +324,10 @@ impl FinSafeInvoker for ShellFinSafeInvoker {
         // only a run this process killed on timeout has a reportable outcome.
         let exit_code = exit_status.map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
         if !timed_out {
+            let stdout = redact_bounded_text(&finsafe_stdout);
+            let stderr = redact_bounded_text(&finsafe_stderr);
             anyhow::bail!(
-                "finsafe run returned no RunOutputV1 envelope (exit {exit_code}): stdout={finsafe_stdout} stderr={finsafe_stderr}"
+                "finsafe run returned no RunOutputV1 envelope (exit {exit_code}): stdout={stdout} stderr={stderr}"
             );
         }
 
@@ -428,6 +412,43 @@ async fn join_drain(
         _ => Vec::new(),
     };
     (out, err)
+}
+
+pub const GUARD_OUTPUT_MAX_BYTES: usize = 512;
+
+/// Redact free text, then keep at most [`GUARD_OUTPUT_MAX_BYTES`] on a char boundary.
+pub fn redact_bounded_text(input: &str) -> String {
+    truncate_utf8(
+        &fintether_diagnostics::redact_string(input),
+        GUARD_OUTPUT_MAX_BYTES,
+    )
+}
+
+fn truncate_utf8(input: &str, max_bytes: usize) -> String {
+    if input.len() <= max_bytes {
+        return input.to_string();
+    }
+    let mut end = max_bytes;
+    while end > 0 && !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    input[..end].to_string()
+}
+
+fn program_basename(program: &str) -> String {
+    std::path::Path::new(program)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .unwrap_or(program)
+        .to_string()
+}
+
+fn invocation_summary(program: &str, arg_count: usize) -> String {
+    format!(
+        "program: \"{}\", arg_count: {arg_count}",
+        program_basename(program)
+    )
 }
 
 /// Deterministic digest helper for stable tests.
@@ -526,5 +547,117 @@ mod tests {
             assert!(path.contains("/bin"));
             assert!(!path.contains('\0'));
         }
+    }
+
+    fn sample_policy() -> super::super::policy::WrapperPolicyFile {
+        use super::super::policy::{
+            AuditPolicy, DegradePolicy, FilesystemPolicy, ResourcesPolicy, StdioPolicy,
+            WrapperPolicyFile,
+        };
+        WrapperPolicyFile {
+            schema_version: 1,
+            kind: "local-wrapper".into(),
+            program_mode: "short-lived".into(),
+            degrade: DegradePolicy {
+                allow_fallback: false,
+            },
+            audit: AuditPolicy::default(),
+            stdio: Some(StdioPolicy {
+                mode: "capture".into(),
+            }),
+            network: "none".into(),
+            resources: ResourcesPolicy::default(),
+            filesystem: FilesystemPolicy {
+                read_only_paths: vec![],
+                read_write_paths: vec![],
+                deny_read_paths: vec![],
+                deny_globs: vec![],
+            },
+        }
+    }
+
+    fn assert_names_program_without_arguments(msg: &str, marker: &str) {
+        let token = "--token=abcDEFGHIJKLMNOP123456";
+        let argument = "unique-argument-text-zz";
+        assert!(msg.contains("program: \"python3\""), "{msg}");
+        assert!(msg.contains("arg_count: 4"), "{msg}");
+        assert!(!msg.contains(token), "{msg}");
+        assert!(!msg.contains(argument), "{msg}");
+        assert!(!msg.contains("script.py"), "{msg}");
+        assert!(!msg.contains(marker), "{msg}");
+        assert!(!msg.contains("/usr/bin/python3"), "{msg}");
+    }
+
+    fn sample_request(policy_name: &str) -> FinSafeRunRequest {
+        let token = "--token=abcDEFGHIJKLMNOP123456";
+        let argument = "unique-argument-text-zz";
+        FinSafeRunRequest {
+            program: "/usr/bin/python3".into(),
+            argv: vec![
+                "script.py".into(),
+                token.into(),
+                argument.into(),
+                "fourth".into(),
+            ],
+            cwd: None,
+            env: vec![],
+            policy: sample_policy(),
+            policy_name: policy_name.into(),
+            timeout: Duration::from_secs(5),
+            max_output_bytes: 1024,
+        }
+    }
+
+    #[tokio::test]
+    async fn spawn_failure_names_program_and_argument_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = "policy-path-marker-9f3a";
+        let invoker = ShellFinSafeInvoker {
+            bin: dir.path().join("missing-finsafe-bin"),
+            policy_dir: dir.path().join(marker),
+            selected_backend: "finsafe".into(),
+        };
+        let err = invoker
+            .run(sample_request("spawn-failure"), watch::channel(false).1)
+            .await
+            .unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("finsafe execution failed (fail-closed)"),
+            "{msg}"
+        );
+        assert_names_program_without_arguments(&msg, marker);
+    }
+
+    #[tokio::test]
+    async fn stdio_spawn_failure_names_program_and_argument_count() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = "policy-path-marker-9f3a";
+        let invoker = ShellFinSafeInvoker {
+            bin: dir.path().join("missing-finsafe-bin"),
+            policy_dir: dir.path().join(marker),
+            selected_backend: "finsafe".into(),
+        };
+        let err = invoker
+            .spawn_stdio(sample_request("stdio-spawn-failure"))
+            .await
+            .unwrap_err();
+        let msg = format!("{err:#}");
+        assert!(
+            msg.contains("finsafe mcp_stdio spawn failed (fail-closed)"),
+            "{msg}"
+        );
+        assert_names_program_without_arguments(&msg, marker);
+    }
+
+    #[test]
+    fn redact_bounded_text_redacts_and_stops_on_a_char_boundary() {
+        let secret = "a".repeat(64);
+        let long = format!("{secret}{}", "é".repeat(400));
+        let out = redact_bounded_text(&long);
+        assert!(!out.contains(&secret), "{out}");
+        assert!(out.contains("<redacted>"), "{out}");
+        assert!(out.len() <= GUARD_OUTPUT_MAX_BYTES, "{}", out.len());
+        assert!(out.is_char_boundary(out.len()));
     }
 }

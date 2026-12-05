@@ -52,6 +52,10 @@ pub struct ExecResult {
     pub duration_ms: u64,
     pub timed_out: bool,
     pub resolved_command: String,
+    /// Executable path as launched. Traces record only its basename.
+    pub program: String,
+    /// Number of arguments passed to `program`, not including the program itself.
+    pub arg_count: usize,
 }
 
 fn is_whole_placeholder(part: &str) -> bool {
@@ -158,6 +162,8 @@ pub async fn run_command_tool(
 ) -> anyhow::Result<ExecResult> {
     anyhow::ensure!(!*cancel.borrow(), "cancelled before process launch");
     let started = Instant::now();
+    let program = decl.command.clone();
+    let arg_count = argv.len();
     let resolved_command = format!("{} {}", decl.command, argv.join(" "));
     if let Some(invoker) = &ctx.finsafe {
         return run_via_finsafe(
@@ -318,6 +324,8 @@ pub async fn run_command_tool(
         duration_ms,
         timed_out,
         resolved_command,
+        program,
+        arg_count,
     })
 }
 
@@ -396,6 +404,8 @@ async fn run_via_finsafe(
     let cwd = decl.cwd.as_ref().map(std::path::PathBuf::from);
     let timeout = Duration::from_secs(decl.timeout_secs.max(1));
     let verb = crate::finsafe::finsafe_wrapper_verb(&policy.program_mode);
+    let program = decl.command.clone();
+    let arg_count = argv.len();
     let finsafe_resolved = format!("finsafe {verb} {} {}", decl.command, argv.join(" "));
     let out = invoker
         .run(
@@ -443,6 +453,8 @@ async fn run_via_finsafe(
         duration_ms,
         timed_out,
         resolved_command: finsafe_resolved,
+        program,
+        arg_count,
     })
 }
 
