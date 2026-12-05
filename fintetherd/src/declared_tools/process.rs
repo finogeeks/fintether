@@ -219,10 +219,13 @@ pub async fn run_command_tool(
     }
     #[cfg(unix)]
     {
+        // Process-group leadership via posix_spawn. A pre_exec hook forces
+        // fork(), which on macOS can block a multithreaded daemon long enough
+        // for the gateway call timeout to win before an audit line is written.
+        cmd.process_group(0);
+        #[cfg(target_os = "linux")]
         unsafe {
             cmd.pre_exec(|| {
-                libc::setpgid(0, 0);
-                #[cfg(target_os = "linux")]
                 libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
                 Ok(())
             });
@@ -352,6 +355,28 @@ pub async fn run_command_tool(
 /// process group while descendants are stopped. Killing a group after wait()
 /// has reaped its leader could otherwise target a newly reused identifier.
 #[cfg(unix)]
+fn probe_child_exited(pid: u32) -> std::io::Result<bool> {
+    let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
+    let result = unsafe {
+        libc::waitid(
+            libc::P_PID,
+            pid as libc::id_t,
+            &mut info,
+            libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+        )
+    };
+    if result != 0 {
+        let error = std::io::Error::last_os_error();
+        if error.kind() == std::io::ErrorKind::Interrupted {
+            return Ok(false);
+        }
+        return Err(error);
+    }
+    // macOS reports the exited child in si_pid and may leave si_signo at 0.
+    Ok(unsafe { info.si_pid() } != 0 || info.si_signo != 0)
+}
+
+#[cfg(unix)]
 async fn wait_owned_child(
     child: &mut tokio::process::Child,
     pid: Option<u32>,
@@ -360,24 +385,11 @@ async fn wait_owned_child(
         return child.wait().await;
     };
     loop {
-        let exited = {
-            let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
-            let result = unsafe {
-                libc::waitid(
-                    libc::P_PID,
-                    pid as libc::id_t,
-                    &mut info,
-                    libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
-                )
-            };
-            if result != 0 {
-                let error = std::io::Error::last_os_error();
-                if error.kind() != std::io::ErrorKind::Interrupted {
-                    return Err(error);
-                }
-            }
-            info.si_signo != 0
-        };
+        // waitid can ignore WNOHANG on macOS. Keep that syscall off the
+        // runtime so the tool timeout can still kill the process group.
+        let exited = tokio::task::spawn_blocking(move || probe_child_exited(pid))
+            .await
+            .map_err(|err| std::io::Error::other(err))??;
         if exited {
             kill_tree(Some(pid));
             return child.wait().await;

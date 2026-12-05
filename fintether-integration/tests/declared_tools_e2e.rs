@@ -446,13 +446,23 @@ async fn declared_audit_fields_present() -> anyhow::Result<()> {
         let _serial = declared_e2e_serial().await;
         let ftest = bin("ftest_echo")?;
         let stack = start_stack(&tools_toml_echo(&ftest), POLICY).await?;
-        let _ = call_tool(&stack, "echo_read", "read", json!({ "payload": "hi" })).await?;
-        tokio::time::sleep(Duration::from_millis(300)).await;
-        let audit = std::fs::read_to_string(&stack.audit_path)?;
-        assert!(
-            audit.contains("exit_code") || audit.contains("args_hash"),
-            "{audit}"
-        );
+        let reply = call_tool(&stack, "echo_read", "read", json!({ "payload": "hi" })).await?;
+        let ok = reply
+            .get("result")
+            .and_then(|result| result.get("ok"))
+            .and_then(|value| value.as_bool());
+        anyhow::ensure!(ok == Some(true), "echo_read did not succeed: {reply}");
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let audit = std::fs::read_to_string(&stack.audit_path).unwrap_or_default();
+            if audit.contains("exit_code") || audit.contains("args_hash") {
+                break;
+            }
+            if tokio::time::Instant::now() >= deadline {
+                anyhow::bail!("audit missing exit_code/args_hash: {audit}");
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
         Ok(())
     })
     .await
