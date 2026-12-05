@@ -30,7 +30,7 @@ The workflow [`.github/workflows/release.yml`](../.github/workflows/release.yml)
    - `SHA256SUMS` for hosted files only
 4. A **draft** GitHub release `v<ver>` is created at `github.sha`. **No git tag** until publish.
 
-Production images set `FINTETHER_GATEWAY_IN_CONTAINER=1` so published container ports reach the process; prefer host binds to `127.0.0.1`. Operator TLS and tokens remain required. See [`packaging/gateway/README.md`](../packaging/gateway/README.md).
+Production images set `FINTETHER_GATEWAY_IN_CONTAINER=1` so published container ports reach the process; prefer host binds to `127.0.0.1`. Operator TLS is always required; legacy admin/MCP tokens apply only without Standard `FINTETHER_OWNER_ORIGIN`. See [`packaging/gateway/README.md`](../packaging/gateway/README.md).
 
 ## Phase 2 — Owner Mac attach (optional, same SHA)
 

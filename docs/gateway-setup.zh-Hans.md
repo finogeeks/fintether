@@ -248,4 +248,6 @@ sudo certbot renew --dry-run
 
 ## Docker？
 
-`packaging/gateway` 中的 Docker 镜像目前启动的是只供开发使用的旧版令牌模式，**不是**运行标准模式网关的受支持方式。请按上文使用二进制程序。标准模式的容器指南会在测试通过后补充。
+`packaging/gateway` 镜像在设置 `FINTETHER_OWNER_ORIGIN`（或传入 `--owner-origin`）并挂载 `FINTETHER_TLS_CERT` / `FINTETHER_TLS_KEY` 时可启动**标准所有者模式** — 见 [packaging/gateway/README.md](../packaging/gateway/README.md)。此情况下入口脚本**不**要求旧版 `FINTETHER_ADMIN_TOKEN` / MCP 令牌。
+
+Docker 仍**不是**主要生产安装方式（上文 musl 压缩包 / `install-gateway.sh`）。所有者设置页面在容器内绑定 **`127.0.0.1:8790`**；从 Docker 宿主机访问该环回端口尚未在此完整文档化。测试中首次设置通过 `docker exec` 完成。需要浏览器或智能体访问网关源地址时，将 **`8788`** 发布到宿主机。

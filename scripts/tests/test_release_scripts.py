@@ -1008,6 +1008,12 @@ class DocsAndWiringTests(unittest.TestCase):
         self.assertIn("linux/amd64", text)
         self.assertIn("linux/arm64", text)
 
+    def test_gateway_docker_entrypoint_harness(self):
+        bash = SCRIPTS / "tests" / "test_gateway_docker_entrypoint.sh"
+        self.assertTrue(bash.is_file())
+        rc = subprocess.run(["bash", str(bash)], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(rc.returncode, 0, msg=rc.stdout + rc.stderr)
+
 
 class WorkflowStaticTests(unittest.TestCase):
     def test_release_workflow_includes_cross_platform_daemon_jobs(self):

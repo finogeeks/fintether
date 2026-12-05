@@ -273,4 +273,6 @@ Back up `/var/lib/fintether/gateway-data` (especially `gateway-signing.key`) and
 
 ## Docker?
 
-The `packaging/gateway` Docker image currently starts the developer-only legacy token mode and is **not** the supported way to run a Standard gateway. Use the binary as above. A Standard-mode container guide will follow once it has been tested.
+The `packaging/gateway` image can start **Standard owner mode** when you set `FINTETHER_OWNER_ORIGIN` (or pass `--owner-origin`) plus mounted `FINTETHER_TLS_CERT` / `FINTETHER_TLS_KEY` — see [packaging/gateway/README.md](../packaging/gateway/README.md). The entrypoint does **not** require legacy `FINTETHER_ADMIN_TOKEN` / MCP bearer tokens in that case.
+
+Docker is still **not** the primary supported production install (musl tarball / `install-gateway.sh` as above). In particular, the owner setup page binds **`127.0.0.1:8790` inside the container**; reaching it from the Docker host is not fully documented here. First-time setup in tests uses `docker exec` against the container. Publish **`8788`** (owner HTTPS) to the host when you need browser or agent access to the gateway origin.
