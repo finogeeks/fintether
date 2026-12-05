@@ -157,6 +157,37 @@ fn policy(path: &Path) -> Result<(Policy, String)> {
         Ok((p, policy_digest))
     }
 }
+
+/// Execution mode and task network required by one loaded policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Isolation {
+    pub guarded: bool,
+    pub host_task_network: bool,
+}
+impl Isolation {
+    pub fn task_network(&self) -> &'static str {
+        if self.host_task_network {
+            "host"
+        } else {
+            "none"
+        }
+    }
+}
+
+/// Refuses a policy that this process cannot honour, e.g. guarded mode
+/// without the FinShield invoker configured when `connect` started.
+fn isolation_for(p: &Policy, has_invoker: bool) -> Result<Isolation> {
+    let guarded = p.isolation_mode.as_deref() == Some(GUARDED_MODE);
+    if guarded {
+        #[cfg(target_os = "windows")]
+        anyhow::bail!("{}", GUARDED_PLATFORM_UNSUPPORTED);
+        ensure!(has_invoker, "{}", GUARDED_REQUIRES_INVOKER);
+    }
+    Ok(Isolation {
+        guarded,
+        host_task_network: p.guarded_task_network.as_deref() == Some("host"),
+    })
+}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Workspace {
@@ -219,8 +250,9 @@ const DISCOVERY_READY_LIMIT: usize = 16;
 struct Inner {
     root: PathBuf,
     policy: PathBuf,
-    effective_isolation: String,
-    guarded_task_network: String,
+    /// Isolation of the most recently loaded policy; reports only. Subprocess
+    /// contexts come from `admitted_isolation`, which reloads the policy.
+    isolation: Mutex<Isolation>,
     finsafe: Option<Arc<dyn crate::finsafe::FinSafeInvoker>>,
     active: Mutex<HashMap<String, Active>>,
     /// First cancellation cause per active job; lock only after `active`.
@@ -245,7 +277,33 @@ impl Inner {
 pub struct Service(Arc<Inner>);
 impl Service {
     pub fn guarded_workspace_runs(&self) -> bool {
-        self.0.effective_isolation == GUARDED_MODE
+        self.loaded_isolation().guarded
+    }
+
+    fn loaded_isolation(&self) -> Isolation {
+        *self.0.isolation.lock()
+    }
+
+    fn current_policy(&self) -> Result<(Policy, String, Isolation)> {
+        let (p, policy_digest) = policy(&self.0.policy)?;
+        let isolation = isolation_for(&p, self.0.finsafe.is_some())?;
+        *self.0.isolation.lock() = isolation;
+        Ok((p, policy_digest, isolation))
+    }
+
+    /// Isolation for the next subprocess of an active job. The policy is
+    /// reloaded and must still be the one the job was admitted under.
+    pub(super) fn admitted_isolation(&self, job_id: &str) -> Result<Isolation> {
+        let admitted = self
+            .0
+            .active
+            .lock()
+            .get(job_id)
+            .map(|a| a.policy_digest.clone())
+            .context("authorization_ended")?;
+        let (_, current, isolation) = self.current_policy().context("policy_changed")?;
+        ensure!(current == admitted, "policy_changed");
+        Ok(isolation)
     }
 
     pub fn protection_label(&self) -> &'static str {
@@ -277,16 +335,17 @@ impl Service {
         &self,
         root: &Path,
         for_workspace_task: bool,
+        isolation: Isolation,
     ) -> crate::declared_tools::process::RunCommandContext {
         let policy_roots = self.prep_snapshot_roots(root);
-        if self.guarded_workspace_runs() {
+        if isolation.guarded {
             crate::declared_tools::process::RunCommandContext {
                 finsafe: self.0.finsafe.clone(),
                 policy_roots,
                 finsafe_workspace_task: for_workspace_task,
                 finsafe_environment_prep: !for_workspace_task,
                 finsafe_environment_https_fetch: false,
-                finsafe_task_network: self.0.guarded_task_network.clone(),
+                finsafe_task_network: isolation.task_network().into(),
             }
         } else {
             crate::declared_tools::process::RunCommandContext::builtin(policy_roots)
@@ -306,7 +365,7 @@ impl Service {
                 "unsupported_modes": [],
                 "workspace_task_execution_backend": "finsafe",
                 "preparation_execution_backend": "finsafe",
-                "guarded_task_network": self.0.guarded_task_network,
+                "guarded_task_network": self.loaded_isolation().task_network(),
                 "windows_guarded_status": "unverified",
             })
         } else {
@@ -328,15 +387,7 @@ impl Service {
         finsafe: Option<Arc<dyn crate::finsafe::FinSafeInvoker>>,
     ) -> Result<Self> {
         let (policy_snapshot, _) = policy(&policy_path)?;
-        let effective = policy_snapshot
-            .isolation_mode
-            .as_deref()
-            .unwrap_or(ACCOUNT_PERMISSIONS_MODE);
-        if effective == GUARDED_MODE {
-            #[cfg(target_os = "windows")]
-            anyhow::bail!("{}", GUARDED_PLATFORM_UNSUPPORTED);
-            ensure!(finsafe.is_some(), "{}", GUARDED_REQUIRES_INVOKER);
-        }
+        let isolation = isolation_for(&policy_snapshot, finsafe.is_some())?;
         let root = data.join("remote-environments");
         // Creates/protects native private storage; shared runtime cache sits here.
         fintether_runtime::Manager::new(&root)?;
@@ -368,13 +419,7 @@ impl Service {
         let service = Self(Arc::new(Inner {
             root,
             policy: policy_path,
-            effective_isolation: effective.into(),
-            guarded_task_network: if policy_snapshot.guarded_task_network.as_deref() == Some("host")
-            {
-                "host".into()
-            } else {
-                "none".into()
-            },
+            isolation: Mutex::new(isolation),
             finsafe,
             active: Mutex::new(HashMap::new()),
             cancel_reasons: Mutex::new(HashMap::new()),
@@ -398,7 +443,7 @@ impl Service {
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                let current = policy(&monitor.0.policy).ok().map(|(_, d)| d);
+                let current = monitor.current_policy().ok().map(|(_, d, _)| d);
                 for (id, active) in monitor.0.active.lock().iter() {
                     let now = now_ms();
                     let reason = if current.as_ref() != Some(&active.policy_digest) {
@@ -510,7 +555,7 @@ impl Service {
             self.0.audit.append("environment_call_refused",json!({"request_id":call.request_id,"expires_at":call.expires_at,"observed_at":now_ms(),"operation_valid":call.operation.valid()}))?;
             anyhow::bail!("invalid_environment_call");
         }
-        let (p, policy_digest) = policy(&self.0.policy).context("environment_policy_denied")?;
+        let (p, policy_digest, _) = self.current_policy().context("environment_policy_denied")?;
         match &call.operation {
             Operation::Workspace { request } => {
                 self.workspace_operation(call, request, &p, &policy_digest)

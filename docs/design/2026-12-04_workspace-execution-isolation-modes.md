@@ -68,17 +68,21 @@ The environment policy gains an optional `isolation_mode` field:
 Rules (enforced in the single policy loader used at startup, on every admitted operation and by the once-per-second watchdog):
 
 1. `isolation_mode` omitted or `"os_account_permissions"` selects account-permission execution. `allow_account_permissions: true` remains **required**; it is the owner's acknowledgement that programs run with the daemon account's reach. Omitting the field is kept for compatibility with existing policies. It is equivalent because the acknowledgement already names the mode.
-2. `isolation_mode: "finsafe"` requires `allow_guarded_workspace: true`. Without that acknowledgement the loader refuses and does not fall back to account permissions. With it, startup still fails closed unless a FinShield invoker is configured, and Windows refuses with `guarded_platform_unsupported`.
+2. `isolation_mode: "finsafe"` requires `allow_guarded_workspace: true`. Without that acknowledgement the loader refuses and does not fall back to account permissions. With it, the policy is refused unless a FinShield invoker was configured when `connect` started, and Windows refuses with `guarded_platform_unsupported`. This check runs at startup and on every later load.
 3. Any other value, including different capitalization, an empty string or a non-string, is refused with `unknown workspace isolation mode; refusing without account-permission fallback`.
 4. After validation the field is normalized away, so an explicit `"os_account_permissions"` keeps the same policy digest as an omitted field (no spurious cancellation of admitted work).
+5. The mode and `guarded_task_network` are part of the policy digest. They are not cached from startup. Each admitted operation uses the policy it loaded. Each subprocess of an active job reloads the policy, requires the job's admitted digest, and builds its execution context (FinShield or builtin, task network) from that load. So a task never runs with less isolation or more network than the current policy.
 
 Where a refusal surfaces:
 
 | When | Effect |
 | --- | --- |
 | `fintetherd connect --environment-policy FILE` startup | Startup fails with the message above. No environment service starts. |
-| Policy edited to a guarded/unknown mode while connected | Every subsequent environment/workspace operation replies `environment_policy_denied`. No new job or workspace is created. |
-| Work already running when the policy changes | The watchdog sees the policy no longer loads and cancels it (same path as any other policy change). |
+| Policy edited to guarded mode while connected, FinShield invoker configured at startup | The next operation is admitted in guarded mode. Discovery reports `finsafe`, and its subprocesses run through FinShield. |
+| Policy edited to guarded mode while connected, no invoker configured | Every subsequent environment/workspace operation replies `environment_policy_denied`. No new job or workspace is created. |
+| Policy edited to an unknown mode, or guarded without acknowledgement | Every subsequent operation replies `environment_policy_denied`. |
+| `guarded_task_network` changed while connected | The next task step uses the new value; no restart is needed. |
+| Work already running when the policy changes | The watchdog sees a different digest, or a policy that no longer loads, and cancels the work with `policy_changed`. A subprocess about to start under the old digest is refused. |
 | `connect --execution-backend finsafe --environment-policy FILE` | Allowed. The environment policy's `isolation_mode` selects account-permission or guarded workspace execution. Missing CLI still fails closed with no fallback. |
 
 ## 6. Capability reporting

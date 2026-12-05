@@ -1008,7 +1008,8 @@ impl Service {
                     include_tools: vec![],
                     exclude_tools: vec![],
                 };
-                let ctx = self.run_command_context_for_snapshot(&root, true);
+                let isolation = self.admitted_isolation(&record.execution_id)?;
+                let ctx = self.run_command_context_for_snapshot(&root, true, isolation);
                 let result = run_command_tool(&decl, args, cancel.clone(), &ctx).await;
                 match result {
                     Ok(r) => {

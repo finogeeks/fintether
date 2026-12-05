@@ -12,6 +12,7 @@ use tokio::sync::watch;
 
 struct GuardedRuntimePrepareHooks {
     service: Service,
+    job_id: String,
     cancel: watch::Receiver<bool>,
     trace: execution_trace::SharedSubprocessTrace,
 }
@@ -19,11 +20,13 @@ struct GuardedRuntimePrepareHooks {
 impl GuardedRuntimePrepareHooks {
     fn new(
         service: &Service,
+        job_id: &str,
         cancel: watch::Receiver<bool>,
         trace: execution_trace::SharedSubprocessTrace,
     ) -> Self {
         Self {
             service: Service(service.0.clone()),
+            job_id: job_id.into(),
             cancel,
             trace,
         }
@@ -53,9 +56,10 @@ impl GuardedRuntimePrepareHooks {
             include_tools: vec![],
             exclude_tools: vec![],
         };
+        let isolation = self.service.admitted_isolation(&self.job_id)?;
         let ctx = self
             .service
-            .run_command_context_for_snapshot(sandbox_root, false);
+            .run_command_context_for_snapshot(sandbox_root, false, isolation);
         let result = run_command_tool(&decl, argv, self.cancel.clone(), &ctx).await?;
         execution_trace::record_shared_command(
             &self.trace,
@@ -188,14 +192,18 @@ impl RuntimePrepareHooks for GuardedRuntimePrepareHooks {
 
 pub(super) async fn prepare_runtime_guarded(
     service: &Service,
+    job_id: &str,
     manager: &fintether_runtime::Manager,
     language: &str,
     archive: &Path,
     cancel: watch::Receiver<bool>,
     trace: execution_trace::SharedSubprocessTrace,
 ) -> Result<fintether_runtime::Environment> {
-    ensure!(service.guarded_workspace_runs(), "guarded runtime only");
-    let hooks = GuardedRuntimePrepareHooks::new(service, cancel.clone(), trace);
+    ensure!(
+        service.admitted_isolation(job_id)?.guarded,
+        "guarded runtime only"
+    );
+    let hooks = GuardedRuntimePrepareHooks::new(service, job_id, cancel.clone(), trace);
     let mut signal = cancel;
     tokio::select! {
         result = manager.prepare_with_hooks(language, Some(archive), Some(&hooks)) => result,

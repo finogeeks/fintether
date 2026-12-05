@@ -52,6 +52,7 @@ impl Service {
     pub(super) fn run_command_context_for_https_fetch(
         &self,
         sandbox_root: &Path,
+        isolation: Isolation,
     ) -> RunCommandContext {
         let policy_roots = crate::finsafe::PolicyRoots {
             read_root: sandbox_root.to_path_buf(),
@@ -59,7 +60,7 @@ impl Service {
             data_dir: self.0.root.clone(),
             policy_dir: self.0.root.join("finsafe-policies"),
         };
-        if self.guarded_workspace_runs() {
+        if isolation.guarded {
             RunCommandContext {
                 finsafe: self.0.finsafe.clone(),
                 policy_roots,
@@ -118,7 +119,8 @@ impl Service {
             path.to_string_lossy().into_owned(),
             url.into(),
         ];
-        let ctx = self.run_command_context_for_https_fetch(sandbox_root);
+        let isolation = self.admitted_isolation(&j.preparation_id)?;
+        let ctx = self.run_command_context_for_https_fetch(sandbox_root, isolation);
         let result = run_command_tool(&decl, argv, cancel.clone(), &ctx).await?;
         execution_trace::record_shared_command(trace, self, "https_fetch", &result);
         ensure!(

@@ -154,7 +154,7 @@ async fn finsafe_fake_denies_data_dir_and_credential_paths() {
     fs::create_dir_all(&cred).unwrap();
     let key = cred.join("id_rsa");
     fs::write(&key, b"key").unwrap();
-    let ctx = service.run_command_context_for_snapshot(&sandbox, true);
+    let ctx = service.run_command_context_for_snapshot(&sandbox, true, service.loaded_isolation());
     let outside = run_command_tool(
         &command_decl("/bin/cat", &sandbox, 10),
         vec![secret.to_string_lossy().into_owned()],
@@ -187,7 +187,8 @@ async fn finsafe_fake_denies_data_dir_and_credential_paths() {
     .unwrap();
     assert_ne!(credential.exit_code, 0, "{:?}", credential.value);
 
-    let prep = service.run_command_context_for_snapshot(&sandbox, false);
+    let prep =
+        service.run_command_context_for_snapshot(&sandbox, false, service.loaded_isolation());
     let ok = run_command_tool(
         &command_decl("/bin/echo", &sandbox, 10),
         vec!["runtime verified".into()],
@@ -221,7 +222,7 @@ async fn cancellation_kills_the_finsafe_process_group() {
     )
     .unwrap();
     let (tx, rx) = watch::channel(false);
-    let ctx = service.run_command_context_for_snapshot(&sandbox, true);
+    let ctx = service.run_command_context_for_snapshot(&sandbox, true, service.loaded_isolation());
     let decl = command_decl("/bin/sh", &sandbox, 20);
     let script_arg = script.to_string_lossy().into_owned();
     let run =
@@ -249,4 +250,158 @@ async fn cancellation_kills_the_finsafe_process_group() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     let still_alive = unsafe { libc::kill(pid, 0) == 0 };
     assert!(!still_alive, "process group descendant {pid} still alive");
+}
+
+const ACCOUNT_POLICY: &str = r#"{"allowed_recipes":["python"],"allow_account_permissions":true}"#;
+const GUARDED_POLICY: &str = r#"{"allowed_recipes":["python"],"allow_account_permissions":false,"allow_guarded_workspace":true,"isolation_mode":"finsafe"}"#;
+
+fn open_with_fake(root: &Path, body: &str) -> (Service, PathBuf) {
+    let path = root.join("policy.json");
+    write_mode_policy(&path, body);
+    let invoker = Arc::new(
+        ShellFinSafeInvoker::open(finsafe_fake_bin(), root.join("finsafe-policies")).unwrap(),
+    );
+    (
+        Service::open(root, path.clone(), Some(invoker)).unwrap(),
+        path,
+    )
+}
+
+fn activate(service: &Service, id: &str, policy_digest: String) -> watch::Receiver<bool> {
+    let (cancel, rx) = watch::channel(false);
+    service.0.active.lock().insert(
+        id.into(),
+        Active {
+            cancel,
+            binding: super::tests::binding("grant-a"),
+            plan_digest: "b".repeat(64),
+            lease: now_ms() + 60_000,
+            policy_digest,
+            hard_expiry: i64::MAX,
+        },
+    );
+    rx
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn switching_to_guarded_while_connected_wraps_the_next_subprocess() {
+    let t = tempfile::tempdir().unwrap();
+    let (service, path) = open_with_fake(t.path(), ACCOUNT_POLICY);
+    assert!(!service.guarded_workspace_runs());
+    let (_, account_digest) = policy(&path).unwrap();
+    activate(&service, "admitted-before", account_digest);
+
+    write_mode_policy(&path, GUARDED_POLICY);
+    let discovered = super::tests::value(&service, Operation::Discover {});
+    assert_eq!(discovered["protection"], json!(GUARDED_MODE));
+    assert_eq!(
+        discovered["isolation"]["preparation_execution_backend"],
+        json!("finsafe")
+    );
+    let err = service.admitted_isolation("admitted-before").unwrap_err();
+    assert_eq!(err.to_string(), "policy_changed");
+
+    let (_, guarded_digest) = policy(&path).unwrap();
+    activate(&service, "admitted-after", guarded_digest);
+    let isolation = service.admitted_isolation("admitted-after").unwrap();
+    assert!(isolation.guarded);
+    let sandbox = service.0.root.join("switch-sandbox");
+    fs::create_dir_all(&sandbox).unwrap();
+    let ctx = service.run_command_context_for_snapshot(&sandbox, false, isolation);
+    assert!(ctx.finsafe.is_some());
+    let result = run_command_tool(
+        &command_decl("/bin/echo", &sandbox, 10),
+        vec!["prepared".into()],
+        watch::channel(false).1,
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.exit_code, 0, "{:?}", result.value);
+    let step = execution_trace::workspace_step_record(&service, 0, &result, false);
+    assert_eq!(step["finsafe_wrapped"], json!(true));
+}
+
+#[tokio::test]
+async fn switching_to_guarded_without_an_invoker_refuses_new_work() {
+    let t = tempfile::tempdir().unwrap();
+    let path = t.path().join("policy.json");
+    write_mode_policy(&path, ACCOUNT_POLICY);
+    let service = Service::open(t.path(), path.clone(), None).unwrap();
+    let (_, account_digest) = policy(&path).unwrap();
+    activate(&service, "running", account_digest);
+
+    write_mode_policy(&path, GUARDED_POLICY);
+    for operation in [
+        Operation::Discover {},
+        Operation::CreateWorkspace {
+            idempotency_key: uuid::Uuid::new_v4().to_string(),
+        },
+    ] {
+        let reply = service.handle(&super::tests::call(
+            super::tests::binding("grant-a"),
+            operation,
+        ));
+        assert!(reply.value.is_none());
+        assert_eq!(
+            reply.error_code.as_deref(),
+            Some("environment_policy_denied")
+        );
+    }
+    assert!(service.admitted_isolation("running").is_err());
+    assert!(!service.guarded_workspace_runs());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn tightening_task_network_applies_to_the_next_task() {
+    let t = tempfile::tempdir().unwrap();
+    let service = open_guarded(t.path(), r#","guarded_task_network":"host""#);
+    let path = t.path().join("policy.json");
+    write_mode_policy(
+        &path,
+        r#"{"allowed_recipes":["python"],"allow_guarded_workspace":true,"isolation_mode":"finsafe","guarded_task_network":"none"}"#,
+    );
+    let (_, digest) = policy(&path).unwrap();
+    activate(&service, "next-task", digest);
+    let isolation = service.admitted_isolation("next-task").unwrap();
+    assert_eq!(isolation.task_network(), "none");
+    assert_eq!(
+        service.isolation_report()["guarded_task_network"],
+        json!("none")
+    );
+    let sandbox = service.0.root.join("network-sandbox");
+    fs::create_dir_all(&sandbox).unwrap();
+    let ctx = service.run_command_context_for_snapshot(&sandbox, true, isolation);
+    assert_eq!(ctx.finsafe_task_network, "none");
+    run_command_tool(
+        &command_decl("/bin/echo", &sandbox, 10),
+        vec!["task".into()],
+        watch::channel(false).1,
+        &ctx,
+    )
+    .await
+    .unwrap();
+    let policy_text =
+        fs::read_to_string(t.path().join("finsafe-policies/tool-guarded_boundary.yaml")).unwrap();
+    assert!(policy_text.contains("network: none"), "{policy_text}");
+}
+
+#[tokio::test]
+async fn switching_isolation_mode_cancels_running_work() {
+    let t = tempfile::tempdir().unwrap();
+    let (service, path) = open_with_fake(t.path(), ACCOUNT_POLICY);
+    let (_, digest) = policy(&path).unwrap();
+    let mut rx = activate(&service, "running", digest);
+    write_mode_policy(&path, GUARDED_POLICY);
+    tokio::time::timeout(Duration::from_secs(3), rx.changed())
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(*rx.borrow());
+    assert_eq!(
+        service.0.cancel_reasons.lock().get("running").copied(),
+        Some("policy_changed")
+    );
 }

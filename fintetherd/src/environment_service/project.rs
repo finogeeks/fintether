@@ -24,7 +24,7 @@ impl Service {
         let mut signal = cancel.clone();
         let runtime_gate = &self.0.runtime_jobs[if language == "python" { 0 } else { 1 }];
         let runtime_guard = tokio::select! {g=runtime_gate.lock()=>g,_=cancelled(&mut signal)=>anyhow::bail!("cancelled")};
-        let runtime = if self.guarded_workspace_runs() {
+        let runtime = if self.admitted_isolation(&j.preparation_id)?.guarded {
             let package = fintether_runtime::catalog::host_package(language)?;
             let runtime_root = self.0.root.join("runtimes");
             fs::create_dir_all(&runtime_root)?;
@@ -50,6 +50,7 @@ impl Service {
             }
             runtime_guarded::prepare_runtime_guarded(
                 self,
+                &j.preparation_id,
                 &manager,
                 language,
                 &archive,
@@ -406,7 +407,8 @@ impl Service {
             include_tools: vec![],
             exclude_tools: vec![],
         };
-        let ctx = self.run_command_context_for_snapshot(root, false);
+        let isolation = self.admitted_isolation(&j.preparation_id)?;
+        let ctx = self.run_command_context_for_snapshot(root, false, isolation);
         let result = run_command_tool(&decl, args, cancel.clone(), &ctx).await?;
         execution_trace::record_shared_command(trace, self, "recipe_command", &result);
         let out = format!(
@@ -442,7 +444,7 @@ impl Service {
     ) -> Result<()> {
         https_fetch::validate_recipe_package_url(url)?;
         let sandbox = path.parent().context("download destination parent")?;
-        if self.guarded_workspace_runs() {
+        if self.admitted_isolation(&j.preparation_id)?.guarded {
             self.finsafe_https_download(
                 j,
                 url,
