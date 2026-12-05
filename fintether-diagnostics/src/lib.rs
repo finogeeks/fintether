@@ -210,17 +210,47 @@ pub fn redact_paths_and_hosts(input: &str) -> String {
 
 /// Support-export origin URLs: scheme and redacted host only (no userinfo, port, path, query, or fragment).
 pub fn sanitize_url_for_export(url: &str) -> String {
-    let Some((scheme, _rest)) = url.split_once("://") else {
-        return url.to_string();
-    };
-    format!("{scheme}://{HOST_PLACEHOLDER}")
+    if let Some((scheme, _rest)) = split_http_scheme(url) {
+        let scheme = scheme.to_ascii_lowercase();
+        return format!("{scheme}://{HOST_PLACEHOLDER}");
+    }
+    if is_schemeless_origin_authority(url) {
+        return HOST_PLACEHOLDER.into();
+    }
+    url.to_string()
+}
+
+fn split_http_scheme(url: &str) -> Option<(&str, &str)> {
+    let bytes = url.as_bytes();
+    for i in 1..bytes.len().saturating_sub(2) {
+        if bytes[i] == b':' && bytes[i + 1] == b'/' && bytes[i + 2] == b'/' {
+            return Some((&url[..i], &url[i + 3..]));
+        }
+    }
+    None
+}
+
+fn is_schemeless_origin_authority(value: &str) -> bool {
+    if split_http_scheme(value).is_some() || value.is_empty() {
+        return false;
+    }
+    let host_port = value
+        .split('/')
+        .next()
+        .unwrap_or(value)
+        .split('?')
+        .next()
+        .unwrap_or(value);
+    if host_port.starts_with('[') {
+        return host_port.contains(']');
+    }
+    host_port.contains(':') && !host_port.contains(' ')
 }
 
 fn url_host_re() -> &'static regex::Regex {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        regex::Regex::new(r"https?://[^\s\x22\x27]+|wss?://[^\s\x22\x27]+")
-            .expect("url host pattern")
+        regex::Regex::new(r"(?i)(?:https?|wss?)://[^\s\x22\x27]+").expect("url host pattern")
     })
 }
 
@@ -549,6 +579,40 @@ mod tests {
         assert!(!summary.contains("?y"));
         assert!(!summary.contains("8443"));
         assert!(summary.contains("Could not reach the gateway protected-resource metadata."));
+    }
+
+    #[test]
+    fn export_scrubs_uppercase_scheme_origin_label() {
+        let raw = "target=paired_gateway origin=HTTPS://user:pw@host:8443/x?y: connect failed";
+        let summary = summary_for_export("gateway_unreachable", CheckStatus::Fail, raw);
+        assert!(summary.contains("target=paired_gateway origin=https://<host>:"));
+        assert!(!summary.contains("user"));
+        assert!(!summary.contains("pw"));
+        assert!(!summary.contains("8443"));
+        assert!(!summary.contains("/x"));
+        assert!(!summary.contains("?y"));
+    }
+
+    #[test]
+    fn export_scrubs_mixed_case_scheme_urls_in_message_tail() {
+        let tail = "saw HTTPS://user:pw@host:8443/x?y and Wss://evil.example/path";
+        let out = redact_paths_and_hosts(tail);
+        assert!(!out.contains("user"));
+        assert!(!out.contains("pw"));
+        assert!(!out.contains("8443"));
+        assert!(!out.contains("/x"));
+        assert!(!out.contains("?y"));
+        assert!(!out.contains("evil.example"));
+        assert!(out.contains("https://<host>"));
+        assert!(out.contains("wss://<host>"));
+    }
+
+    #[test]
+    fn export_schemeless_origin_in_label_becomes_host_placeholder() {
+        let raw = "target=paired_gateway origin=host:8443: connect failed";
+        let summary = summary_for_export("gateway_unreachable", CheckStatus::Fail, raw);
+        assert!(summary.starts_with("target=paired_gateway origin=<host>:"));
+        assert!(!summary.contains("8443"));
     }
 
     #[test]

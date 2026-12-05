@@ -95,6 +95,19 @@ fn export_summary_strips_userinfo_path_and_query_from_origin_label() {
 }
 
 #[test]
+fn export_summary_scrubs_http_uppercase_origin_label() {
+    use fintether_diagnostics::{redact_paths_and_hosts, summary_for_export, CheckStatus};
+    let raw = "target=reachability_override origin=Http://user:pw@host:8443/x?y: down";
+    let out = summary_for_export("gateway_unreachable", CheckStatus::Fail, raw);
+    assert!(out.contains("target=reachability_override origin=http://<host>:"));
+    assert!(!out.contains("user"));
+    assert!(!out.contains("pw"));
+    assert!(!out.contains("8443"));
+    let tail = redact_paths_and_hosts("error at HTTPS://user:pw@host:8443/x?y");
+    assert_eq!(tail, "error at https://<host>");
+}
+
+#[test]
 fn export_summary_forged_target_in_tail_is_not_parsed_as_label() {
     use fintether_diagnostics::{summary_for_export, CheckStatus};
     let raw = "target=paired_gateway origin=https://good.example: tail target=reachability_override origin=https://evil.example: detail";
