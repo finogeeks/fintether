@@ -277,6 +277,8 @@ cargo test -p fintether-integration
 
 CI: `cargo test --workspace --exclude fintether-integration`, then build the three binaries, then `cargo test -p fintether-integration` (see `.github/workflows/ci.yml`).
 
+Declared-tool unit tests that need a no-output success executable resolve `true` at runtime (`/usr/bin/true` on macOS, `/bin/true` on many Linux images) instead of hard-coding a single path.
+
 One command locally:
 
 ```bash

@@ -2721,6 +2721,29 @@ mod arc_medium_tests {
         path
     }
 
+    /// `true` lives at `/usr/bin/true` on macOS and `/bin/true` on many Linux images.
+    fn resolve_true_executable() -> PathBuf {
+        if let Ok(out) = std::process::Command::new("sh")
+            .arg("-c")
+            .arg("command -v true 2>/dev/null || type -p true 2>/dev/null")
+            .output()
+        {
+            if out.status.success() {
+                let path = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if !path.is_empty() && std::path::Path::new(&path).is_file() {
+                    return PathBuf::from(path);
+                }
+            }
+        }
+        for candidate in ["/usr/bin/true", "/bin/true"] {
+            let p = PathBuf::from(candidate);
+            if p.is_file() {
+                return p;
+            }
+        }
+        PathBuf::from("true")
+    }
+
     fn command_reader(
         dir: &tempfile::TempDir,
         policy_text: &[u8],
@@ -2830,19 +2853,34 @@ args_template = ["EXPLICIT_TOOLS_FILE"]
     async fn declared_tool_success_reply_omits_command_line() {
         let d = tempfile::tempdir().unwrap();
         let token = "--token=abc-credential-value";
-        let tools = r#"[[tools]]
+        let true_cmd = resolve_true_executable();
+        let true_cmd_str = true_cmd.to_string_lossy();
+        let spawn_ok = std::process::Command::new(&true_cmd)
+            .arg(token)
+            .status()
+            .expect("spawn fixture true");
+        assert!(
+            spawn_ok.success(),
+            "fixture executable {true_cmd_str} must accept arbitrary args on this host"
+        );
+        let tools = format!(
+            r#"[[tools]]
 name = "quiet"
 description = "Succeeds without printing arguments"
 kind = "command"
 intent = "read"
-command = "/bin/true"
-args_template = ["{{flag}}"]
-input_schema = { type = "object", properties = { flag = { type = "string" } }, required = ["flag"] }
+command = "{true_cmd_str}"
+args_template = ["{{{{flag}}}}"]
+input_schema = {{ type = "object", properties = {{ flag = {{ type = "string" }} }}, required = ["flag"] }}
 timeout_secs = 10
 max_output_bytes = 65536
-"#;
-        let (_, mut reader) =
-            command_reader(&d, br#"{"default":"deny","tiers":{"read":"allow"}}"#, tools);
+"#
+        );
+        let (_, mut reader) = command_reader(
+            &d,
+            br#"{"default":"deny","tiers":{"read":"allow"}}"#,
+            &tools,
+        );
         let call = command_call(
             "quiet",
             ToolIntent::Read,
@@ -2853,7 +2891,10 @@ max_output_bytes = 65536
             .execute(&call, "device", d.path(), Some(&identity().owner))
             .await
             .unwrap();
-        assert_eq!(result.error_code, None, "{result:?}");
+        assert_eq!(
+            result.error_code, None,
+            "declared quiet tool should succeed when {true_cmd_str} spawns; result={result:?}"
+        );
         let rendered = serde_json::to_string(&result).unwrap();
         assert!(
             !rendered.contains(token),
@@ -2868,8 +2909,8 @@ max_output_bytes = 65536
             "declared-tool reply must omit execution metadata: {rendered}"
         );
         assert!(
-            !rendered.contains("/bin/true"),
-            "declared-tool reply must omit the command: {rendered}"
+            !rendered.contains(true_cmd_str.as_ref()),
+            "declared-tool reply must omit the command path: {rendered}"
         );
         let body = result.result.expect("success body");
         assert_eq!(body["stdout"], "");
