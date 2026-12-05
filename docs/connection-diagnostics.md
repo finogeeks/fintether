@@ -41,6 +41,15 @@ Re-run after each fix. A successful enrollment check does **not** require pairin
 
 Remediation text for each code is returned in the JSON `remediation` field and printed after `FAIL` lines.
 
+Remote check summaries are prefixed with an origin target so support exports stay unambiguous:
+
+| Summary prefix | Meaning |
+|----------------|---------|
+| `target=reachability_override origin=<URL>:` | Reachability/metadata checked the `--origin` URL (or the only origin when unpaired) |
+| `target=paired_gateway origin=<URL>:` | Device credential or gateway enrollment checks used the origin stored in `pairing.json` only |
+
+Device credential HTTP requests use the paired origin from `pairing.json`, do not follow redirects, and never use `--origin` or other overrides for the token POST.
+
 ## MCP client: `GET /v1/diagnostics/connection`
 
 Use the same OAuth **access token** as `/mcp`. No cookies.

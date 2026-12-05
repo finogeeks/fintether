@@ -54,7 +54,11 @@ jsonschema = { version = "0.26", default-features = false, features = ["resolve-
 [dev-dependencies]
 tempfile = "3"
 ed25519-dalek = { workspace = true }
-http.workspace = true
+http = { workspace = true }
+hyper = { workspace = true }
+hyper-util = { workspace = true, features = ["server-auto", "tokio"] }
+http-body-util = "0.1"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
