@@ -1,4 +1,5 @@
 //! Opt-in, grant-bound environment provisioning over the signed owner channel.
+mod execution_trace;
 mod https_fetch;
 mod project;
 mod recipes;
@@ -33,6 +34,8 @@ pub const ISOLATION_BANNER: &str = "Workspace execution: os_account_permissions 
 pub const GUARDED_ISOLATION_BANNER: &str = "Workspace execution: finsafe (preparation and task subprocesses run via FinShield; not an OS sandbox for the daemon itself)";
 pub const GUARDED_REQUIRES_INVOKER: &str =
     "workspace isolation mode finsafe requires finsafe execution backend and FinSafe CLI";
+pub const GUARDED_PLATFORM_UNSUPPORTED: &str =
+    "guarded_platform_unsupported: FinShield guarded workspace execution is not supported on this OS";
 
 /// Capability report for account-permission mode (default when no environment service).
 pub fn isolation_report_account_default() -> Value {
@@ -314,6 +317,8 @@ impl Service {
             .as_deref()
             .unwrap_or(ACCOUNT_PERMISSIONS_MODE);
         if effective == GUARDED_MODE {
+            #[cfg(target_os = "windows")]
+            anyhow::bail!("{}", GUARDED_PLATFORM_UNSUPPORTED);
             ensure!(finsafe.is_some(), "{}", GUARDED_REQUIRES_INVOKER);
         }
         let root = data.join("remote-environments");
@@ -716,10 +721,13 @@ impl Service {
                         }
                         Finish::Failed => {
                             done.state = "failed".into();
-                            done.error_code = Some("preparation_failed".into());
                             if let Err(e) = result {
+                                done.error_code =
+                                    Some(execution_trace::preparation_error_code(&e).into());
                                 done.diagnostic =
                                     Some(format!("{e:#}").chars().take(1500).collect());
+                            } else {
+                                done.error_code = Some("preparation_failed".into());
                             }
                         }
                     }
@@ -1917,6 +1925,60 @@ mod tests {
             JOBS_PER_BINDING
         );
     }
+    #[test]
+    fn preparation_error_code_classifies_finsafe_failures() {
+        let invoke = anyhow::anyhow!("finsafe_invoke_failed: transport");
+        assert_eq!(
+            execution_trace::preparation_error_code(&invoke),
+            "finsafe_invoke_failed"
+        );
+        let platform = anyhow::anyhow!("{GUARDED_PLATFORM_UNSUPPORTED}");
+        assert_eq!(
+            execution_trace::preparation_error_code(&platform),
+            "guarded_platform_unsupported"
+        );
+        let policy = anyhow::anyhow!("finsafe policy materialize failed");
+        assert_eq!(
+            execution_trace::preparation_error_code(&policy),
+            "finsafe_policy_failed"
+        );
+    }
+
+    #[tokio::test]
+    async fn subprocess_trace_merges_into_verification() {
+        use crate::declared_tools::process::ExecResult;
+        let trace = execution_trace::shared_subprocess_trace();
+        let base = json!({"recipe_id":"python"});
+        let empty = execution_trace::finalize_verification(&trace, base.clone());
+        assert_eq!(empty["recipe_id"], "python");
+        assert!(empty.get("subprocess_execution").is_none());
+        let result = ExecResult {
+            exit_code: 0,
+            timed_out: false,
+            duration_ms: 1,
+            output_bytes: 0,
+            resolved_command: "python -V".into(),
+            value: json!({"__fintether_exec":{"execution_backend":"finsafe","exit_code":0}}),
+        };
+        let t = tempfile::tempdir().unwrap();
+        let path = t.path().join("policy.json");
+        write_policy(
+            &path,
+            json!({"allowed_recipes":["python"],"allow_account_permissions":true}),
+        );
+        let s = Service::open(t.path(), path, None).unwrap();
+        execution_trace::record_shared_command(&trace, &s, "recipe_command", &result);
+        let merged = execution_trace::finalize_verification(
+            &trace,
+            json!({"recipe_id":"python","protection":s.protection_label()}),
+        );
+        let steps = merged["subprocess_execution"]
+            .as_array()
+            .expect("subprocess_execution");
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0]["finsafe_wrapped"], json!(true));
+    }
+
     #[test]
     fn a_published_snapshot_stays_ready_if_cancellation_arrives_late() {
         assert!(matches!(classify_finish(true, false, true), Finish::Ready));

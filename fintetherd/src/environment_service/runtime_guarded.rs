@@ -13,13 +13,19 @@ use tokio::sync::watch;
 struct GuardedRuntimePrepareHooks {
     service: Service,
     cancel: watch::Receiver<bool>,
+    trace: execution_trace::SharedSubprocessTrace,
 }
 
 impl GuardedRuntimePrepareHooks {
-    fn new(service: &Service, cancel: watch::Receiver<bool>) -> Self {
+    fn new(
+        service: &Service,
+        cancel: watch::Receiver<bool>,
+        trace: execution_trace::SharedSubprocessTrace,
+    ) -> Self {
         Self {
             service: Service(service.0.clone()),
             cancel,
+            trace,
         }
     }
 
@@ -51,6 +57,12 @@ impl GuardedRuntimePrepareHooks {
             .service
             .run_command_context_for_snapshot(sandbox_root, false);
         let result = run_command_tool(&decl, argv, self.cancel.clone(), &ctx).await?;
+        execution_trace::record_shared_command(
+            &self.trace,
+            &self.service,
+            "runtime_prepare",
+            &result,
+        );
         ensure!(
             result.exit_code == 0 && !result.timed_out,
             "runtime prepare command failed (exit {}): {}",
@@ -127,6 +139,22 @@ impl RuntimePrepareHooks for GuardedRuntimePrepareHooks {
             }
             other => anyhow::bail!("unsupported runtime archive format: {other}"),
         }
+        let dest = dest.to_path_buf();
+        let package = package.clone();
+        tokio::task::spawn_blocking(move || {
+            let exe = dest.join(&package.root).join(&package.executable);
+            ensure!(exe.is_file(), "runtime package missing interpreter");
+            ensure!(
+                exe.canonicalize()?.starts_with(dest.canonicalize()?),
+                "interpreter outside package"
+            );
+            ensure!(
+                !fs::symlink_metadata(&dest)?.file_type().is_symlink(),
+                "runtime extract root is a symlink"
+            );
+            Ok::<_, anyhow::Error>(())
+        })
+        .await??;
         Ok(())
     }
 
@@ -164,9 +192,10 @@ pub(super) async fn prepare_runtime_guarded(
     language: &str,
     archive: &Path,
     cancel: watch::Receiver<bool>,
+    trace: execution_trace::SharedSubprocessTrace,
 ) -> Result<fintether_runtime::Environment> {
     ensure!(service.guarded_workspace_runs(), "guarded runtime only");
-    let hooks = GuardedRuntimePrepareHooks::new(service, cancel.clone());
+    let hooks = GuardedRuntimePrepareHooks::new(service, cancel.clone(), trace);
     let mut signal = cancel;
     tokio::select! {
         result = manager.prepare_with_hooks(language, Some(archive), Some(&hooks)) => result,

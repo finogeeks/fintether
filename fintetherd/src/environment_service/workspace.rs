@@ -1024,7 +1024,9 @@ impl Service {
                         );
                         done.logs_truncated |= r.value["truncated"].as_bool().unwrap_or(false);
                         let cancelled = r.value["cancelled"].as_bool().unwrap_or(false);
-                        done.steps.push(json!({"index":index,"exit_code":r.exit_code,"duration_ms":r.duration_ms,"timed_out":r.timed_out,"cancelled":cancelled}));
+                        done.steps.push(execution_trace::workspace_step_record(
+                            self, index, &r, cancelled,
+                        ));
                         done.state = if cancelled {
                             "cancelled"
                         } else if r.timed_out {

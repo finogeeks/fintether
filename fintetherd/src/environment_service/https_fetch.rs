@@ -81,6 +81,7 @@ impl Service {
         max_bytes: u64,
         max_redirects: u32,
         cancel: watch::Receiver<bool>,
+        trace: &execution_trace::SharedSubprocessTrace,
     ) -> Result<()> {
         private_subdir(sandbox_root)?;
         if let Some(parent) = path.parent() {
@@ -118,6 +119,7 @@ impl Service {
         ];
         let ctx = self.run_command_context_for_https_fetch(sandbox_root);
         let result = run_command_tool(&decl, argv, cancel.clone(), &ctx).await?;
+        execution_trace::record_shared_command(trace, self, "https_fetch", &result);
         ensure!(
             result.exit_code == 0 && !result.timed_out,
             "environment fetch failed (exit {}): {}",

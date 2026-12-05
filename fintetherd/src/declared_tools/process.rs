@@ -406,7 +406,8 @@ async fn run_via_finsafe(
             },
             cancel,
         )
-        .await?;
+        .await
+        .map_err(|e| anyhow::anyhow!("finsafe_invoke_failed: {e:#}"))?;
     let duration_ms = started.elapsed().as_millis() as u64;
     let cancelled = out.termination_reason.as_deref() == Some("cancelled");
     let timed_out = out.timed_out;
