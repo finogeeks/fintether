@@ -42,6 +42,32 @@ jobs:
       - name: Prepare real Python and Node, execute generated code, fix errors, inspect artifacts
         run: cargo test --locked -p fintether-runtime --test prepared_environments -- --ignored --nocapture
 
+  guarded-workspace-boundary:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Build FinShield test double
+        run: cargo build --locked -p fintether-testkit --bin finsafe_fake
+      - name: Guarded workspace boundary (fake wrapper; not an OS sandbox)
+        run: cargo test --locked -p fintetherd guarded_boundary -- --nocapture
+
+  guarded-windows-unsupported:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Windows refuses guarded workspace admission
+        run: cargo test --locked -p fintetherd guarded_policy_requires_finsafe_invoker_at_open -- --nocapture
+
   mcp-environment-smoke:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

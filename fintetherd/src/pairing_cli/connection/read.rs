@@ -216,6 +216,7 @@ impl Reader {
             finsafe_workspace_task: false,
             finsafe_environment_prep: false,
             finsafe_environment_https_fetch: false,
+            finsafe_task_network: "none".into(),
         }
     }
     fn finsafe_ledger(&self) -> bool {

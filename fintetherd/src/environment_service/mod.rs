@@ -1,4 +1,7 @@
 //! Opt-in, grant-bound environment provisioning over the signed owner channel.
+mod execution_trace;
+#[cfg(test)]
+mod guarded_boundary;
 mod https_fetch;
 mod project;
 mod recipes;
@@ -33,6 +36,8 @@ pub const ISOLATION_BANNER: &str = "Workspace execution: os_account_permissions 
 pub const GUARDED_ISOLATION_BANNER: &str = "Workspace execution: finsafe (preparation and task subprocesses run via FinShield; not an OS sandbox for the daemon itself)";
 pub const GUARDED_REQUIRES_INVOKER: &str =
     "workspace isolation mode finsafe requires finsafe execution backend and FinSafe CLI";
+pub const GUARDED_PLATFORM_UNSUPPORTED: &str =
+    "guarded_platform_unsupported: FinShield guarded workspace execution is not supported on this OS";
 
 /// Capability report for account-permission mode (default when no environment service).
 pub fn isolation_report_account_default() -> Value {
@@ -60,6 +65,9 @@ struct Policy {
     /// `os_account_permissions` keeps the omitted-field policy digest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     isolation_mode: Option<String>,
+    /// Workspace-task FinShield network: omitted/`none` (no network) or `host`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    guarded_task_network: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     workspace_execution: Option<workspace::ExecutionPolicy>,
 }
@@ -79,6 +87,13 @@ fn normalize_isolation_mode(p: &mut Policy) -> Result<()> {
             p.isolation_mode = Some(GUARDED_MODE.into());
         }
         Some(_) => anyhow::bail!(ISOLATION_MODE_UNKNOWN),
+    }
+    match p.guarded_task_network.as_deref() {
+        None | Some("") | Some("none") => p.guarded_task_network = None,
+        Some("host") => {}
+        Some(_) => anyhow::bail!(
+            "unknown guarded_task_network; refusing without account-permission fallback"
+        ),
     }
     Ok(())
 }
@@ -142,6 +157,37 @@ fn policy(path: &Path) -> Result<(Policy, String)> {
         Ok((p, policy_digest))
     }
 }
+
+/// Execution mode and task network required by one loaded policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Isolation {
+    pub guarded: bool,
+    pub host_task_network: bool,
+}
+impl Isolation {
+    pub fn task_network(&self) -> &'static str {
+        if self.host_task_network {
+            "host"
+        } else {
+            "none"
+        }
+    }
+}
+
+/// Refuses a policy that this process cannot honour, e.g. guarded mode
+/// without the FinShield invoker configured when `connect` started.
+fn isolation_for(p: &Policy, has_invoker: bool) -> Result<Isolation> {
+    let guarded = p.isolation_mode.as_deref() == Some(GUARDED_MODE);
+    if guarded {
+        #[cfg(target_os = "windows")]
+        anyhow::bail!("{}", GUARDED_PLATFORM_UNSUPPORTED);
+        ensure!(has_invoker, "{}", GUARDED_REQUIRES_INVOKER);
+    }
+    Ok(Isolation {
+        guarded,
+        host_task_network: p.guarded_task_network.as_deref() == Some("host"),
+    })
+}
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Workspace {
@@ -204,7 +250,9 @@ const DISCOVERY_READY_LIMIT: usize = 16;
 struct Inner {
     root: PathBuf,
     policy: PathBuf,
-    effective_isolation: String,
+    /// Isolation of the most recently loaded policy; reports only. Subprocess
+    /// contexts come from `admitted_isolation`, which reloads the policy.
+    isolation: Mutex<Isolation>,
     finsafe: Option<Arc<dyn crate::finsafe::FinSafeInvoker>>,
     active: Mutex<HashMap<String, Active>>,
     /// First cancellation cause per active job; lock only after `active`.
@@ -229,7 +277,33 @@ impl Inner {
 pub struct Service(Arc<Inner>);
 impl Service {
     pub fn guarded_workspace_runs(&self) -> bool {
-        self.0.effective_isolation == GUARDED_MODE
+        self.loaded_isolation().guarded
+    }
+
+    fn loaded_isolation(&self) -> Isolation {
+        *self.0.isolation.lock()
+    }
+
+    fn current_policy(&self) -> Result<(Policy, String, Isolation)> {
+        let (p, policy_digest) = policy(&self.0.policy)?;
+        let isolation = isolation_for(&p, self.0.finsafe.is_some())?;
+        *self.0.isolation.lock() = isolation;
+        Ok((p, policy_digest, isolation))
+    }
+
+    /// Isolation for the next subprocess of an active job. The policy is
+    /// reloaded and must still be the one the job was admitted under.
+    pub(super) fn admitted_isolation(&self, job_id: &str) -> Result<Isolation> {
+        let admitted = self
+            .0
+            .active
+            .lock()
+            .get(job_id)
+            .map(|a| a.policy_digest.clone())
+            .context("authorization_ended")?;
+        let (_, current, isolation) = self.current_policy().context("policy_changed")?;
+        ensure!(current == admitted, "policy_changed");
+        Ok(isolation)
     }
 
     pub fn protection_label(&self) -> &'static str {
@@ -261,15 +335,17 @@ impl Service {
         &self,
         root: &Path,
         for_workspace_task: bool,
+        isolation: Isolation,
     ) -> crate::declared_tools::process::RunCommandContext {
         let policy_roots = self.prep_snapshot_roots(root);
-        if self.guarded_workspace_runs() {
+        if isolation.guarded {
             crate::declared_tools::process::RunCommandContext {
                 finsafe: self.0.finsafe.clone(),
                 policy_roots,
                 finsafe_workspace_task: for_workspace_task,
                 finsafe_environment_prep: !for_workspace_task,
                 finsafe_environment_https_fetch: false,
+                finsafe_task_network: isolation.task_network().into(),
             }
         } else {
             crate::declared_tools::process::RunCommandContext::builtin(policy_roots)
@@ -289,6 +365,8 @@ impl Service {
                 "unsupported_modes": [],
                 "workspace_task_execution_backend": "finsafe",
                 "preparation_execution_backend": "finsafe",
+                "guarded_task_network": self.loaded_isolation().task_network(),
+                "windows_guarded_status": "unverified",
             })
         } else {
             isolation_report_account_default()
@@ -309,13 +387,7 @@ impl Service {
         finsafe: Option<Arc<dyn crate::finsafe::FinSafeInvoker>>,
     ) -> Result<Self> {
         let (policy_snapshot, _) = policy(&policy_path)?;
-        let effective = policy_snapshot
-            .isolation_mode
-            .as_deref()
-            .unwrap_or(ACCOUNT_PERMISSIONS_MODE);
-        if effective == GUARDED_MODE {
-            ensure!(finsafe.is_some(), "{}", GUARDED_REQUIRES_INVOKER);
-        }
+        let isolation = isolation_for(&policy_snapshot, finsafe.is_some())?;
         let root = data.join("remote-environments");
         // Creates/protects native private storage; shared runtime cache sits here.
         fintether_runtime::Manager::new(&root)?;
@@ -347,7 +419,7 @@ impl Service {
         let service = Self(Arc::new(Inner {
             root,
             policy: policy_path,
-            effective_isolation: effective.into(),
+            isolation: Mutex::new(isolation),
             finsafe,
             active: Mutex::new(HashMap::new()),
             cancel_reasons: Mutex::new(HashMap::new()),
@@ -371,7 +443,7 @@ impl Service {
         tokio::spawn(async move {
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                let current = policy(&monitor.0.policy).ok().map(|(_, d)| d);
+                let current = monitor.current_policy().ok().map(|(_, d, _)| d);
                 for (id, active) in monitor.0.active.lock().iter() {
                     let now = now_ms();
                     let reason = if current.as_ref() != Some(&active.policy_digest) {
@@ -483,7 +555,7 @@ impl Service {
             self.0.audit.append("environment_call_refused",json!({"request_id":call.request_id,"expires_at":call.expires_at,"observed_at":now_ms(),"operation_valid":call.operation.valid()}))?;
             anyhow::bail!("invalid_environment_call");
         }
-        let (p, policy_digest) = policy(&self.0.policy).context("environment_policy_denied")?;
+        let (p, policy_digest, _) = self.current_policy().context("environment_policy_denied")?;
         match &call.operation {
             Operation::Workspace { request } => {
                 self.workspace_operation(call, request, &p, &policy_digest)
@@ -716,10 +788,13 @@ impl Service {
                         }
                         Finish::Failed => {
                             done.state = "failed".into();
-                            done.error_code = Some("preparation_failed".into());
                             if let Err(e) = result {
+                                done.error_code =
+                                    Some(execution_trace::preparation_error_code(&e).into());
                                 done.diagnostic =
                                     Some(format!("{e:#}").chars().take(1500).collect());
+                            } else {
+                                done.error_code = Some("preparation_failed".into());
                             }
                         }
                     }
@@ -1453,6 +1528,13 @@ mod tests {
             json!({"allowed_recipes":["python"],"allow_guarded_workspace":true,"isolation_mode":"finsafe"}),
         );
         let error = Service::open(t.path(), path.clone(), None).err().unwrap();
+        // Windows refuses the OS before it can ask for a FinSafe CLI.
+        #[cfg(windows)]
+        assert!(
+            error.to_string().contains("guarded_platform_unsupported"),
+            "{error}"
+        );
+        #[cfg(not(windows))]
         assert_eq!(error.to_string(), GUARDED_REQUIRES_INVOKER);
         for (mode, expected) in [
             (json!("sandbox"), ISOLATION_MODE_UNKNOWN),
@@ -1527,6 +1609,12 @@ mod tests {
             }),
         );
         let err = Service::open(t.path(), path, None).err().unwrap();
+        #[cfg(windows)]
+        assert!(
+            err.to_string().contains("guarded_platform_unsupported"),
+            "{err}"
+        );
+        #[cfg(not(windows))]
         assert_eq!(err.to_string(), GUARDED_REQUIRES_INVOKER);
     }
 
@@ -1594,6 +1682,13 @@ mod tests {
         let invoker = Arc::new(StubFinSafeInvoker {
             policy_dir: t.path().join("finsafe-policies"),
         });
+        if cfg!(windows) {
+            let err = Service::open(t.path(), path.clone(), Some(invoker.clone()))
+                .err()
+                .unwrap();
+            assert!(err.to_string().contains("guarded_platform_unsupported"));
+            return;
+        }
         let s = Service::open(t.path(), path, Some(invoker)).unwrap();
         assert!(s.guarded_workspace_runs());
         assert_eq!(
@@ -1660,6 +1755,13 @@ mod tests {
         let invoker = Arc::new(StubFinSafeInvoker {
             policy_dir: t.path().join("finsafe-policies"),
         });
+        if cfg!(windows) {
+            let err = Service::open(t.path(), path.clone(), Some(invoker.clone()))
+                .err()
+                .unwrap();
+            assert!(err.to_string().contains("guarded_platform_unsupported"));
+            return;
+        }
         let s = Service::open(t.path(), path, Some(invoker)).unwrap();
         let found = value(&s, Operation::Discover {});
         assert_eq!(found["protection"], json!(GUARDED_MODE));
@@ -1672,6 +1774,8 @@ mod tests {
             json!([ACCOUNT_PERMISSIONS_MODE, GUARDED_MODE])
         );
         assert_eq!(isolation["unsupported_modes"], json!([]));
+        assert_eq!(isolation["guarded_task_network"], json!("none"));
+        assert_eq!(isolation["windows_guarded_status"], json!("unverified"));
     }
 
     /// A line that mentions sandboxing must say what is *not* provided.
@@ -1917,6 +2021,95 @@ mod tests {
             JOBS_PER_BINDING
         );
     }
+    #[test]
+    fn preparation_error_code_classifies_finsafe_failures() {
+        let invoke = anyhow::anyhow!("finsafe_invoke_failed: transport");
+        assert_eq!(
+            execution_trace::preparation_error_code(&invoke),
+            "finsafe_invoke_failed"
+        );
+        let platform = anyhow::anyhow!("{GUARDED_PLATFORM_UNSUPPORTED}");
+        assert_eq!(
+            execution_trace::preparation_error_code(&platform),
+            "guarded_platform_unsupported"
+        );
+        let policy = anyhow::anyhow!("finsafe policy materialize failed");
+        assert_eq!(
+            execution_trace::preparation_error_code(&policy),
+            "finsafe_policy_failed"
+        );
+    }
+
+    #[tokio::test]
+    async fn subprocess_trace_merges_into_verification() {
+        use crate::declared_tools::process::ExecResult;
+        let trace = execution_trace::shared_subprocess_trace();
+        let base = json!({"recipe_id":"python"});
+        let empty = execution_trace::finalize_verification(&trace, base.clone());
+        assert_eq!(empty["recipe_id"], "python");
+        assert!(empty.get("subprocess_execution").is_none());
+        let result = ExecResult {
+            exit_code: 0,
+            timed_out: false,
+            duration_ms: 1,
+            output_bytes: 0,
+            resolved_command: "python -V".into(),
+            value: json!({"__fintether_exec":{"execution_backend":"finsafe","exit_code":0}}),
+        };
+        let t = tempfile::tempdir().unwrap();
+        let path = t.path().join("policy.json");
+        write_policy(
+            &path,
+            json!({"allowed_recipes":["python"],"allow_account_permissions":true}),
+        );
+        let s = Service::open(t.path(), path, None).unwrap();
+        execution_trace::record_shared_command(&trace, &s, "recipe_command", &result);
+        let merged = execution_trace::finalize_verification(
+            &trace,
+            json!({"recipe_id":"python","protection":s.protection_label()}),
+        );
+        let steps = merged["subprocess_execution"]
+            .as_array()
+            .expect("subprocess_execution");
+        assert_eq!(steps.len(), 1);
+        assert_eq!(steps[0]["finsafe_wrapped"], json!(true));
+        assert_eq!(steps[0]["execution"]["execution_backend"], json!("finsafe"));
+        for i in 0..40 {
+            execution_trace::record_shared_command(
+                &trace,
+                &s,
+                "recipe_command",
+                &ExecResult {
+                    exit_code: 0,
+                    timed_out: false,
+                    duration_ms: 1,
+                    output_bytes: 0,
+                    resolved_command: format!(
+                        "npm ci --cache /very/long/path/{i} {}",
+                        "x".repeat(400)
+                    ),
+                    value: json!({"__fintether_exec":{"execution_backend":"finsafe","exit_code":0,"resolved_command":format!("{}", "y".repeat(500))}}),
+                },
+            );
+        }
+        let merged =
+            execution_trace::finalize_verification(&trace, json!({"recipe_id":"node-pptx"}));
+        let reply = json!({
+            "preparation_id": "p",
+            "state": "ready",
+            "logs": vec!["l".repeat(240); 8],
+            "verification": merged,
+        });
+        let bytes = serde_json::to_vec(&reply).unwrap();
+        assert!(
+            bytes.len() <= 10_000,
+            "environment reply {} bytes",
+            bytes.len()
+        );
+        assert_eq!(merged["subprocess_execution"].as_array().unwrap().len(), 12);
+        assert!(merged["subprocess_execution_omitted"].as_u64().unwrap() >= 1);
+    }
+
     #[test]
     fn a_published_snapshot_stays_ready_if_cancellation_arrives_late() {
         assert!(matches!(classify_finish(true, false, true), Finish::Ready));

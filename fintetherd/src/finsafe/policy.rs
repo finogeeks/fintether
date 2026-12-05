@@ -370,6 +370,7 @@ pub fn policy_for_environment_https_fetch(
             mode: finsafe_stdio_capture_mode(),
         }),
     );
+    policy.degrade.allow_fallback = false;
     policy.filesystem.deny_read_paths = deny_read_paths_under_writable(roots);
     policy
 }
@@ -395,24 +396,28 @@ pub fn policy_for_environment_prep(
             mode: finsafe_stdio_capture_mode(),
         }),
     );
+    policy.degrade.allow_fallback = false;
     policy.filesystem.deny_read_paths = deny_read_paths_under_writable(roots);
     policy
 }
 
 /// FinShield wrapper for an owner-authorized workspace task step (short-lived, RW sandbox).
+/// `network` is the owner choice: `none` (default) or `host`.
 pub fn policy_for_workspace_task(
     roots: &PolicyRoots,
     program: &str,
     timeout_secs: u64,
+    network: &str,
 ) -> WrapperPolicyFile {
     let mut read_only = roots.host_read_paths();
     read_only.push(finsafe_policy_path(&roots.read_root));
     read_only.extend(finsafe_allow_program_paths(program));
     let read_write = vec![finsafe_policy_path(&roots.sandbox_root)];
+    let network = if network == "host" { "host" } else { "none" };
     let mut policy = shell_policy(
         roots,
         "short-lived",
-        "host",
+        network,
         read_only,
         read_write,
         Some(timeout_secs.saturating_mul(1000)),
@@ -420,6 +425,7 @@ pub fn policy_for_workspace_task(
             mode: finsafe_stdio_capture_mode(),
         }),
     );
+    policy.degrade.allow_fallback = false;
     policy.filesystem.deny_read_paths = deny_read_paths_under_writable(roots);
     policy
 }
@@ -558,6 +564,22 @@ mod tests {
             data_dir: PathBuf::from("/tmp/data"),
             policy_dir: PathBuf::from("/tmp/policy"),
         }
+    }
+
+    #[test]
+    fn environment_wrapper_policies_fail_closed_and_split_network() {
+        let roots = sample_roots();
+        let prep = policy_for_environment_prep(&roots, "/bin/true", 5);
+        assert!(!prep.degrade.allow_fallback);
+        assert_eq!(prep.network.as_str(), "none");
+        let fetch = policy_for_environment_https_fetch(&roots, "/usr/bin/curl", 5);
+        assert!(!fetch.degrade.allow_fallback);
+        assert_eq!(fetch.network.as_str(), "host");
+        let offline = policy_for_workspace_task(&roots, "/bin/true", 5, "none");
+        assert!(!offline.degrade.allow_fallback);
+        assert_eq!(offline.network.as_str(), "none");
+        let online = policy_for_workspace_task(&roots, "/bin/true", 5, "host");
+        assert_eq!(online.network.as_str(), "host");
     }
 
     #[test]

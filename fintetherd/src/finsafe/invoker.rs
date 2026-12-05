@@ -265,6 +265,13 @@ impl FinSafeInvoker for ShellFinSafeInvoker {
         cmd.stdin(Stdio::null());
         cmd.stdout(Stdio::piped());
         cmd.stderr(Stdio::piped());
+        #[cfg(unix)]
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::setpgid(0, 0);
+                Ok(())
+            });
+        }
         apply_finsafe_child_env(&mut cmd, &req);
         if let Some(cwd) = &req.cwd {
             cmd.current_dir(cwd);
@@ -289,8 +296,7 @@ impl FinSafeInvoker for ShellFinSafeInvoker {
                 _ = cancel.changed() => {
                     if *cancel.borrow_and_update() {
                         cancelled = true;
-                        let _ = child.kill().await;
-                        let _ = child.wait().await;
+                        terminate_finsafe_tree(&mut child).await;
                         break None;
                     }
                 }
@@ -298,8 +304,7 @@ impl FinSafeInvoker for ShellFinSafeInvoker {
                     break match res {
                         Err(_) => {
                             timed_out = true;
-                            let _ = child.kill().await;
-                            let _ = child.wait().await;
+                            terminate_finsafe_tree(&mut child).await;
                             None
                         }
                         Ok(status) => status.ok(),
@@ -333,22 +338,20 @@ impl FinSafeInvoker for ShellFinSafeInvoker {
             return Ok(out);
         }
 
+        // Without an envelope there is no confined exit code or posture, so
+        // only a run this process killed on timeout has a reportable outcome.
         let exit_code = exit_status.map(|s| s.code().unwrap_or(-1)).unwrap_or(-1);
-        if exit_code != 0 && !timed_out {
+        if !timed_out {
             anyhow::bail!(
-                "finsafe run failed (exit {exit_code}): stdout={finsafe_stdout} stderr={finsafe_stderr}"
+                "finsafe run returned no RunOutputV1 envelope (exit {exit_code}): stdout={finsafe_stdout} stderr={finsafe_stderr}"
             );
         }
 
         Ok(RunOutputV1 {
             schema: Some("RunOutputV1".into()),
-            exit_code: if timed_out { -1 } else { exit_code },
+            exit_code: -1,
             timed_out,
-            termination_reason: if timed_out {
-                Some("timeout".into())
-            } else {
-                None
-            },
+            termination_reason: Some("timeout".into()),
             stdout: finsafe_stdout,
             stderr: finsafe_stderr,
             attestation: None,
@@ -356,6 +359,26 @@ impl FinSafeInvoker for ShellFinSafeInvoker {
             ..Default::default()
         })
     }
+}
+
+async fn terminate_finsafe_tree(child: &mut Child) {
+    if let Some(pid) = child.id() {
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGKILL);
+            libc::kill(pid as i32, libc::SIGKILL);
+        }
+        #[cfg(windows)]
+        {
+            let _ = std::process::Command::new("taskkill")
+                .args(["/T", "/F", "/PID", &pid.to_string()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+    let _ = child.kill().await;
+    let _ = child.wait().await;
 }
 
 fn finsafe_run_stdio_flag() -> &'static str {

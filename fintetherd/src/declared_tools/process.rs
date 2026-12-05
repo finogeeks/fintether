@@ -26,6 +26,8 @@ pub struct RunCommandContext {
     pub finsafe_environment_prep: bool,
     /// Use [`policy_for_environment_https_fetch`] for pinned HTTPS package fetches.
     pub finsafe_environment_https_fetch: bool,
+    /// Owner choice for workspace-task network: `none` or `host`.
+    pub finsafe_task_network: String,
 }
 
 impl RunCommandContext {
@@ -36,6 +38,7 @@ impl RunCommandContext {
             finsafe_workspace_task: false,
             finsafe_environment_prep: false,
             finsafe_environment_https_fetch: false,
+            finsafe_task_network: "none".into(),
         }
     }
 }
@@ -168,6 +171,7 @@ pub async fn run_command_tool(
             ctx.finsafe_workspace_task,
             ctx.finsafe_environment_prep,
             ctx.finsafe_environment_https_fetch,
+            &ctx.finsafe_task_network,
         )
         .await;
     }
@@ -373,9 +377,10 @@ async fn run_via_finsafe(
     workspace_task: bool,
     environment_prep: bool,
     environment_https_fetch: bool,
+    task_network: &str,
 ) -> anyhow::Result<ExecResult> {
     let policy = if workspace_task {
-        policy_for_workspace_task(roots, &decl.command, decl.timeout_secs)
+        policy_for_workspace_task(roots, &decl.command, decl.timeout_secs, task_network)
     } else if environment_https_fetch {
         policy_for_environment_https_fetch(roots, &decl.command, decl.timeout_secs)
     } else if environment_prep {
@@ -406,7 +411,15 @@ async fn run_via_finsafe(
             },
             cancel,
         )
-        .await?;
+        .await
+        .map_err(|e| anyhow::anyhow!("finsafe_invoke_failed: {e:#}"))?;
+    if out.wrapper_exit_code.is_some_and(|code| code != 0) {
+        anyhow::bail!(
+            "finsafe_wrap_mismatch: wrapper exit {} inner {}",
+            out.wrapper_exit_code.unwrap_or(-1),
+            out.exit_code
+        );
+    }
     let duration_ms = started.elapsed().as_millis() as u64;
     let cancelled = out.termination_reason.as_deref() == Some("cancelled");
     let timed_out = out.timed_out;

@@ -186,6 +186,10 @@ fn main() -> anyhow::Result<()> {
             None
         },
     };
+    // Test switch: behave like a wrapper that ran the program but printed no envelope.
+    if std::env::var_os("FINSAFE_FAKE_OMIT_ENVELOPE").is_some() {
+        return Ok(());
+    }
     if json_mode {
         emit_json(
             finsafe_mode,
@@ -298,18 +302,34 @@ fn path_under_read_write_roots(roots: &[String], path: &str) -> bool {
 
 fn glob_match(glob: &str, path: &str) -> bool {
     let norm = path.replace('\\', "/");
-    if glob.contains("**") {
-        let parts: Vec<&str> = glob.split("**").collect();
-        if parts.len() == 2 {
-            let prefix = parts[0].trim_end_matches('/');
-            let suffix = parts[1].trim_start_matches('/');
-            if !prefix.is_empty() && !norm.starts_with(prefix) {
+    let glob = glob.replace('\\', "/");
+    if !glob.contains("**") {
+        return norm == glob.trim_end_matches('*') || norm.ends_with(glob.trim_start_matches('*'));
+    }
+    let parts: Vec<&str> = glob.split("**").collect();
+    let mut rest = norm.as_str();
+    for (i, part) in parts.iter().enumerate() {
+        let part = if i == 0 {
+            part.trim_end_matches('/')
+        } else {
+            part.trim_matches('/')
+        };
+        if part.is_empty() {
+            continue;
+        }
+        if i == 0 {
+            if !rest.starts_with(part) {
                 return false;
             }
-            return suffix.is_empty() || norm.contains(suffix);
+            rest = &rest[part.len()..];
+            continue;
+        }
+        match rest.find(part) {
+            Some(idx) => rest = &rest[idx + part.len()..],
+            None => return false,
         }
     }
-    norm == glob.trim_end_matches('*') || norm.ends_with(glob.trim_start_matches('*'))
+    true
 }
 
 fn read_cap(mut r: impl io::Read, cap: usize) -> io::Result<Vec<u8>> {

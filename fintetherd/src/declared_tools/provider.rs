@@ -405,6 +405,7 @@ impl ToolProvider for CompositeToolProvider {
             finsafe_workspace_task: false,
             finsafe_environment_prep: false,
             finsafe_environment_https_fetch: false,
+            finsafe_task_network: "none".into(),
         };
         let res = run_command_tool(&decl, argv, cancel, &ctx).await?;
         if res.value.get("cancelled").and_then(|v| v.as_bool()) == Some(true) {
@@ -454,6 +455,7 @@ impl DelegateCatalog for CompositeToolProvider {
             finsafe_workspace_task: false,
             finsafe_environment_prep: false,
             finsafe_environment_https_fetch: false,
+            finsafe_task_network: "none".into(),
         };
         let res = run_command_tool(&decl, argv, cancel, &ctx).await?;
         let status = if res.timed_out {

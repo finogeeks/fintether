@@ -1008,7 +1008,8 @@ impl Service {
                     include_tools: vec![],
                     exclude_tools: vec![],
                 };
-                let ctx = self.run_command_context_for_snapshot(&root, true);
+                let isolation = self.admitted_isolation(&record.execution_id)?;
+                let ctx = self.run_command_context_for_snapshot(&root, true, isolation);
                 let result = run_command_tool(&decl, args, cancel.clone(), &ctx).await;
                 match result {
                     Ok(r) => {
@@ -1024,7 +1025,9 @@ impl Service {
                         );
                         done.logs_truncated |= r.value["truncated"].as_bool().unwrap_or(false);
                         let cancelled = r.value["cancelled"].as_bool().unwrap_or(false);
-                        done.steps.push(json!({"index":index,"exit_code":r.exit_code,"duration_ms":r.duration_ms,"timed_out":r.timed_out,"cancelled":cancelled}));
+                        done.steps.push(execution_trace::workspace_step_record(
+                            self, index, &r, cancelled,
+                        ));
                         done.state = if cancelled {
                             "cancelled"
                         } else if r.timed_out {

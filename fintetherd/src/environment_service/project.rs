@@ -13,6 +13,7 @@ impl Service {
         plan: &Plan,
         cancel: watch::Receiver<bool>,
     ) -> Result<(String, Value)> {
+        let subprocess_trace = execution_trace::shared_subprocess_trace();
         self.stage(
             j,
             "preparing_runtime",
@@ -23,7 +24,7 @@ impl Service {
         let mut signal = cancel.clone();
         let runtime_gate = &self.0.runtime_jobs[if language == "python" { 0 } else { 1 }];
         let runtime_guard = tokio::select! {g=runtime_gate.lock()=>g,_=cancelled(&mut signal)=>anyhow::bail!("cancelled")};
-        let runtime = if self.guarded_workspace_runs() {
+        let runtime = if self.admitted_isolation(&j.preparation_id)?.guarded {
             let package = fintether_runtime::catalog::host_package(language)?;
             let runtime_root = self.0.root.join("runtimes");
             fs::create_dir_all(&runtime_root)?;
@@ -40,15 +41,21 @@ impl Service {
                 https_fetch::RUNTIME_MAX_BYTES,
                 5,
                 cancel.clone(),
+                &subprocess_trace,
             )
             .await?;
             Self::verify_downloaded_package(&archive, &package.sha256, false)?;
+            if let Ok(mut guard) = subprocess_trace.lock() {
+                guard.record_daemon_phase(self, "runtime_package_integrity", "sha256 verified");
+            }
             runtime_guarded::prepare_runtime_guarded(
                 self,
+                &j.preparation_id,
                 &manager,
                 language,
                 &archive,
                 cancel.clone(),
+                subprocess_trace.clone(),
             )
             .await?
         } else {
@@ -96,7 +103,14 @@ impl Service {
                 Some("Revalidating the existing workspace environment"),
             )?;
             let verification = self
-                .probe_project(j, plan, &runtime.executable, &final_dir, cancel.clone())
+                .probe_project(
+                    j,
+                    plan,
+                    &runtime.executable,
+                    &final_dir,
+                    cancel.clone(),
+                    &subprocess_trace,
+                )
                 .await?;
             return Ok((id, verification));
         }
@@ -123,6 +137,7 @@ impl Service {
                     file["sha256"].as_str().unwrap(),
                     false,
                     cancel.clone(),
+                    &subprocess_trace,
                 )
                 .await?;
             }
@@ -145,6 +160,7 @@ impl Service {
                 ],
                 root,
                 cancel.clone(),
+                &subprocess_trace,
             )
             .await?;
             let python = venv_python(root);
@@ -171,6 +187,7 @@ impl Service {
                 ],
                 root,
                 cancel.clone(),
+                &subprocess_trace,
             )
             .await?;
             fs::remove_dir_all(wheels)?;
@@ -189,6 +206,7 @@ impl Service {
                     pkg["integrity"].as_str().context("package integrity")?,
                     true,
                     cancel.clone(),
+                    &subprocess_trace,
                 )
                 .await?;
                 self.npm(
@@ -202,6 +220,7 @@ impl Service {
                     root,
                     &cache,
                     cancel.clone(),
+                    &subprocess_trace,
                 )
                 .await?;
                 fs::remove_file(file)?;
@@ -218,6 +237,7 @@ impl Service {
                 root,
                 &cache,
                 cancel.clone(),
+                &subprocess_trace,
             )
             .await?;
             if cache.exists() {
@@ -225,13 +245,27 @@ impl Service {
             }
         }
         self.stage(j,"verifying",Some("Executing runtime/dependency probes and validating a generated PPTX where requested"))?;
-        self.probe_project(j, plan, &runtime.executable, root, cancel.clone())
-            .await?;
+        self.probe_project(
+            j,
+            plan,
+            &runtime.executable,
+            root,
+            cancel.clone(),
+            &subprocess_trace,
+        )
+        .await?;
         ensure!(!*cancel.borrow(), "cancelled");
         fs::rename(root, &final_dir)?;
         // Verify relocation before publishing a receipt or a ready environment.
         match self
-            .probe_project(j, plan, &runtime.executable, &final_dir, cancel.clone())
+            .probe_project(
+                j,
+                plan,
+                &runtime.executable,
+                &final_dir,
+                cancel.clone(),
+                &subprocess_trace,
+            )
             .await
         {
             Ok(verification) => {
@@ -257,6 +291,7 @@ impl Service {
         root: &Path,
         cache: &Path,
         cancel: watch::Receiver<bool>,
+        trace: &execution_trace::SharedSubprocessTrace,
     ) -> Result<()> {
         args.extend([
             "--offline".into(),
@@ -274,7 +309,7 @@ impl Service {
         ]);
         let mut all = vec![npm_cli(node).to_string_lossy().into_owned()];
         all.extend(args);
-        self.command(j, node, all, root, cancel).await
+        self.command(j, node, all, root, cancel, trace).await
     }
     async fn probe_project(
         &self,
@@ -283,6 +318,7 @@ impl Service {
         runtime: &Path,
         root: &Path,
         cancel: watch::Receiver<bool>,
+        trace: &execution_trace::SharedSubprocessTrace,
     ) -> Result<Value> {
         ensure!(!*cancel.borrow(), "cancelled");
         let language = recipes::language(&plan.recipe_id)?;
@@ -293,7 +329,8 @@ impl Service {
             "node" => (runtime.to_path_buf(),vec!["--eval".into(),"require('node:crypto');console.log('runtime verified')".into()]),
             _=>anyhow::bail!("unsupported_recipe"),
         };
-        self.command(j, &executable, args, root, cancel).await?;
+        self.command(j, &executable, args, root, cancel, trace)
+            .await?;
         let proof = if plan.recipe_id.ends_with("-pptx") {
             let path = root.join("fintether-probe.pptx");
             let bytes = fs::read(&path)?;
@@ -308,9 +345,14 @@ impl Service {
         } else {
             Value::Null
         };
-        Ok(
-            json!({"recipe_id":plan.recipe_id,"language":language,"runtime_version":plan.runtime["version"],"dependency_lock_digest":plan.lock_digest,"presentation_generation":plan.recipe_id.ends_with("-pptx"),"rendering":false,"artifact_probe":proof,"protection":self.protection_label()}),
-        )
+        let verification = json!({"recipe_id":plan.recipe_id,"language":language,"runtime_version":plan.runtime["version"],"dependency_lock_digest":plan.lock_digest,"presentation_generation":plan.recipe_id.ends_with("-pptx"),"rendering":false,"artifact_probe":proof,"protection":self.protection_label()});
+        // Account-permission replies already carry logs. The subprocess trace is
+        // the guarded-mode record and must stay inside the 10_000-byte device reply.
+        if self.guarded_workspace_runs() {
+            Ok(execution_trace::finalize_verification(trace, verification))
+        } else {
+            Ok(verification)
+        }
     }
     async fn command(
         &self,
@@ -319,6 +361,7 @@ impl Service {
         args: Vec<String>,
         root: &Path,
         cancel: watch::Receiver<bool>,
+        trace: &execution_trace::SharedSubprocessTrace,
     ) -> Result<()> {
         ensure!(!*cancel.borrow(), "cancelled");
         #[allow(unused_mut)]
@@ -364,8 +407,10 @@ impl Service {
             include_tools: vec![],
             exclude_tools: vec![],
         };
-        let ctx = self.run_command_context_for_snapshot(root, false);
+        let isolation = self.admitted_isolation(&j.preparation_id)?;
+        let ctx = self.run_command_context_for_snapshot(root, false, isolation);
         let result = run_command_tool(&decl, args, cancel.clone(), &ctx).await?;
+        execution_trace::record_shared_command(trace, self, "recipe_command", &result);
         let out = format!(
             "{}{}",
             result.value["stdout"].as_str().unwrap_or(""),
@@ -395,10 +440,11 @@ impl Service {
         expected: &str,
         sri: bool,
         cancel: watch::Receiver<bool>,
+        trace: &execution_trace::SharedSubprocessTrace,
     ) -> Result<()> {
         https_fetch::validate_recipe_package_url(url)?;
         let sandbox = path.parent().context("download destination parent")?;
-        if self.guarded_workspace_runs() {
+        if self.admitted_isolation(&j.preparation_id)?.guarded {
             self.finsafe_https_download(
                 j,
                 url,
@@ -407,9 +453,13 @@ impl Service {
                 https_fetch::RECIPE_MAX_BYTES,
                 0,
                 cancel.clone(),
+                trace,
             )
             .await?;
             Self::verify_downloaded_package(path, expected, sri)?;
+            if let Ok(mut guard) = trace.lock() {
+                guard.record_daemon_phase(self, "recipe_package_integrity", "integrity verified");
+            }
             ensure!(!*cancel.borrow(), "cancelled");
             return Ok(());
         }
