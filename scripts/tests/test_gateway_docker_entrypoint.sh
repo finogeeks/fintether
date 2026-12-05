@@ -27,6 +27,8 @@ echo "GATEWAY_EXEC:$*"
 echo "ENV_OWNER_ORIGIN:${FINTETHER_OWNER_ORIGIN:-}"
 echo "ENV_HTTP_BIND:${FINTETHER_HTTP_BIND:-}"
 echo "ENV_ADMIN_TOKEN_SET:$([[ -n ${FINTETHER_ADMIN_TOKEN:-} ]] && echo yes || echo no)"
+echo "ENV_SETUP_BIND:${FINTETHER_OWNER_SETUP_BIND:-}"
+echo "ENV_SETUP_CONFIRM:${FINTETHER_OWNER_SETUP_CONFIRM_CONTAINER_BIND:-}"
 exit 0
 STUB
   chmod +x "$mock_bin/fintether-gateway"
@@ -38,7 +40,7 @@ run_entrypoint() {
     FINTETHER_TLS_CERT="$tmpdir/tls/cert.pem" \
     FINTETHER_TLS_KEY="$tmpdir/tls/key.pem" \
     FINTETHER_DATA_DIR="$tmpdir/data" \
-    bash "$ENTRYPOINT" "$@"
+    bash "$ENTRYPOINT" "$@" 2>&1
 }
 
 fail_entrypoint() {
@@ -57,6 +59,9 @@ unset FINTETHER_OWNER_ORIGIN
 echo "$out" | grep -q 'ENV_ADMIN_TOKEN_SET:no'
 echo "$out" | grep -q 'ENV_HTTP_BIND:0.0.0.0:8788'
 echo "$out" | grep -q 'ENV_OWNER_ORIGIN:https://gw.example.com:8788'
+echo "$out" | grep -q 'ENV_SETUP_BIND:0.0.0.0:8790'
+echo "$out" | grep -q 'ENV_SETUP_CONFIRM:1'
+echo "$out" | grep -q '127.0.0.1:8790:8790'
 echo "$out" | grep -q 'GATEWAY_EXEC:'
 
 # Standard: owner origin via argv
@@ -92,7 +97,7 @@ if [[ -x "$REAL_GATEWAY" ]]; then
     FINTETHER_TLS_CERT="$tmpdir/tls/cert.pem" \
     FINTETHER_TLS_KEY="$tmpdir/tls/key.pem" \
     FINTETHER_DATA_DIR="$owner_data" \
-    bash "$ENTRYPOINT" --owner-setup-bind 127.0.0.1:8790 >/dev/null 2>&1
+    bash "$ENTRYPOINT" >/dev/null 2>&1
   rc=$?
   set -e
   # 124 = timeout (gateway stayed up); 0 = unexpected immediate exit

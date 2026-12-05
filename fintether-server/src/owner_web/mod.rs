@@ -22,7 +22,7 @@ mod target_provenance;
 mod throttle;
 mod transport;
 mod workspace;
-pub use transport::{run, run_with_operator};
+pub use transport::{ensure_owner_setup_bind, run, run_with_operator};
 
 use crate::gateway_signer::{FileGatewaySigner, GatewaySigner};
 use crate::local_owner::{LocalOwnerError, LocalOwnerStore};

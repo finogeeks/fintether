@@ -1052,6 +1052,12 @@ class WorkflowStaticTests(unittest.TestCase):
         dockerfile = (ROOT / "packaging/gateway/Dockerfile").read_text(encoding="utf-8")
         self.assertNotIn("gen-test-tls", dockerfile)
         self.assertIn("FINTETHER_GATEWAY_IN_CONTAINER=1", dockerfile)
+        self.assertIn("EXPOSE 8787 8788 8789 8790", dockerfile)
+
+    def test_packaging_gateway_readme_loopback_publish_8790(self):
+        text = (ROOT / "packaging/gateway/README.md").read_text(encoding="utf-8")
+        self.assertIn("127.0.0.1:8790:8790", text)
+        self.assertIn("127.0.0.1:8788:8788", text)
 
     def test_build_script_supports_both_linux_platforms(self):
         text = (SCRIPTS / "build-release-docker-image.sh").read_text(encoding="utf-8")

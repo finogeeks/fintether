@@ -49,10 +49,14 @@ if owner_mode_requested "$@"; then
   # Standard owner mode: TLS + durable data dir; no legacy admin/MCP tokens.
   if [[ "${FINTETHER_GATEWAY_IN_CONTAINER:-}" == "1" ]]; then
     export FINTETHER_HTTP_BIND="${FINTETHER_HTTP_BIND:-0.0.0.0:8788}"
-    export FINTETHER_GATEWAY_CONFIRM_PUBLIC_BIND="${FINTETHER_GATEWAY_CONFIRM_PUBLIC_BIND:-1}"
   else
     export FINTETHER_HTTP_BIND="${FINTETHER_HTTP_BIND:-127.0.0.1:8788}"
   fi
+  if [[ "${FINTETHER_GATEWAY_IN_CONTAINER:-}" == "1" ]]; then
+    export FINTETHER_OWNER_SETUP_BIND="${FINTETHER_OWNER_SETUP_BIND:-0.0.0.0:8790}"
+    export FINTETHER_OWNER_SETUP_CONFIRM_CONTAINER_BIND=1
+  fi
+  echo "Standard owner setup: on the Docker host, publish only 127.0.0.1:8790:8790 and open http://127.0.0.1:8790/setup ." >&2
   exec fintether-gateway "$@"
 fi
 

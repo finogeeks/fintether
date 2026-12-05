@@ -34,7 +34,7 @@ https://github.com/user-attachments/assets/10c760e0-1e1f-45a6-811d-98bb4be90afa
 
 Installers verify the archive against the single matching line in `SHA256SUMS` from the same release (detects download corruption; **not** a substitute for trusting a compromised release). A local `FINTETHER_DOWNLOAD_BASE` mirror is only as trustworthy as the `SHA256SUMS` file in that folder. Binaries are **unsigned**. Windows device installs are on hold.
 
-For a **production Standard gateway**, prefer the musl **gateway tarballs** or `install-gateway.sh` (not the Docker image). Hosted assets include gateway Docker images (legacy/test harness), Linux x64 `fintetherd`, and macOS arm64 `fintetherd` — see [releasing.md](releasing.md).
+For a **production Standard gateway**, prefer the musl **gateway tarballs** or `install-gateway.sh`. **Standard in Docker** is documented in [packaging/gateway/README.md](../packaging/gateway/README.md) (host loopback port maps; not the primary supported install yet). The root `docker-compose.yml` image is legacy/token test harness only. See [releasing.md](releasing.md) for hosted assets.
 
 **Agent-guided setup (recommended):** gateway on a Linux server, device on your Mac or Linux PC — [agent-setup.md](agent-setup.md) and the two skills under `skills/`. Tag **`v0.1.1`** contains those skills, the installers, and the release binaries. Pin `FINTETHER_VERSION=0.1.1`. The skill files **inside the v0.1.1 tag** still say `0.1.0`; use `0.1.1` for downloads. No Rust required.
 

@@ -16,11 +16,9 @@ Standalone gateway tarballs built on Actions include **`fintether-gateway` and `
 
 ## Binds and published ports
 
-The image sets `FINTETHER_GATEWAY_IN_CONTAINER=1`, so listeners use `0.0.0.0` inside the container where port publishing applies (`8788` for Standard owner HTTPS; `8787`–`8789` for legacy token mode). Prefer publishing only to loopback on the host, for example `-p 127.0.0.1:8788:8788`.
+The image sets `FINTETHER_GATEWAY_IN_CONTAINER=1`. In **Standard owner mode**, the process listens on `0.0.0.0:8788` (owner HTTPS) and `0.0.0.0:8790` (one-time setup HTTP) inside the container network namespace so host port maps can reach it—same pattern as legacy listeners on 8787–8789. **Security is on the host publish address:** map ports only to loopback on the Docker host (Mac or Linux).
 
-To force loopback-only inside the container, set `FINTETHER_GATEWAY_IN_CONTAINER=0` and/or explicit `FINTETHER_*_BIND` values. Listening on `0.0.0.0` without `FINTETHER_GATEWAY_CONFIRM_PUBLIC_BIND=1` is refused.
-
-The one-time owner setup UI listens on **`127.0.0.1:8790` inside the container** (not published in `EXPOSE`; host reachability for that loopback port is still an open design question). Typical first-time setup uses `docker exec` against the container network namespace, as in integration smoke tests.
+To force loopback-only binds inside the container, set `FINTETHER_GATEWAY_IN_CONTAINER=0` and/or explicit `FINTETHER_*_BIND` values (not compatible with default `docker -p` unless you use other tooling).
 
 For release staging (`docker save`), use `scripts/build-release-docker-image.sh <version> <dest-dir> [platform]`.
 
@@ -40,21 +38,28 @@ The GHCR multi-arch index for a version must exist **before** mirroring (release
 
 [`docker-entrypoint.sh`](docker-entrypoint.sh) starts **Standard owner mode** when `FINTETHER_OWNER_ORIGIN` or `--owner-origin` is set. That path requires **mounted TLS** and a **writable data directory**; it does **not** require `FINTETHER_ADMIN_TOKEN` or MCP bearer tokens.
 
-Minimal example (TLS paths inside the container; map your PEMs read-only):
+**First-time owner:** on the **Docker host**, open **http://127.0.0.1:8790/setup** (plain HTTP, same URL as the musl/binary docs). After setup, sign in at your `--owner-origin` path `/owner` over HTTPS on the published **8788** mapping.
+
+**Publish to host loopback only** (never `-p 8790:8790` or `-p 0.0.0.0:8790:8790`):
 
 ```bash
 docker run --rm \
   -p 127.0.0.1:8788:8788 \
+  -p 127.0.0.1:8790:8790 \
   -v gw-data:/var/lib/fintether \
   -v /path/to/tls:/tls:ro \
-  -e FINTETHER_OWNER_ORIGIN=https://gw.example.com:8788 \
+  -e FINTETHER_OWNER_ORIGIN=https://localhost:8788 \
   -e FINTETHER_TLS_CERT=/tls/cert.pem \
   -e FINTETHER_TLS_KEY=/tls/key.pem \
   fintether-gateway:<version>
 ```
 
-Use an `https://` origin whose host and port match what clients will use (often the published `8788` mapping). Complete owner setup still requires reaching `127.0.0.1:8790` inside the container; see above.
+Use an `https://` origin whose host and port match what clients will use (often `https://localhost:8788` when you publish `127.0.0.1:8788:8788`). If the container runs on a **remote** Linux Docker host, tunnel host loopback the same way as a bare-metal gateway:
+
+```bash
+ssh -L 127.0.0.1:8790:127.0.0.1:8790 -L 127.0.0.1:8788:127.0.0.1:8788 you@gw.example.com
+```
 
 If neither `FINTETHER_OWNER_ORIGIN` nor `--owner-origin` is set, the entrypoint enforces **legacy token mode** (`FINTETHER_ADMIN_TOKEN`, `FINTETHER_MCP_TOKENS_JSON` or `FINTETHER_MCP_ACCESS_TOKEN`, plus TLS). Do not use legacy mode on a network.
 
-**Supported production self-host** remains the musl gateway tarball / `install-gateway.sh` flow — see [docs/getting-started.md](../../docs/getting-started.md). Docker is a packaging option for Standard mode once TLS and owner setup are wired; it is not documented as the primary supported install path while host access to the setup port remains unresolved.
+**Supported production self-host** remains the musl gateway tarball / `install-gateway.sh` flow — see [docs/getting-started.md](../../docs/getting-started.md). Docker Standard mode is documented here for Mac and Linux Docker hosts; calling Docker the primary supported install is deferred until broader Mac validation.
