@@ -10,7 +10,7 @@ use fintether_runtime::{catalog, prepare_hooks::RuntimePrepareHooks};
 use std::path::Path;
 use tokio::sync::watch;
 
-struct GuardedRuntimePrepareHooks {
+pub(super) struct GuardedRuntimePrepareHooks {
     service: Service,
     job_id: String,
     cancel: watch::Receiver<bool>,
@@ -162,6 +162,10 @@ impl RuntimePrepareHooks for GuardedRuntimePrepareHooks {
     }
 
     async fn run_self_test(&self, exe: &Path, package: &catalog::Package) -> Result<()> {
+        // Guarded inspection must not start the interpreter in this process.
+        if self.service.0.finsafe.is_none() {
+            anyhow::bail!("managed_runtime_integrity_failed");
+        }
         let sandbox = exe
             .parent()
             .and_then(|p| p.parent())
@@ -187,6 +191,15 @@ impl RuntimePrepareHooks for GuardedRuntimePrepareHooks {
         );
         Ok(())
     }
+}
+
+pub(super) fn inspection_hooks(
+    service: &Service,
+    job_id: &str,
+    cancel: watch::Receiver<bool>,
+    trace: execution_trace::SharedSubprocessTrace,
+) -> GuardedRuntimePrepareHooks {
+    GuardedRuntimePrepareHooks::new(service, job_id, cancel, trace)
 }
 
 pub(super) async fn prepare_runtime_guarded(

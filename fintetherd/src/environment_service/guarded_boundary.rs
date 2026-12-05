@@ -99,6 +99,10 @@ fn command_decl(program: &str, cwd: &Path, timeout_secs: u64) -> ToolDecl {
     }
 }
 
+pub(super) fn open_guarded_for_test(root: &Path) -> Service {
+    open_guarded(root, "")
+}
+
 fn open_guarded(root: &Path, extra: &str) -> Service {
     let path = root.join("policy.json");
     write_mode_policy(

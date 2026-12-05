@@ -840,9 +840,23 @@ impl Service {
             None => None,
         };
         if let Some(language) = &resolved.runtime_language {
-            let runtime = fintether_runtime::Manager::new(&self.0.root)?
-                .inspect(language)
-                .await?;
+            let manager = fintether_runtime::Manager::new(&self.0.root)?;
+            let isolation = self.admitted_isolation(&record.execution_id)?;
+            let runtime = if isolation.guarded {
+                // No direct interpreter probe when the FinShield invoker is absent.
+                if self.0.finsafe.is_none() {
+                    anyhow::bail!("managed_runtime_integrity_failed");
+                }
+                let hooks = runtime_guarded::inspection_hooks(
+                    self,
+                    &record.execution_id,
+                    cancel.clone(),
+                    execution_trace::shared_subprocess_trace(),
+                );
+                manager.inspect_with(language, Some(&hooks)).await?
+            } else {
+                manager.inspect(language).await?
+            };
             ensure!(
                 matches!(runtime.status, fintether_runtime::Status::Ready),
                 "managed_runtime_integrity_failed"
@@ -2330,5 +2344,257 @@ mod interruption_recovery_tests {
         let done = wait(&s, &w, fresh["execution_id"].as_str().unwrap()).await;
         assert_eq!(done["state"], "succeeded");
         assert_eq!(fs::read(&marker).unwrap(), b"xx");
+    }
+
+    #[cfg(unix)]
+    fn parent_probe_script(marker: &Path, version: &str) -> String {
+        format!(
+            "#!/bin/sh\n\
+if [ -r \"/proc/$PPID/comm\" ]; then\n\
+  comm=$(tr -d '\\n' < \"/proc/$PPID/comm\")\n\
+else\n\
+  comm=$(ps -o comm= -p \"$PPID\" | tr -d ' \\n')\n\
+fi\n\
+printf '%s\\n' \"$comm\" >> '{marker}'\n\
+printf '%s\\n' '{{\"version\":\"{version}\",\"bits\":64,\"arch\":\"{arch}\"}}'\n",
+            marker = marker.display(),
+            arch = std::env::consts::ARCH,
+        )
+    }
+
+    #[cfg(unix)]
+    fn plant_managed_python(root: &Path, script: &str) {
+        let package =
+            fintether_runtime::catalog::host_package("python").expect("host python package");
+        let dir = root.join("runtimes/v1").join(package.id());
+        let exe = dir.join(&package.root).join(&package.executable);
+        fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        fs::write(&exe, script).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o700)).unwrap();
+        let receipt = serde_json::json!({
+            "schema": 1,
+            "package_sha256": package.sha256,
+            "executable_sha256": sha(&fs::read(&exe).unwrap()),
+        });
+        fs::write(
+            dir.join("receipt.json"),
+            serde_json::to_vec_pretty(&receipt).unwrap(),
+        )
+        .unwrap();
+    }
+
+    #[cfg(unix)]
+    fn admit(service: &Service, id: &str, policy_digest: String) -> watch::Receiver<bool> {
+        let (cancel, rx) = watch::channel(false);
+        service.0.active.lock().insert(
+            id.into(),
+            Active {
+                cancel,
+                binding: binding("grant-a"),
+                plan_digest: "b".repeat(64),
+                lease: now_ms() + 60_000,
+                policy_digest,
+                hard_expiry: i64::MAX,
+            },
+        );
+        rx
+    }
+
+    #[cfg(unix)]
+    fn inspect_run(id: &str) -> (Execution, Revision, Resolved) {
+        let execution = Execution {
+            binding: binding("grant-a"),
+            execution_id: id.into(),
+            authorization_digest: "a".repeat(64),
+            request: Run {
+                workspace_id: "ws".into(),
+                revision: "rev".into(),
+                environment_id: "env".into(),
+                action: "run".into(),
+                entrypoint: "main.py".into(),
+                args: vec![],
+                timeout_seconds: 30,
+                idempotency_key: "key".into(),
+            },
+            state: "running".into(),
+            updated_at: 0,
+            created_at: 0,
+            reason: None,
+            steps: vec![],
+            stdout: None,
+            stderr: None,
+            logs_truncated: false,
+            artifacts: vec![],
+            diagnostic: None,
+        };
+        let revision = Revision {
+            revision: "rev".into(),
+            base_revision: None,
+            files: vec![],
+        };
+        let resolved = Resolved {
+            steps: vec![],
+            environment: vec![],
+            snapshot_gate: None,
+            runtime_language: Some("python".into()),
+            run_parent: None,
+        };
+        (execution, revision, resolved)
+    }
+
+    #[cfg(unix)]
+    fn write_guarded_policy(path: &Path) {
+        fs::write(
+            path,
+            r#"{"allowed_recipes":["python"],"allow_guarded_workspace":true,"isolation_mode":"finsafe"}"#,
+        )
+        .unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    #[cfg(unix)]
+    struct RefusingInvoker;
+
+    #[cfg(unix)]
+    #[async_trait::async_trait]
+    impl crate::finsafe::FinSafeInvoker for RefusingInvoker {
+        async fn run(
+            &self,
+            _req: crate::finsafe::FinSafeRunRequest,
+            _cancel: watch::Receiver<bool>,
+        ) -> anyhow::Result<crate::finsafe::RunOutputV1> {
+            anyhow::bail!("finshield invoker unavailable")
+        }
+
+        async fn spawn_stdio(
+            &self,
+            _req: crate::finsafe::FinSafeRunRequest,
+        ) -> anyhow::Result<crate::finsafe::FinSafeStdioChild> {
+            anyhow::bail!("finshield invoker unavailable")
+        }
+    }
+
+    #[cfg(unix)]
+    impl crate::finsafe::FinSafePolicyMaterializer for RefusingInvoker {
+        fn materialize_policy(
+            &self,
+            _req: &crate::finsafe::FinSafeRunRequest,
+        ) -> anyhow::Result<(PathBuf, String)> {
+            anyhow::bail!("finshield invoker unavailable")
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn guarded_run_inspect_self_test_uses_finsafe_fake() {
+        let temp = tempfile::tempdir().unwrap();
+        let service = super::super::guarded_boundary::open_guarded_for_test(temp.path());
+        let marker = temp.path().join("parents");
+        let package = fintether_runtime::catalog::host_package("python").unwrap();
+        plant_managed_python(
+            &service.0.root,
+            &parent_probe_script(&marker, &package.version),
+        );
+        let path = temp.path().join("policy.json");
+        let (_, digest) = policy(&path).unwrap();
+        let id = "guarded-inspect";
+        let cancel = admit(&service, id, digest);
+        let (execution, revision, resolved) = inspect_run(id);
+        service
+            .execute_workspace(&execution, &service.0.root, &revision, resolved, cancel)
+            .await
+            .expect("guarded inspect");
+        let parents = fs::read_to_string(&marker).unwrap();
+        assert_eq!(parents.lines().count(), 1, "{parents}");
+        assert!(
+            parents.contains("finsafe_fake"),
+            "inspect parent was {parents:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn guarded_inspect_without_invoker_refuses_without_spawning() {
+        let temp = tempfile::tempdir().unwrap();
+        let (_account, service, path) = setup();
+        let marker = temp.path().join("spawned");
+        let package = fintether_runtime::catalog::host_package("python").unwrap();
+        let script = format!(
+            "#!/bin/sh\nprintf 'spawned\\n' >> '{}'\nprintf '%s\\n' '{{\"version\":\"{}\",\"bits\":64,\"arch\":\"{}\"}}'\n",
+            marker.display(),
+            package.version,
+            std::env::consts::ARCH,
+        );
+        fs::write(temp.path().join("interpreter"), &script).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(
+            temp.path().join("interpreter"),
+            fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+        let (_, digest) = policy(&path).unwrap();
+        admit(&service, "no-invoker", digest);
+        let hooks = runtime_guarded::inspection_hooks(
+            &service,
+            "no-invoker",
+            watch::channel(false).1,
+            execution_trace::shared_subprocess_trace(),
+        );
+        let err = fintether_runtime::prepare_hooks::RuntimePrepareHooks::run_self_test(
+            &hooks,
+            &temp.path().join("interpreter"),
+            &package,
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.to_string(), "managed_runtime_integrity_failed");
+        assert!(!marker.exists(), "interpreter was spawned");
+
+        let path = temp.path().join("policy.json");
+        write_guarded_policy(&path);
+        let invoker = Arc::new(RefusingInvoker);
+        let service = Service::open(temp.path(), path.clone(), Some(invoker)).unwrap();
+        plant_managed_python(&service.0.root, &script);
+        let (_, digest) = policy(&path).unwrap();
+        let id = "refusing-invoker";
+        let cancel = admit(&service, id, digest);
+        let (execution, revision, resolved) = inspect_run(id);
+        let err = match service
+            .execute_workspace(&execution, &service.0.root, &revision, resolved, cancel)
+            .await
+        {
+            Err(err) => err,
+            Ok(_) => panic!("guarded inspect without an invoker must fail"),
+        };
+        assert_eq!(err.to_string(), "managed_runtime_integrity_failed");
+        assert!(!marker.exists(), "interpreter was spawned");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn account_run_inspect_still_spawns_the_interpreter() {
+        let (_temp, service, path) = setup();
+        let marker = _temp.path().join("parents");
+        let package = fintether_runtime::catalog::host_package("python").unwrap();
+        plant_managed_python(
+            &service.0.root,
+            &parent_probe_script(&marker, &package.version),
+        );
+        let (_, digest) = policy(&path).unwrap();
+        let id = "account-inspect";
+        let cancel = admit(&service, id, digest);
+        let (execution, revision, resolved) = inspect_run(id);
+        service
+            .execute_workspace(&execution, &service.0.root, &revision, resolved, cancel)
+            .await
+            .expect("account inspect");
+        let parents = fs::read_to_string(&marker).unwrap();
+        assert_eq!(parents.lines().count(), 1, "{parents}");
+        assert!(
+            !parents.contains("finsafe_fake"),
+            "account inspect parent was {parents:?}"
+        );
     }
 }
