@@ -9,13 +9,45 @@ use std::sync::Arc;
 
 pub(crate) type LiveDeviceContexts = Arc<Mutex<HashMap<String, DeviceWorkspaceRoots>>>;
 
-pub(crate) fn enrich_list_device(app: &OwnerApp, device: &PairedDevice) -> Value {
-    let online = app.live_devices.lock().contains(&device.device_id);
-    let workspace_roots = app
-        .live_device_context
+pub(crate) fn grant_includes_fs_write(scopes: &[String]) -> bool {
+    scopes.iter().any(|s| s == "fs_write")
+}
+
+fn workspace_roots_for_grant(
+    roots: DeviceWorkspaceRoots,
+    scopes: &[String],
+) -> DeviceWorkspaceRoots {
+    if grant_includes_fs_write(scopes) {
+        roots
+    } else {
+        DeviceWorkspaceRoots {
+            read_root: roots.read_root,
+            read_root_id: roots.read_root_id,
+            write_root: None,
+            write_root_id: None,
+        }
+    }
+}
+
+fn live_workspace_roots(
+    app: &OwnerApp,
+    device_id: &str,
+    scopes: &[String],
+) -> Option<DeviceWorkspaceRoots> {
+    app.live_device_context
         .lock()
-        .get(&device.device_id)
-        .cloned();
+        .get(device_id)
+        .cloned()
+        .map(|r| workspace_roots_for_grant(r, scopes))
+}
+
+pub(crate) fn enrich_list_device(
+    app: &OwnerApp,
+    device: &PairedDevice,
+    scopes: &[String],
+) -> Value {
+    let online = app.live_devices.lock().contains(&device.device_id);
+    let workspace_roots = live_workspace_roots(app, &device.device_id, scopes);
     json!({
         "device_id": device.device_id,
         "display_name": device.display_name,
@@ -44,6 +76,7 @@ pub(crate) fn enrich_list_device(app: &OwnerApp, device: &PairedDevice) -> Value
 pub(crate) fn enrich_async_delivery(
     app: &OwnerApp,
     device: &PairedDevice,
+    scopes: &[String],
     mut body: Value,
 ) -> Value {
     let delivers = body.as_object().is_some_and(|obj| {
@@ -55,11 +88,7 @@ pub(crate) fn enrich_async_delivery(
         return body;
     }
     let workspace_id = body.get("workspace_id").cloned();
-    let roots = app
-        .live_device_context
-        .lock()
-        .get(&device.device_id)
-        .cloned();
+    let roots = live_workspace_roots(app, &device.device_id, scopes);
     let Some(obj) = body.as_object_mut() else {
         return body;
     };
@@ -88,13 +117,14 @@ pub(crate) fn enrich_tool_result(
     app: &OwnerApp,
     device: &PairedDevice,
     tool: &str,
+    scopes: &[String],
     mut body: Value,
 ) -> Value {
     let Some(obj) = body.as_object_mut() else {
         return body;
     };
     if matches!(tool, "fs_read" | "fs_write" | "fs_list") {
-        if let Some(target) = target_block(app, device, tool) {
+        if let Some(target) = target_block(app, device, tool, scopes) {
             obj.insert("target".into(), target);
         }
         obj.insert(
@@ -110,12 +140,13 @@ pub(crate) fn enrich_tool_result(
     body
 }
 
-fn target_block(app: &OwnerApp, device: &PairedDevice, tool: &str) -> Option<Value> {
-    let roots = app
-        .live_device_context
-        .lock()
-        .get(&device.device_id)
-        .cloned()?;
+fn target_block(
+    app: &OwnerApp,
+    device: &PairedDevice,
+    tool: &str,
+    scopes: &[String],
+) -> Option<Value> {
+    let roots = live_workspace_roots(app, &device.device_id, scopes)?;
     Some(json!({
         "device_id": device.device_id,
         "display_name": device.display_name,

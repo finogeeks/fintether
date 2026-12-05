@@ -249,7 +249,12 @@ async fn forward(
         name,
         "get_workspace_execution" | "get_environment_preparation" | "list_workspace_artifacts"
     ) {
-        value = super::target_provenance::enrich_async_delivery(app, context.device(), value);
+        value = super::target_provenance::enrich_async_delivery(
+            app,
+            context.device(),
+            context.scopes(),
+            value,
+        );
     }
     if let Some(view) = value
         .get_mut("effective_access")

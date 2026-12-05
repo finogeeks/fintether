@@ -960,7 +960,7 @@ impl PairingStore {
         {
             return McpAccessState::PolicyDenied;
         }
-        if let Err(_) = live(&self.connection, &claims.owner, &self.origin, &claims) {
+        if live(&self.connection, &claims.owner, &self.origin, &claims).is_err() {
             return McpAccessState::PolicyDenied;
         }
         McpAccessState::Valid {
