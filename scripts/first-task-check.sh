@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Controllable first-task check using published release binaries (no cargo build).
-# Linux x86_64 only: v0.1.1 publishes fintetherd for linux-x64, not linux-arm64.
+# Linux x86_64 only: v0.1.2 publishes fintetherd for linux-x64, not linux-arm64.
 # This is not the manual Cursor or Codex check. See docs/first-task.md.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VER="${FINTETHER_VERSION:-0.1.1}"
+VER="${FINTETHER_VERSION:-0.1.2}"
 REPO="${FINTETHER_REPO:-finogeeks/fintether}"
 case "$(uname -s)-$(uname -m)" in
   Linux-x86_64) ;;

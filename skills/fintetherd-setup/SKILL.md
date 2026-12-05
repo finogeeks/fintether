@@ -1,7 +1,7 @@
 ---
 name: fintetherd-setup
 description: Install and verify fintetherd on macOS arm64 or Linux x64 using install.sh and release binaries. Gateway is usually on another machine. TTY pairing pause, explicit data dir, no Rust.
-version: 0.1.1
+version: 0.1.2
 platforms:
   - macos-arm64
   - linux-x64
@@ -16,7 +16,7 @@ Human overview: [docs/agent-setup.md](../../docs/agent-setup.md). Detail: [docs/
 ## Pin version
 
 ```sh
-export FINTETHER_VERSION=0.1.1
+export FINTETHER_VERSION=0.1.2
 export REPO=finogeeks/fintether
 ```
 
@@ -28,7 +28,7 @@ Release assets: `fintetherd-v${FINTETHER_VERSION}-macos-arm64.tar.gz` or `…-li
 |---|---|---|
 | macOS Apple silicon | Yes | Continue |
 | Linux x86_64 | Yes | Continue |
-| Linux arm64 | **No** at v0.1.1 | **Stop** — no cargo fallback |
+| Linux arm64 | **No** at v0.1.2 | **Stop** — no cargo fallback |
 | Intel Mac, Windows | No | **Stop** |
 
 There is **no** macOS gateway binary — do not try to host the gateway on this Mac for a binary-only setup.

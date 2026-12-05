@@ -10,36 +10,36 @@ FinTether does not run an agent and does not keep a cloud agent running. An agen
 
 | | Documented manual check | Controllable check in this repository |
 |---|---|---|
-| Device OS | **macOS, Apple silicon** | **Linux x86_64** (the only device OS with a v0.1.1 `fintetherd` archive that this script can run) |
+| Device OS | **macOS, Apple silicon** | **Linux x86_64** (the only device OS with a v0.1.2 `fintetherd` archive that this script can run) |
 | Gateway OS | Linux x86_64 or arm64 | Linux x86_64, current user, test CA, loopback ports |
 | MCP client | **Cursor** (desktop or Cursor CLI) | Scripted OAuth client (`curl`), not Cursor or Codex |
-| Release | **v0.1.1** | **v0.1.1** binaries, verified with that release's `SHA256SUMS` |
+| Release | **v0.1.2** | **v0.1.2** binaries, verified with that release's `SHA256SUMS` |
 
-Record these when you do the manual check: macOS version (`sw_vers`), `uname -m` (must be `arm64`), `FINTETHER_VERSION` (`0.1.1`), Cursor version (Cursor CLI: `agent --version`; desktop: Cursor → About), gateway host OS, and the gateway release tag. Cursor CLI sign-in was previously tried on Linux with Cursor CLI 2026.11.22 ([connect-an-agent.md](connect-an-agent.md)). That note is not a completed first-task run. The desktop sign-in button has not been tested. This repository's pull request for this page did not run the manual check.
+Record these when you do the manual check: macOS version (`sw_vers`), `uname -m` (must be `arm64`), `FINTETHER_VERSION` (`0.1.2`), Cursor version (Cursor CLI: `agent --version`; desktop: Cursor → About), gateway host OS, and the gateway release tag. Cursor CLI sign-in was previously tried on Linux with Cursor CLI 2026.11.22 ([connect-an-agent.md](connect-an-agent.md)). That note is not a completed first-task run. The desktop sign-in button has not been tested. This repository's pull request for this page did not run the manual check.
 
-Windows and Intel Mac have no part in this journey. There is no macOS gateway binary. Linux arm64 has a gateway archive and no `fintetherd` archive in v0.1.1.
+Windows and Intel Mac have no part in this journey. There is no macOS gateway binary. Linux arm64 has a gateway archive and no `fintetherd` archive in v0.1.2.
 
 ## Prerequisites
 
 - A Linux gateway host and a device you can open a terminal on.
 - For a real gateway: a DNS name you control (Cloudflare set to DNS only), a TLS certificate for that name, and TCP 8788 open to the gateway. [gateway-setup.md](gateway-setup.md).
-- For a loopback trial, `scripts/gen-test-tls.sh` from the **v0.1.1** tag (or this tree) and `FINTETHER_TLS_CA_FILE` pointing at `ca.pem`. Do not install that CA system-wide.
-- `curl`. The registration script also needs `python3` and `jq` on a machine that can reach the gateway. A full git clone is not required if you download `scripts/register-oauth-client.sh` from tag **v0.1.1**.
+- For a loopback trial, `scripts/gen-test-tls.sh` from the **v0.1.2** tag (or this tree) and `FINTETHER_TLS_CA_FILE` pointing at `ca.pem`. Do not install that CA system-wide.
+- `curl`. The registration script also needs `python3` and `jq` on a machine that can reach the gateway. A full git clone is not required if you download `scripts/register-oauth-client.sh` from tag **v0.1.2**.
 - No Rust, no `cargo`, and no Docker image for this path.
 
-**Binaries, installers, and skills are on tag `v0.1.1`.** `skills/fintether-gateway-setup/SKILL.md` and `skills/fintetherd-setup/SKILL.md` are in that tag (checked against `v0.1.1`). The copies **inside the v0.1.1 tag** still tell an agent to export `FINTETHER_VERSION=0.1.0`. Set `FINTETHER_VERSION=0.1.1` anyway. This tree updates the skills so a later release does not need that override.
+**Binaries, installers, and skills are on tag `v0.1.2`.** `skills/fintether-gateway-setup/SKILL.md` and `skills/fintetherd-setup/SKILL.md` are in that tag.
 
 ```sh
-export FINTETHER_VERSION=0.1.1
+export FINTETHER_VERSION=0.1.2
 ```
 
-Device install (on the Mac or Linux PC): download `install.sh` from `https://raw.githubusercontent.com/finogeeks/fintether/v0.1.1/install.sh`, read it, then `env FINTETHER_VERSION=0.1.1 sh install.sh`.
+Device install (on the Mac or Linux PC): download `install.sh` from `https://raw.githubusercontent.com/finogeeks/fintether/v0.1.2/install.sh`, read it, then `env FINTETHER_VERSION=0.1.2 sh install.sh`.
 
-Gateway install (on the Linux server, as root): download `install-gateway.sh` from the same tag, read it, then `sudo FINTETHER_VERSION=0.1.1 sh install-gateway.sh`. Do not pipe `curl` into a shell.
+Gateway install (on the Linux server, as root): download `install-gateway.sh` from the same tag, read it, then `sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh`. Do not pipe `curl` into a shell.
 
 ## Order
 
-1. **Gateway.** Install the v0.1.1 gateway. Set `FINTETHER_OWNER_ORIGIN` to the exact `https://host:port` everyone will use. Start it (systemd on a real host, or the foreground command in [getting-started.md](getting-started.md) for a trial).
+1. **Gateway.** Install the v0.1.2 gateway. Set `FINTETHER_OWNER_ORIGIN` to the exact `https://host:port` everyone will use. Start it (systemd on a real host, or the foreground command in [getting-started.md](getting-started.md) for a trial).
 2. **Owner password.** You choose it. Open `http://127.0.0.1:8790/setup` (through an SSH tunnel if the gateway is remote). Type at least 15 characters and confirm. FinTether does not generate a password, email it, or show it later. The page then closes (HTTP 410). Until an owner exists, public HTTPS answers **Request refused** (`owner_not_provisioned`). That is not a pairing failure. The browser setup page does not write a password file. `$FT/owner-password.txt` exists only if you used the optional terminal generator in [standard-quickstart.md](standard-quickstart.md).
 3. **Device folders.** On the device, create a private data directory, a read directory, and a write directory. Put the fixture only in the read directory:
 
@@ -144,7 +144,7 @@ These codes cover setup for this journey. They are not the diagnostic catalog in
 
 ## Manual check (Cursor on a Mac)
 
-Do this on an Apple silicon Mac with release **v0.1.1** `install.sh`, not a source build. The gateway is a Linux host you installed with `install-gateway.sh` from the same tag.
+Do this on an Apple silicon Mac with release **v0.1.2** `install.sh`, not a source build. The gateway is a Linux host you installed with `install-gateway.sh` from the same tag.
 
 1. Record the versions in [Named path](#named-path).
 2. Follow [Order](#order) through the read, using [Cursor in connect-an-agent.md](connect-an-agent.md#cursor-desktop-and-cursor-cli).
@@ -156,14 +156,14 @@ This manual check was **not** run for the change that added this page.
 
 ## Controllable check
 
-On Linux x86_64, from a checkout of this tree (the scripts are not in the v0.1.1 tag; the binaries are):
+On Linux x86_64, from a checkout of this tree (the scripts are not in the v0.1.2 tag; the binaries are):
 
 ```sh
 bash scripts/tests/test_first_task_preflight.sh
 FINTETHER_ATTEMPT_LOG=/tmp/fintether-first-task-attempt.txt bash scripts/first-task-check.sh
 ```
 
-`first-task-check.sh` downloads the v0.1.1 gateway and `fintetherd` archives, checks `SHA256SUMS`, and runs them from a temporary directory. It does not run `install-gateway.sh` as root, does not install a systemd service, and does not use a public DNS name or Let's Encrypt. It creates an owner, pairs on a pty, connects, checks that a missing fixture fails preflight **without** changing `pairing.json`, adds `hello.txt`, grants only `fs_read`, and reads the fixture. The client is the scripted OAuth helper, not Cursor or Codex.
+`first-task-check.sh` downloads the v0.1.2 gateway and `fintetherd` archives, checks `SHA256SUMS`, and runs them from a temporary directory. It does not run `install-gateway.sh` as root, does not install a systemd service, and does not use a public DNS name or Let's Encrypt. It creates an owner, pairs on a pty, connects, checks that a missing fixture fails preflight **without** changing `pairing.json`, adds `hello.txt`, grants only `fs_read`, and reads the fixture. The client is the scripted OAuth helper, not Cursor or Codex.
 
 ## Time to first successful task
 

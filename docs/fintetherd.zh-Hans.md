@@ -15,7 +15,7 @@
 推荐（安装脚本与二进制来自同一发布标签）：
 
 ```sh
-VER=0.1.0
+VER=0.1.2
 curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 
@@ -144,6 +144,12 @@ fintetherd connect --data-dir "$DATA" \
 ```
 
 看到 `Owner-authenticated WSS connected` 即已连接。所有者 **Devices** 页面会显示设备在线。网络中断或网关重启后，它会自动重连。
+
+### 网关中断后的重连（owner-pinned `connect`）
+
+`fintetherd connect` 在 owner-pinned 模式下遇到**可重试**的传输错误时会一直重试，直到你停止进程；网关恢复后无需重新配对。退避从 **250 ms** 起指数增加，单次等待上限 **15 秒**（`min(250 × 2^(attempt−1), 15_000)` ms）。成功连上后会重置计数。可能出现 `Owner-pinned transport interrupted; retrying with fresh proof.`；审计日志会记录 `transport_retry`。
+
+可重试：连接被拒/重置、管道断开、超时、WebSocket 异常关闭、升级时的 HTTP **5xx** 等。**致命**错误（进程退出）：证书/TLS、配对或 owner 上下文不一致、签名校验失败、数据目录权限问题等。
 
 `fintetherd connect` 参数：
 

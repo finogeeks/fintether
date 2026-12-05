@@ -29,14 +29,14 @@ https://github.com/user-attachments/assets/10c760e0-1e1f-45a6-811d-98bb4be90afa
 
 | Component | Install |
 |---|---|
-| **fintetherd** (Mac arm64 or Linux x64) | Recommended: `VER=0.1.1` and `curl -fsSL .../v${VER}/install.sh \| env FINTETHER_VERSION=${VER} sh` ([fintetherd.md](fintetherd.md)); `main` URL is a convenience only |
+| **fintetherd** (Mac arm64 or Linux x64) | Recommended: `VER=0.1.2` and `curl -fsSL .../v${VER}/install.sh \| env FINTETHER_VERSION=${VER} sh` ([fintetherd.md](fintetherd.md)); `main` URL is a convenience only |
 | **gateway + CLI** (Linux x64/arm64) | Download `install-gateway.sh`, read it, then `sudo sh install-gateway.sh` (not `curl \| sh`) — [gateway-setup.md](gateway-setup.md) |
 
 Installers verify the archive against the single matching line in `SHA256SUMS` from the same release (detects download corruption; **not** a substitute for trusting a compromised release). A local `FINTETHER_DOWNLOAD_BASE` mirror is only as trustworthy as the `SHA256SUMS` file in that folder. Binaries are **unsigned**. Windows device installs are on hold.
 
 For a **production Standard gateway**, prefer the musl **gateway tarballs** or `install-gateway.sh`. **Standard in Docker** is documented in [packaging/gateway/README.md](../packaging/gateway/README.md) (host loopback port maps; not the primary supported install yet). The root `docker-compose.yml` image is legacy/token test harness only. See [releasing.md](releasing.md) for hosted assets.
 
-**Agent-guided setup (recommended):** gateway on a Linux server, device on your Mac or Linux PC — [agent-setup.md](agent-setup.md) and the two skills under `skills/`. Tag **`v0.1.1`** contains those skills, the installers, and the release binaries. Pin `FINTETHER_VERSION=0.1.1`. The skill files **inside the v0.1.1 tag** still say `0.1.0`; use `0.1.1` for downloads. No Rust required.
+**Agent-guided setup (recommended):** gateway on a Linux server, device on your Mac or Linux PC — [agent-setup.md](agent-setup.md) and the two skills under `skills/`. Tag **`v0.1.2`** contains those skills, the installers, and the release binaries. Pin `FINTETHER_VERSION=0.1.2`. No Rust required.
 
 **First successful task:** [first-task.md](first-task.md). One read of `hello.txt` on a paired device, with the device, the shared directory, and `fs_read` confirmed before the call. That page is the onboarding journey. The same-machine trial below is optional and is not that journey.
 
@@ -44,7 +44,7 @@ For a **production Standard gateway**, prefer the musl **gateway tarballs** or `
 
 **Default layout is two machines** (see [agent-setup.md](agent-setup.md)). This section is an **optional** same-machine trial.
 
-At **v0.1.1**, only **Linux x86_64** can run gateway and `fintetherd` from release binaries on one host. There is no macOS gateway tarball and no Linux arm64 `fintetherd` archive, so a binary-only trial on a Mac is not supported. For a compile-based developer walkthrough on macOS, see [standard-quickstart.md](standard-quickstart.md) (Rust required — not an agent path).
+At **v0.1.2**, only **Linux x86_64** can run gateway and `fintetherd` from release binaries on one host. There is no macOS gateway tarball and no Linux arm64 `fintetherd` archive, so a binary-only trial on a Mac is not supported. For a compile-based developer walkthrough on macOS, see [standard-quickstart.md](standard-quickstart.md) (Rust required — not an agent path).
 
 This trial runs the gateway, the device and the agent on one Linux computer, with a throw-away test certificate. Run the commands from the root of your copy of this repository, or hand [agent-setup.md](agent-setup.md) to your agent with both skills only if you stay on Linux x64.
 

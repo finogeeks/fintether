@@ -1,7 +1,7 @@
 ---
 name: fintether-gateway-setup
 description: Install and verify the FinTether gateway on a Linux server (x64 or arm64) using release binaries and install-gateway.sh. Pauses for human TLS, DNS, owner password, and privileged commands. No Rust.
-version: 0.1.1
+version: 0.1.2
 platforms:
   - linux-x64
   - linux-arm64
@@ -16,7 +16,7 @@ Human overview: [docs/agent-setup.md](../../docs/agent-setup.md). Operator detai
 ## Pin version
 
 ```sh
-export FINTETHER_VERSION=0.1.1   # or a newer tag you mean; never use "latest" unpinned
+export FINTETHER_VERSION=0.1.2   # or a newer tag you mean; never use "latest" unpinned
 export REPO=finogeeks/fintether
 ```
 

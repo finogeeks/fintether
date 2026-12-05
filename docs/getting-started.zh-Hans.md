@@ -25,7 +25,7 @@ https://github.com/user-attachments/assets/10c760e0-1e1f-45a6-811d-98bb4be90afa
 | 智能体 | Cursor、Codex 或 `curl` | 同左 |
 | 程序 | `fintether-gateway`、`fintetherd`，以及本仓库的一份副本（用其中两个辅助脚本） | 同左 |
 
-**获取程序：**请从 [Releases 页面](https://github.com/finogeeks/fintether/releases) 下载 **v0.1.1** 压缩包，并用 `SHA256SUMS` 校验；或使用同一 tag 的 `install.sh` / `install-gateway.sh`。**交给智能体安装**（两台机器、无需 Rust）：[agent-setup.md](agent-setup.md) 与 `skills/`（**v0.1.1** tag 已包含技能；tag 内技能文本仍写着 `0.1.0`，下载请用 **0.1.1**）。第一次读到设备上的文件：[first-task.md](first-task.md)（英文）。从源码构建仅供开发者：[build-from-source.zh-Hans.md](build-from-source.zh-Hans.md)。
+**获取程序：**请从 [Releases 页面](https://github.com/finogeeks/fintether/releases) 下载 **v0.1.2** 压缩包，并用 `SHA256SUMS` 校验；或使用同一 tag 的 `install.sh` / `install-gateway.sh`。**交给智能体安装**（两台机器、无需 Rust）：[agent-setup.md](agent-setup.md) 与 `skills/`（**v0.1.2** tag 已包含技能；tag 内技能文本仍写着 `0.1.0`，下载请用 **0.1.2**）。第一次读到设备上的文件：[first-task.md](first-task.md)（英文）。从源码构建仅供开发者：[build-from-source.zh-Hans.md](build-from-source.zh-Hans.md)。
 
 **生产标准网关**请优先使用 musl **网关压缩包**或 `install-gateway.sh`。**Docker 标准所有者模式**见 [packaging/gateway/README.md](../packaging/gateway/README.md)（在本仓库构建镜像与 compose；宿主机仅发布环回 `127.0.0.1:8790:8790` 与 `127.0.0.1:8788:8788`；尚非主要生产安装方式）。仓库根目录的 `docker-compose.yml` 仅为旧版令牌 / 测试用途。
 
@@ -33,7 +33,7 @@ https://github.com/user-attachments/assets/10c760e0-1e1f-45a6-811d-98bb4be90afa
 
 **常规布局是两台机器**（见 [agent-setup.md](agent-setup.md)）。本节为**可选**单机试用。
 
-在 **v0.1.1** 上，只有 **Linux x86_64** 能用发布版二进制在同一台机器上同时跑网关与 `fintetherd`。没有 macOS 网关包，Mac 上无法做纯二进制单机试用。需要编译流程请参阅 [standard-quickstart.md](standard-quickstart.md)（需 Rust，非智能体路径）。
+在 **v0.1.2** 上，只有 **Linux x86_64** 能用发布版二进制在同一台机器上同时跑网关与 `fintetherd`。没有 macOS 网关包，Mac 上无法做纯二进制单机试用。需要编译流程请参阅 [standard-quickstart.md](standard-quickstart.md)（需 Rust，非智能体路径）。
 
 以下单机流程面向 **Linux**：在同一台电脑上跑网关、设备与智能体，使用一次性测试证书。请在本仓库副本根目录运行命令，或在 Linux x64 上把 [agent-setup.md](agent-setup.md) 交给智能体。
 

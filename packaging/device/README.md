@@ -35,7 +35,7 @@ bash "$HOME/Library/Application Support/FinTether/uninstall-macos.sh"
 
 ```powershell
 # Windows x64 — download installer (recommended; like curl|sh on Unix):
-pwsh -NoProfile -File https://raw.githubusercontent.com/finogeeks/fintether/v0.1.1/install-windows.ps1
+pwsh -NoProfile -File https://raw.githubusercontent.com/finogeeks/fintether/v0.1.2/install-windows.ps1
 # Or double-click install-fintetherd.cmd from the release page.
 
 # After you have the zip: unzip, then:

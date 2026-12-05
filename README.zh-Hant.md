@@ -83,12 +83,12 @@ FinTether 面向的是另一種情況：AI 代理執行在別處（雲端 AI 代
 
 ```sh
 # 裝置（Apple 晶片的 Mac，或 Linux x86_64）
-curl -fsSLO https://raw.githubusercontent.com/finogeeks/fintether/v0.1.1/install.sh
-env FINTETHER_VERSION=0.1.1 sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/finogeeks/fintether/v0.1.2/install.sh
+env FINTETHER_VERSION=0.1.2 sh install.sh
 
 # 閘道器（Linux 伺服器，root 權限）
-curl -fsSLO https://raw.githubusercontent.com/finogeeks/fintether/v0.1.1/install-gateway.sh
-sudo FINTETHER_VERSION=0.1.1 sh install-gateway.sh
+curl -fsSLO https://raw.githubusercontent.com/finogeeks/fintether/v0.1.2/install-gateway.sh
+sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh
 ```
 
 - **運維（推薦）：**上面的發行版安裝腳本與[AI 代理安裝概述](docs/agent-setup.md)（英文）。無需 Rust。
@@ -99,7 +99,7 @@ sudo FINTETHER_VERSION=0.1.1 sh install-gateway.sh
 
 | 我想… | 去這裡 |
 |---|---|
-| **把安裝交給 AI 代理**（無需 Rust；閘道器與裝置兩臺機器） | [AI 代理安裝概述](docs/agent-setup.md)（英文）· 技能：[閘道器](skills/fintether-gateway-setup/SKILL.md) · [裝置](skills/fintetherd-setup/SKILL.md)（**v0.1.1** tag 已含技能；二進位與安裝腳本固定 `v0.1.1`） |
+| **把安裝交給 AI 代理**（無需 Rust；閘道器與裝置兩臺機器） | [AI 代理安裝概述](docs/agent-setup.md)（英文）· 技能：[閘道器](skills/fintether-gateway-setup/SKILL.md) · [裝置](skills/fintetherd-setup/SKILL.md)（**v0.1.2** tag 已含技能；二進位與安裝腳本固定 `v0.1.2`） |
 | 先弄懂這些詞（owner origin、TLS 憑證、配對、PKCE…） | [概念與術語](docs/concepts.zh-Hans.md) |
 | 開始前先看完整流程 | [快速開始](docs/getting-started.zh-Hans.md) |
 | 在裝置上讀取一個範例檔案 | [第一次成功的任務](docs/first-task.md)（英文） |
@@ -157,9 +157,9 @@ FinTether 讓 AI 代理使用你電腦上的工具和命令；FinShield 用作�
 
 ## 發布狀態與平臺
 
-FinTether 尚處於 1.0 之前。最新發布是 **v0.1.1**，在 [Releases 頁面](https://github.com/finogeeks/fintether/releases)，附 `SHA256SUMS`。下載的程式**未簽名**，macOS 第一次執行時會出現 Gatekeeper 警告（[fintetherd 指南](docs/fintetherd.zh-Hans.md#macos允许运行未签名的程序)說明了如何放行）。首次安裝請使用上面帶 tag 的安裝腳本與 AI 代理技能，不要從原始碼建置。
+FinTether 尚處於 1.0 之前。最新發布是 **v0.1.2**，在 [Releases 頁面](https://github.com/finogeeks/fintether/releases)，附 `SHA256SUMS`。下載的程式**未簽名**，macOS 第一次執行時會出現 Gatekeeper 警告（[fintetherd 指南](docs/fintetherd.zh-Hans.md#macos允许运行未签名的程序)說明了如何放行）。首次安裝請使用上面帶 tag 的安裝腳本與 AI 代理技能，不要從原始碼建置。
 
-### v0.1.1 一覽
+### v0.1.2 一覽
 
 | | 目前支援 | 尚未支援 / 已知限制 |
 |---|---|---|

@@ -15,7 +15,7 @@
 Recommended (script and binary from the same release tag):
 
 ```sh
-VER=0.1.0
+VER=0.1.2
 curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 
@@ -146,6 +146,16 @@ fintetherd connect --data-dir "$DATA" \
 
 Expect `Owner-authenticated WSS connected`. The device now shows as online on your owner **Devices** page. If the network drops or the gateway restarts, it reconnects by itself.
 
+### Reconnect after outages (owner-pinned `connect`)
+
+While `fintetherd connect` runs, owner-pinned mode keeps retrying **retryable** transport failures until you stop the process. You do not need a new pairing code when the gateway comes back after a planned restart or a longer outage.
+
+Each retry waits with exponential backoff starting at **250 ms**, doubling per attempt, capped at **15 seconds** (formula: `min(250 × 2^(attempt−1), 15_000)` ms). After a successful session, the attempt counter resets. You may see `Owner-pinned transport interrupted; retrying with fresh proof.` on stdout; the device writes a `transport_retry` audit event with the attempt count.
+
+**Retryable** (examples): connection refused or reset, broken pipe, unexpected EOF, read/write timeouts, WebSocket closed without a clean handshake, HTTP **5xx** on the WebSocket upgrade, and the synthetic `owner transport closed` case used when the link drops mid-session.
+
+**Fatal** (the process exits): TLS or certificate identity errors, pairing or owner context mismatches (`saved pairing context changed`, stale gateway roster), authentication or signature failures (for example `owner mismatch`, `session binding mismatch`, `signature refused`), permission or storage errors on the data directory, and other errors that are not classified as retryable transport.
+
 `fintetherd connect` options:
 
 | Option (environment variable) | Meaning |
@@ -250,3 +260,5 @@ For a private CA, add an `EnvironmentVariables` dictionary with `FINTETHER_TLS_C
 | Connected, but agents see no files | You did not pass `--read-root` and `--policy-file` |
 | `owner execution backend unavailable; no fallback` | FinShield backend selected but `finsafe` is missing or broken. See [Use FinShield](finshield.md#troubleshooting). |
 | Device behind a company proxy cannot pair | `fintetherd pair` connects directly and ignores `HTTP(S)_PROXY`. The device needs direct outbound access to the gateway port. |
+| `Owner-pinned transport interrupted; retrying with fresh proof.` repeating | Expected while the gateway is down or unreachable. Wait for the gateway; backoff is capped at 15 s. If it never connects, check TLS, DNS, and that pairing was not changed on disk. |
+| `owner-mode secure connection refused` after a long outage (older builds) | Upgrade to **v0.1.2** or newer, which retries past brief outages instead of exiting after a fixed attempt limit. |

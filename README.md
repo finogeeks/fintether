@@ -83,12 +83,12 @@ Install from the release tag, not from `main`, and read each script before you r
 
 ```sh
 # Device (Mac with Apple silicon, or Linux x86_64)
-curl -fsSLO https://raw.githubusercontent.com/finogeeks/fintether/v0.1.1/install.sh
-env FINTETHER_VERSION=0.1.1 sh install.sh
+curl -fsSLO https://raw.githubusercontent.com/finogeeks/fintether/v0.1.2/install.sh
+env FINTETHER_VERSION=0.1.2 sh install.sh
 
 # Gateway (Linux server, as root)
-curl -fsSLO https://raw.githubusercontent.com/finogeeks/fintether/v0.1.1/install-gateway.sh
-sudo FINTETHER_VERSION=0.1.1 sh install-gateway.sh
+curl -fsSLO https://raw.githubusercontent.com/finogeeks/fintether/v0.1.2/install-gateway.sh
+sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh
 ```
 
 - **Operator (recommended):** the release installers above and the [agent setup overview](docs/agent-setup.md). No Rust needed.
@@ -99,7 +99,7 @@ sudo FINTETHER_VERSION=0.1.1 sh install-gateway.sh
 
 | I want to… | Go to |
 |---|---|
-| **Pass setup to my agent** (no Rust; gateway + device on two machines) | [Agent setup overview](docs/agent-setup.md) — skills on [gateway](skills/fintether-gateway-setup/SKILL.md) · [device](skills/fintetherd-setup/SKILL.md) (on tag **`v0.1.1`**; pin that tag for binaries and installers) |
+| **Pass setup to my agent** (no Rust; gateway + device on two machines) | [Agent setup overview](docs/agent-setup.md) — skills on [gateway](skills/fintether-gateway-setup/SKILL.md) · [device](skills/fintetherd-setup/SKILL.md) (on tag **`v0.1.2`**; pin that tag for binaries and installers) |
 | Understand the words (owner origin, TLS certificate, pairing, PKCE…) | [Concepts and glossary](docs/concepts.md) |
 | See the whole journey before I start | [Getting started](docs/getting-started.md) |
 | Read one fixture file on my device | [First successful task](docs/first-task.md) |
@@ -158,9 +158,9 @@ Step by step: [docs/finshield.md](docs/finshield.md).
 
 ## Release status and platforms
 
-FinTether is pre-1.0. **v0.1.1** is the latest published release on the [Releases page](https://github.com/finogeeks/fintether/releases), with `SHA256SUMS`. Downloads are **unsigned**, so macOS shows a Gatekeeper warning the first time (the [fintetherd guide](docs/fintetherd.md#macos-allow-an-unsigned-download) shows how to allow it). Use the tagged installers and the agent skills above, not a Rust compile, for first-time setup.
+FinTether is pre-1.0. **v0.1.2** is the latest published release on the [Releases page](https://github.com/finogeeks/fintether/releases), with `SHA256SUMS`. Downloads are **unsigned**, so macOS shows a Gatekeeper warning the first time (the [fintetherd guide](docs/fintetherd.md#macos-allow-an-unsigned-download) shows how to allow it). Use the tagged installers and the agent skills above, not a Rust compile, for first-time setup.
 
-### v0.1.1 at a glance
+### v0.1.2 at a glance
 
 | | Supported now | Not yet / known limits |
 |---|---|---|
