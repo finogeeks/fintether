@@ -4,6 +4,7 @@
 pub const SCHEMA: &str = "fintether.connection_diagnostics.v1";
 
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -158,8 +159,7 @@ pub fn redact_json(value: &serde_json::Value) -> serde_json::Value {
         serde_json::Value::Object(map) => {
             let mut out = serde_json::Map::new();
             for (k, v) in map {
-                let key = k.to_ascii_lowercase();
-                if sensitive_key(&key) {
+                if sensitive_key(k) {
                     out.insert(k.clone(), serde_json::Value::String(REDACTED.into()));
                 } else {
                     out.insert(k.clone(), redact_json(v));
@@ -171,9 +171,14 @@ pub fn redact_json(value: &serde_json::Value) -> serde_json::Value {
     }
 }
 
+fn normalize_key(key: &str) -> String {
+    key.to_ascii_lowercase().replace('-', "_")
+}
+
 fn sensitive_key(key: &str) -> bool {
+    let norm = normalize_key(key);
     matches!(
-        key,
+        norm.as_str(),
         "device_token"
             | "access_token"
             | "refresh_token"
@@ -187,8 +192,17 @@ fn sensitive_key(key: &str) -> bool {
             | "token"
             | "bearer"
             | "csrf"
-    ) || key.ends_with("_token")
-        || key.contains("secret")
+            | "api_key"
+            | "apikey"
+            | "x_api_key"
+            | "cookie"
+            | "set_cookie"
+            | "credentials"
+            | "pairing_code"
+    ) || norm.ends_with("_token")
+        || norm.contains("secret")
+        || norm.starts_with("session")
+        || norm.starts_with("credential")
 }
 
 pub fn redact_string(input: &str) -> String {
@@ -203,23 +217,77 @@ pub fn redact_string(input: &str) -> String {
 
 fn extract_credential_bearing_fragments(s: &str) -> Vec<String> {
     let mut found = Vec::new();
-    for word in s.split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-' && c != '.') {
-        if word.len() == 64 && word.bytes().all(|b| b.is_ascii_hexdigit()) {
-            found.push(word.to_string());
-        }
-        if word.starts_with("Bearer") {
-            found.push(word.to_string());
-        }
-        if word.contains("code=") || word.contains("token=") {
-            found.push(word.to_string());
-        }
-    }
+    push_captures(s, bearer_token_re(), &mut found, 1);
+    push_captures(s, credential_param_re(), &mut found, 2);
+    push_captures(s, long_hex_re(), &mut found, 0);
+    push_long_base64url(s, &mut found);
+
     if s.contains("://")
         && (s.contains("code=") || s.contains("token=") || s.contains("access_token="))
     {
         found.push(s.to_string());
     }
-    found
+    dedup_longest_first(found)
+}
+
+fn push_captures(text: &str, re: &regex::Regex, out: &mut Vec<String>, group: usize) {
+    for cap in re.captures_iter(text) {
+        if let Some(m) = cap.get(group) {
+            let frag = m.as_str().to_string();
+            if !frag.is_empty() {
+                out.push(frag);
+            }
+        }
+    }
+}
+
+fn dedup_longest_first(mut items: Vec<String>) -> Vec<String> {
+    items.sort_by_key(|a| std::cmp::Reverse(a.len()));
+    items.dedup();
+    items
+}
+
+fn bearer_token_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(r"(?i)bearer\s+([A-Za-z0-9._~+/=-]{16,})")
+            .expect("bearer token pattern")
+    })
+}
+
+fn credential_param_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(
+            r"(?i)(?:^|[^A-Za-z0-9_-])([A-Za-z0-9_.-]*?(?:token|code|secret|key|password))=([^&\s\x22\x27]+)",
+        )
+        .expect("credential param pattern")
+    })
+}
+
+fn long_hex_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(r"\b[0-9a-fA-F]{32,}\b").expect("long hex pattern")
+    })
+}
+
+fn long_base64url_re() -> &'static regex::Regex {
+    static RE: OnceLock<regex::Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(r"\b[A-Za-z0-9_-]{32,}\b").expect("long base64url pattern")
+    })
+}
+
+fn push_long_base64url(text: &str, out: &mut Vec<String>) {
+    for m in long_base64url_re().find_iter(text) {
+        let frag = m.as_str();
+        if frag.bytes().any(|b| b.is_ascii_digit())
+            && !frag.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            out.push(frag.to_string());
+        }
+    }
 }
 
 #[cfg(test)]

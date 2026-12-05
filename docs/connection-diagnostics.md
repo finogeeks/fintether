@@ -81,7 +81,16 @@ A signed-in owner can open `/owner/diagnostics`. The page lists session checks f
 
 ## Support export
 
-`--export` and API responses use schema `fintether.connection_diagnostics.v1` with a `correlation_id`. Values are redacted: no access/refresh/device tokens, private keys, passwords, or credential-bearing URLs.
+`--export` and API responses use schema `fintether.connection_diagnostics.v1` with a `correlation_id`. Human-readable `diagnose` stdout applies the same string redaction to check summaries and remediation lines.
+
+Redaction covers:
+
+- JSON object keys treated as sensitive (case-insensitive, `-`/`_` equivalent), including `access_token`, `refresh_token`, `device_token`, `authorization`, `password`, `client_secret`, `private_key`, `api_key` / `apiKey` / `x-api-key`, `cookie`, `set-cookie`, keys starting with `session` or `credential`, `pairing_code`, and names ending in `_token` or containing `secret`
+- `Bearer` tokens and `name=value` credential parameters in free text (`token`, `code`, `secret`, `key`, `password` in the name), including values that are not part of a URL
+- Long opaque runs (32+ hexadecimal or base64url characters)
+- Entire URLs that carry `code=`, `token=`, or `access_token=` query parameters
+
+Non-secret diagnostic fields such as stable `code` values, `device_id`, and ordinary error prose are left unchanged.
 
 ## Related
 

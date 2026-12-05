@@ -4,7 +4,8 @@ use super::private_identity;
 use anyhow::{bail, Context, Result};
 use fintether_agent::pairing_state::{PairingPins, PairingStateError};
 use fintether_diagnostics::{
-    CheckStatus, ComponentInfo, DiagnosticCheck, DiagnosticReport, OverallStatus, SCHEMA,
+    redact_string, CheckStatus, ComponentInfo, DiagnosticCheck, DiagnosticReport, OverallStatus,
+    SCHEMA,
 };
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -373,9 +374,15 @@ fn print_human(report: &DiagnosticReport, meta: &str) {
             CheckStatus::Fail => "FAIL",
             CheckStatus::Skip => "skip",
         };
-        println!("RESULT {} {} [{}] {}", c.code, status, c.layer, c.summary);
+        println!(
+            "RESULT {} {} [{}] {}",
+            c.code,
+            status,
+            c.layer,
+            redact_string(&c.summary)
+        );
         if c.status == CheckStatus::Fail {
-            println!("  -> {}", c.remediation);
+            println!("  -> {}", redact_string(&c.remediation));
         }
     }
     println!("overall: {:?}", report.overall);
