@@ -1,25 +1,43 @@
 //! Connection/authentication diagnostics for devices and MCP clients (I02).
 
+use super::throttle::Attempt;
 use super::OwnerApp;
 use crate::pairing_store::{DeviceCredentialState, McpAccessState, PairingStore};
-use fintether_diagnostics::{ComponentInfo, DiagnosticCheck, DiagnosticReport};
+use fintether_diagnostics::{
+    ComponentInfo, DiagnosticCheck, DiagnosticReport, OverallStatus, SCHEMA,
+};
 use fintether_protocol::Principal;
 use hyper::{Request, Response, StatusCode};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use std::net::SocketAddr;
+use subtle::ConstantTimeEq;
+
+const UNVERIFIED_CORRELATION_ID: &str = "unverified-device-credential";
+const UNVERIFIED_SUMMARY: &str =
+    "Device id, public key, owner, or token does not match stored enrollment.";
 
 pub(super) async fn device_route(
     app: &OwnerApp,
+    peer: SocketAddr,
     req: Request<String>,
 ) -> Result<Response<String>, StatusCode> {
     if req.method() != "POST" {
         return Err(StatusCode::METHOD_NOT_ALLOWED);
     }
+    let attempt = app
+        .state
+        .lock()
+        .diagnostics_limits
+        .reserve(peer.ip(), app.clock.now())
+        .ok_or(StatusCode::TOO_MANY_REQUESTS)?;
     if req.headers().contains_key("cookie") {
+        finish_throttle(app, attempt, false);
         return Err(StatusCode::UNAUTHORIZED);
     }
     let token = super::one_header(&req, "authorization")
         .and_then(|s| s.strip_prefix("Bearer "))
-        .ok_or(StatusCode::UNAUTHORIZED)?;
+        .unwrap_or("");
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Body {
@@ -27,42 +45,114 @@ pub(super) async fn device_route(
         device_public_key: String,
         owner: Principal,
     }
-    let body: Body = serde_json::from_str(req.body()).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let body: Body = match serde_json::from_str(req.body()) {
+        Ok(body) => body,
+        Err(_) => {
+            finish_throttle(app, attempt, false);
+            return Err(StatusCode::BAD_REQUEST);
+        }
+    };
     let now = app.clock.now_ms();
+    let permit = match app.diagnostics_jobs.clone().try_acquire_owned() {
+        Ok(permit) => permit,
+        Err(_) => {
+            finish_throttle(app, attempt, false);
+            return Err(StatusCode::SERVICE_UNAVAILABLE);
+        }
+    };
+    let store = app.pairing_store.clone();
+    let state = app.state.clone();
     let live = app.live_devices.clone();
-    let report = app
-        .pairing_work(None, {
-            let device_id = body.device_id.clone();
-            let key = body.device_public_key.clone();
-            let token = token.to_string();
-            let expected_owner = body.owner.clone();
-            move |store: &mut PairingStore, gateway_owner, now_store| {
-                if gateway_owner != expected_owner {
-                    return Err(crate::pairing_store::PairingError::Denied);
-                }
-                let checks = device_checks(
-                    store,
-                    &live,
-                    &device_id,
-                    &key,
-                    &token,
-                    &expected_owner,
-                    now_store,
-                );
-                Ok(report_from_checks(
-                    ComponentInfo {
-                        name: "fintether-gateway".into(),
-                        version: env!("CARGO_PKG_VERSION").into(),
-                        build_id: None,
-                    },
-                    now,
-                    checks,
-                ))
-            }
-        })
-        .await
+    let _clock = app.clock.clone();
+    let version = env!("CARGO_PKG_VERSION").to_string();
+    let body_device_id = body.device_id.clone();
+    let body_key = body.device_public_key.clone();
+    let body_owner = body.owner.clone();
+    let token = token.to_string();
+    let result = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let store = store.lock();
+        let gateway_owner = state.lock().owner.clone();
+        let owner_matches = gateway_owner
+            .as_ref()
+            .is_some_and(|g| principals_constant_time_eq(g, &body_owner));
+        let device_ok = store
+            .session_device(&body_device_id, &body_key, &token, &body_owner)
+            .is_ok();
+        let verified = owner_matches && device_ok;
+        let report = if verified {
+            let checks = device_checks(
+                &store,
+                &live,
+                &body_device_id,
+                &body_key,
+                &token,
+                &body_owner,
+                now,
+            );
+            report_from_checks(
+                ComponentInfo {
+                    name: "fintether-gateway".into(),
+                    version: version.clone(),
+                    build_id: None,
+                },
+                now,
+                checks,
+            )
+        } else {
+            unverified_device_report(&version)
+        };
+        Ok::<_, StatusCode>((report, verified))
+    })
+    .await
+    .unwrap_or(Err(StatusCode::SERVICE_UNAVAILABLE));
+    match &result {
+        Ok((_, ok)) => finish_throttle(app, attempt, *ok),
+        Err(_) => finish_throttle(app, attempt, false),
+    }
+    let (report, _verified) = result?;
+    let export = serde_json::to_string(&report.to_support_export())
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-    super::pairing::json_response(&report.to_support_export())
+    Ok(super::response(StatusCode::OK, &export, "application/json"))
+}
+
+fn finish_throttle(app: &OwnerApp, attempt: Attempt, verified: bool) {
+    app.state
+        .lock()
+        .diagnostics_limits
+        .finish(attempt, verified, app.clock.now());
+}
+
+fn principals_constant_time_eq(a: &Principal, b: &Principal) -> bool {
+    bool::from(principal_fingerprint(a).ct_eq(&principal_fingerprint(b)))
+}
+
+fn principal_fingerprint(owner: &Principal) -> [u8; 32] {
+    let Ok(json) = serde_json::to_string(owner) else {
+        return [0u8; 32];
+    };
+    let mut hasher = Sha256::new();
+    hasher.update(json.as_bytes());
+    hasher.finalize().into()
+}
+
+fn unverified_device_report(version: &str) -> DiagnosticReport {
+    DiagnosticReport {
+        schema: SCHEMA.into(),
+        correlation_id: UNVERIFIED_CORRELATION_ID.into(),
+        generated_at_ms: 0,
+        component: ComponentInfo {
+            name: "fintether-gateway".into(),
+            version: version.into(),
+            build_id: None,
+        },
+        checks: vec![DiagnosticCheck::fail(
+            "device_enrollment",
+            "device_credential_invalid",
+            UNVERIFIED_SUMMARY,
+        )],
+        overall: OverallStatus::Failed,
+    }
 }
 
 pub(super) async fn owner_page(
@@ -235,14 +325,14 @@ fn device_checks(
             checks.push(DiagnosticCheck::fail(
                 "device_enrollment",
                 "device_credential_invalid",
-                "Device id, public key, owner, or token does not match stored enrollment.",
+                UNVERIFIED_SUMMARY,
             ));
         }
         DeviceCredentialState::UnknownDevice => {
             checks.push(DiagnosticCheck::fail(
                 "device_enrollment",
-                "device_not_paired",
-                "No enrollment record for this device id.",
+                "device_credential_invalid",
+                UNVERIFIED_SUMMARY,
             ));
         }
     }
@@ -349,7 +439,26 @@ fn mcp_checks(
 
 #[cfg(test)]
 mod tests {
+    use super::{principal_fingerprint, principals_constant_time_eq};
     use fintether_diagnostics::redact_json;
+    use fintether_protocol::Principal;
+
+    #[test]
+    fn principal_fingerprint_differs_for_different_length_owners() {
+        let a = Principal {
+            tenant_id: "a".into(),
+            issuer: "https://test.invalid/i".into(),
+            subject: "one".into(),
+        };
+        let b = Principal {
+            tenant_id: "aa".into(),
+            issuer: "https://test.invalid/i".into(),
+            subject: "one".into(),
+        };
+        assert_ne!(principal_fingerprint(&a), principal_fingerprint(&b));
+        assert!(!principals_constant_time_eq(&a, &b));
+        assert!(principals_constant_time_eq(&a, &a));
+    }
 
     #[test]
     fn mcp_export_redacts_bearer_material() {

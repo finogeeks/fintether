@@ -67,6 +67,7 @@ async fn collect(args: &LocalArgs, now_ms: i64) -> Result<(DiagnosticReport, Str
         gateway_checks(target, &mut checks).await;
     }
     if let Some(pins) = pairing.as_ref() {
+        // Device credentials always use the origin stored in pairing.json only.
         remote_device_checks(pins, now_ms, &mut checks).await?;
     }
     if let Some(log) = &args.connect_log {
@@ -522,7 +523,11 @@ Does not pair or write credentials. See docs/connection-diagnostics.md.",
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ed25519_dalek::SigningKey;
+    use fintether_agent::pairing_state::PairingPins;
     use fintether_diagnostics::redact_json;
+    use fintether_protocol::Principal;
+    use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn export_redacts_device_token_in_summary() {
@@ -623,5 +628,207 @@ mod tests {
             fintether_diagnostics::summary_for_export(&check.code, check.status, &check.summary);
         assert!(!summary.contains("/home/alice"));
         assert!(summary.contains("Connect log"));
+    }
+
+    fn paired_dir(pinned: &str) -> (tempfile::TempDir, SigningKey) {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let signing = SigningKey::from_bytes(&[81; 32]);
+        super::super::private_identity::prepare(dir.path()).unwrap();
+        use std::fs::OpenOptions;
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let path = dir.path().join("device.key");
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .unwrap();
+        file.write_all(&signing.to_bytes()).unwrap();
+        let gateway_key = SigningKey::from_bytes(&[82; 32]);
+        let pins = PairingPins::new(
+            pinned.into(),
+            fintether_protocol::device_id_from_public(&signing.verifying_key()),
+            hex::encode(signing.verifying_key().as_bytes()),
+            Principal {
+                tenant_id: "default".into(),
+                issuer: "https://test.invalid/identity/local".into(),
+                subject: "owner".into(),
+            },
+            hex::encode(gateway_key.verifying_key().as_bytes()),
+            "a".repeat(64),
+            1_000,
+        )
+        .unwrap();
+        pins.publish_new(dir.path().join("pairing.json")).unwrap();
+        (dir, signing)
+    }
+
+    #[test]
+    fn origin_override_mismatch_keeps_pairing_for_pinned_device_checks() {
+        let pinned = "https://pinned.example";
+        let (dir, _) = paired_dir(pinned);
+        let mut checks = Vec::new();
+        let mut pairing = None;
+        let args = LocalArgs {
+            data_dir: dir.path().to_path_buf(),
+            origin_override: Some("https://evil.example".into()),
+            connect_log: None,
+            export: false,
+            json_only: false,
+        };
+        let reach = resolve_origin(&args, &mut checks, &mut pairing)
+            .unwrap()
+            .unwrap();
+        assert_eq!(reach, "https://evil.example");
+        let pins = pairing.expect("paired state");
+        assert_eq!(pins.gateway_origin(), pinned);
+        assert_ne!(reach, pins.gateway_origin());
+        assert!(checks.iter().any(|c| c.code == "pairing_origin_mismatch"));
+    }
+
+    #[tokio::test]
+    async fn gateway_check_summaries_name_paired_gateway_target() {
+        let mut checks = Vec::new();
+        gateway_checks(
+            OriginTarget::PairedGateway("https://pinned.example"),
+            &mut checks,
+        )
+        .await;
+        assert!(!checks.is_empty());
+        for check in &checks {
+            assert!(
+                check
+                    .summary
+                    .starts_with("target=paired_gateway origin=https://pinned.example:"),
+                "summary: {}",
+                check.summary
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn gateway_check_summaries_name_reachability_override_target() {
+        let mut checks = Vec::new();
+        gateway_checks(
+            OriginTarget::ReachabilityOverride("https://evil.example"),
+            &mut checks,
+        )
+        .await;
+        assert!(!checks.is_empty());
+        for check in &checks {
+            assert!(
+                check
+                    .summary
+                    .starts_with("target=reachability_override origin=https://evil.example:"),
+                "summary: {}",
+                check.summary
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn device_credential_post_does_not_follow_redirect_to_other_origin() {
+        use http_body_util::Full;
+        use hyper::body::Bytes;
+        use hyper::service::service_fn;
+        use hyper::{Request, Response, StatusCode};
+        use hyper_util::rt::TokioIo;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use tokio::net::TcpListener;
+
+        let evil_hits = Arc::new(AtomicUsize::new(0));
+        let evil_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let evil_port = evil_listener.local_addr().unwrap().port();
+        let evil_origin = format!("http://127.0.0.1:{evil_port}");
+        let evil_hits_bg = evil_hits.clone();
+        let evil_server = tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = evil_listener.accept().await else {
+                    break;
+                };
+                let evil_hits_bg = evil_hits_bg.clone();
+                tokio::spawn(async move {
+                    let io = TokioIo::new(stream);
+                    let service = service_fn(move |req: Request<hyper::body::Incoming>| {
+                        let evil_hits_bg = evil_hits_bg.clone();
+                        async move {
+                            if req.method() == hyper::Method::POST
+                                && req.uri().path() == "/v1/diagnostics/device"
+                            {
+                                evil_hits_bg.fetch_add(1, Ordering::SeqCst);
+                            }
+                            Ok::<_, hyper::Error>(
+                                Response::builder()
+                                    .status(StatusCode::OK)
+                                    .body(Full::new(Bytes::from("{\"checks\":[]}")))
+                                    .unwrap(),
+                            )
+                        }
+                    });
+                    let _ = hyper_util::server::conn::auto::Builder::new(
+                        hyper_util::rt::TokioExecutor::new(),
+                    )
+                    .serve_connection(io, service)
+                    .await;
+                });
+            }
+        });
+
+        let pinned_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let pinned_port = pinned_listener.local_addr().unwrap().port();
+        let pinned_origin = format!("http://127.0.0.1:{pinned_port}");
+        let redirect_to = format!("{evil_origin}/v1/diagnostics/device");
+        let pinned_server = tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = pinned_listener.accept().await else {
+                    break;
+                };
+                let redirect_to = redirect_to.clone();
+                tokio::spawn(async move {
+                    let io = TokioIo::new(stream);
+                    let service = service_fn(move |req: Request<hyper::body::Incoming>| {
+                        let redirect_to = redirect_to.clone();
+                        async move {
+                            let response = if req.uri().path() == "/v1/diagnostics/device" {
+                                Response::builder()
+                                    .status(StatusCode::FOUND)
+                                    .header(hyper::header::LOCATION, redirect_to)
+                                    .body(Full::new(Bytes::from("redirect")))
+                                    .unwrap()
+                            } else {
+                                Response::builder()
+                                    .status(StatusCode::NOT_FOUND)
+                                    .body(Full::new(Bytes::new()))
+                                    .unwrap()
+                            };
+                            Ok::<_, hyper::Error>(response)
+                        }
+                    });
+                    let _ = hyper_util::server::conn::auto::Builder::new(
+                        hyper_util::rt::TokioExecutor::new(),
+                    )
+                    .serve_connection(io, service)
+                    .await;
+                });
+            }
+        });
+
+        let client = device_credential_http_client().unwrap();
+        let url = format!("{pinned_origin}/v1/diagnostics/device");
+        let response = client
+            .post(&url)
+            .header("Authorization", format!("Bearer {}", "b".repeat(64)))
+            .body("{}")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FOUND);
+        assert_eq!(evil_hits.load(Ordering::SeqCst), 0);
+
+        evil_server.abort();
+        pinned_server.abort();
     }
 }

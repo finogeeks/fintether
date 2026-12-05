@@ -89,7 +89,10 @@ impl Clock for SystemClock {
 struct WebState {
     owner: Option<Principal>,
     sessions: Sessions,
+    /// Owner password sign-in and password-gated operator hooks.
     limits: throttle::Limits,
+    /// Gateway `POST /v1/diagnostics/device` only; isolated from sign-in throttling.
+    diagnostics_limits: throttle::Limits,
 }
 
 /// Server-side state with a fixed-size password worker admission pool. This is
@@ -101,6 +104,7 @@ pub struct OwnerApp {
     jobs: Arc<Semaphore>,
     pairing_store: Arc<Mutex<PairingStore>>,
     pairing_jobs: Arc<Semaphore>,
+    diagnostics_jobs: Arc<Semaphore>,
     live_devices: Arc<Mutex<std::collections::HashSet<String>>>,
     live_device_context: target_provenance::LiveDeviceContexts,
     read_channels: signed_read::Channels,
@@ -208,6 +212,7 @@ impl OwnerApp {
             jobs: Arc::new(Semaphore::new(2)),
             pairing_store: Arc::new(Mutex::new(pairing_store)),
             pairing_jobs: Arc::new(Semaphore::new(2)),
+            diagnostics_jobs: Arc::new(Semaphore::new(2)),
             default_devices: Arc::new(Mutex::new(HashMap::new())),
             live_devices: Arc::new(Mutex::new(std::collections::HashSet::new())),
             live_device_context: Arc::new(Mutex::new(std::collections::HashMap::new())),
@@ -497,7 +502,7 @@ impl OwnerApp {
         if path == "/setup" {
             return Err(StatusCode::NOT_FOUND);
         }
-        if self.state.lock().owner.is_none() {
+        if self.state.lock().owner.is_none() && !device_diagnostics {
             return Err(diag.deny(StatusCode::SERVICE_UNAVAILABLE, "owner_not_provisioned"));
         }
         if path == "/.well-known/fintether-gateway-keys" {
@@ -522,7 +527,7 @@ impl OwnerApp {
             return self.owner_api_challenge(req);
         }
         if path == "/v1/diagnostics/device" {
-            return diagnostics::device_route(self, req).await;
+            return diagnostics::device_route(self, peer, req).await;
         }
         if path == "/v1/diagnostics/connection" {
             return diagnostics::mcp_route(self, req).await;
