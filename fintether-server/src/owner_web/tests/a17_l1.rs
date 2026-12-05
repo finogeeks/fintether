@@ -59,6 +59,17 @@ fn random_content() -> String {
     format!("approved-{:032x}", rand::random::<u128>())
 }
 
+/// Owner HTTP approval detail returns the stored terminal payload; MCP `get_task`
+/// adds gateway-only `target` / `data_provenance` on the device result body.
+fn canonical_terminal_read_result(mcp_task: &Value) -> Value {
+    let mut stored = mcp_task["result"].clone();
+    if let Some(payload) = stored.get_mut("result").and_then(Value::as_object_mut) {
+        payload.remove("target");
+        payload.remove("data_provenance");
+    }
+    stored
+}
+
 #[tokio::test]
 async fn signed_round_trip() -> Result<()> {
     in_world(false, |world, _| async move {
@@ -92,7 +103,8 @@ async fn signed_round_trip() -> Result<()> {
         assert_eq!(detail["state"], "succeeded");
         assert_eq!(detail["decided_at"], approval_ms / 1000 * 1000);
         assert_eq!(terminal["result"]["call_id"], pending.call);
-        assert_eq!(detail["result"], terminal["result"]);
+        assert_eq!(detail["result"], canonical_terminal_read_result(&terminal));
+        assert!(terminal["result"]["result"]["target"].is_object());
         assert_eq!(fs::read_to_string(&pending.file)?, content);
 
         // A second successful fs_write would overwrite this external sentinel.
