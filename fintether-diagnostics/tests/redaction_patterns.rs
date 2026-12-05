@@ -32,6 +32,15 @@ fn redacts_bare_32_char_hex_token() {
 }
 
 #[test]
+fn redacts_long_hex_run_adjacent_to_non_ascii_letters() {
+    let secret = "a".repeat(64);
+    let input = format!("{secret}é");
+    let out = redact_string(&input);
+    assert!(!out.contains(&secret), "{out}");
+    assert!(out.contains(REDACTED), "{out}");
+}
+
+#[test]
 fn keeps_callback_url_redaction() {
     let url = format!("https://example.com/cb?code={DUMMY_BEARER}");
     let out = redact_string(&url);
