@@ -1678,7 +1678,10 @@ mod tests {
     fn setup_non_loopback_peer_policy() {
         let bridge: SocketAddr = "172.17.0.1:12345".parse().unwrap();
         assert!(setup_denies_non_loopback_peer_with_confirm(bridge, None));
-        assert!(!setup_denies_non_loopback_peer_with_confirm(bridge, Some("1")));
+        assert!(!setup_denies_non_loopback_peer_with_confirm(
+            bridge,
+            Some("1")
+        ));
         assert!(!setup_denies_non_loopback_peer_with_confirm(peer(), None));
     }
 
@@ -1703,18 +1706,12 @@ mod tests {
         lan_host
             .headers_mut()
             .insert("host", "192.168.1.5:8790".parse().unwrap());
-        let (resp, reason) = app
-            .route_diagnosed(Context::Setup, bridge, lan_host)
-            .await;
+        let (resp, reason) = app.route_diagnosed(Context::Setup, bridge, lan_host).await;
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
         assert_eq!(reason, Some("host_mismatch"));
 
         let page = app
-            .route(
-                Context::Setup,
-                bridge,
-                req("GET", "/setup", SETUP, "", &[]),
-            )
+            .route(Context::Setup, bridge, req("GET", "/setup", SETUP, "", &[]))
             .await;
         let challenge = hidden(page.body(), "challenge");
         let csrf = hidden(page.body(), "csrf");
@@ -1733,9 +1730,7 @@ mod tests {
         bad_post
             .headers_mut()
             .insert("origin", "http://evil.example:8790".parse().unwrap());
-        let (resp, reason) = app
-            .route_diagnosed(Context::Setup, bridge, bad_post)
-            .await;
+        let (resp, reason) = app.route_diagnosed(Context::Setup, bridge, bad_post).await;
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
         assert_eq!(reason, Some("post_origin_missing_or_mismatch"));
 
