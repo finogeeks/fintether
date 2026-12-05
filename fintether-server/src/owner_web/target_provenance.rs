@@ -155,9 +155,9 @@ fn target_block(
         "display_name": device.display_name,
         "workspace_roots": roots,
         "tool_root": match tool {
-            "fs_read" | "fs_list" => "read_root",
-            "fs_write" | "fs_delete" => "write_root",
-            _ => "read_root",
+            "fs_read" | "fs_list" => "read",
+            "fs_write" | "fs_delete" => "write",
+            _ => "read",
         },
     }))
 }

@@ -24,18 +24,19 @@ fn classify_tool_error(err: &anyhow::Error) -> &'static str {
     }
 }
 
-fn directory_root_id(root: &crate::safe_fs::RootDir) -> String {
+fn directory_root_id(
+    root: &crate::safe_fs::RootDir,
+    store: &mut crate::root_ids::RootIdStore,
+) -> String {
     #[cfg(unix)]
     {
         if let Ok((dev, ino)) = root.identity() {
             return format!("unix-devino:{dev:x}:{ino:x}");
         }
     }
-    let path = root.path().to_string_lossy();
-    format!(
-        "path-sha256:{}",
-        hex::encode(sha2::Sha256::digest(path.as_bytes()))
-    )
+    store
+        .id_for(root.path())
+        .unwrap_or_else(|_| format!("local-root:unavailable"))
 }
 
 // Result data only, scoped to one authenticated connection. Never execution authority.
@@ -76,6 +77,7 @@ pub(super) struct Reader {
     /// v1 has no production way to attach one; startup refuses any configured source.
     governance: Option<crate::governance::GovernanceGate>,
     finsafe_policy_dir: Option<PathBuf>,
+    root_ids: crate::root_ids::RootIdStore,
 }
 impl Reader {
     pub(super) fn parse(
@@ -183,6 +185,7 @@ impl Reader {
                     paused: std::collections::HashMap::new(),
                     governance: None,
                     finsafe_policy_dir: selection.finsafe_policy_dir.clone(),
+                    root_ids: crate::root_ids::RootIdStore::open(data_dir)?,
                 };
                 r.policy()?;
                 Some(r)
@@ -457,22 +460,32 @@ impl Reader {
         }
         Ok(tools)
     }
-    pub(super) fn workspace_roots_for_hello(&self) -> fintether_protocol::DeviceWorkspaceRoots {
+    pub(super) fn workspace_roots_for_hello(&mut self) -> fintether_protocol::DeviceWorkspaceRoots {
         let read_root = self.provider.read_root.path().display().to_string();
-        let read_root_id = directory_root_id(&self.provider.read_root);
-        let (write_root, write_root_id) = if self.write_enabled {
+        let read_root_id = directory_root_id(&self.provider.read_root, &mut self.root_ids);
+        let read_root_label =
+            crate::workspace_root_label::workspace_root_label(self.provider.read_root.path());
+        let (write_root, write_root_id, write_root_label) = if self.write_enabled {
             (
                 Some(self.provider.sandbox_root.path().display().to_string()),
-                Some(directory_root_id(&self.provider.sandbox_root)),
+                Some(directory_root_id(
+                    &self.provider.sandbox_root,
+                    &mut self.root_ids,
+                )),
+                Some(crate::workspace_root_label::workspace_root_label(
+                    self.provider.sandbox_root.path(),
+                )),
             )
         } else {
-            (None, None)
+            (None, None, None)
         };
         fintether_protocol::DeviceWorkspaceRoots {
             read_root,
             read_root_id,
+            read_root_label: Some(read_root_label),
             write_root,
             write_root_id,
+            write_root_label,
         }
     }
 

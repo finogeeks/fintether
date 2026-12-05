@@ -9,10 +9,15 @@ pub struct DeviceWorkspaceRoots {
     pub read_root: String,
     /// Stable directory identity for the read root (for example `unix-devino:…`).
     pub read_root_id: String,
+    /// MCP-safe display label from the device (for example `home` or a directory name).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_root_label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub write_root: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub write_root_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_root_label: Option<String>,
 }
 
 /// WebSocket close code when the gateway rejects a device due to copied/replayed key material.

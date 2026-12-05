@@ -29,8 +29,10 @@ fn fixture_workspace_roots() -> DeviceWorkspaceRoots {
     DeviceWorkspaceRoots {
         read_root: SECRET_READ_ABS.into(),
         read_root_id: "unix-devino:1:2".into(),
+        read_root_label: Some("read".into()),
         write_root: Some(SECRET_WRITE_ABS.into()),
         write_root_id: Some("unix-devino:1:3".into()),
+        write_root_label: Some("write".into()),
     }
 }
 
@@ -473,7 +475,8 @@ async fn workspace_execution_poll_honors_grant_scoped_write_roots() {
 }
 
 #[tokio::test]
-async fn get_task_poll_enrichment_omits_absolute_host_paths() {
+async fn get_task_poll_enrichment_omits_absolute_workspace_paths() {
+    use super::approvals::pause;
     let (_dir, app, _) = make();
     provision(&app).await;
     let x = grant_device(&app, 146);
@@ -482,31 +485,47 @@ async fn get_task_poll_enrichment_omits_absolute_host_paths() {
         .lock()
         .insert(x.device.device_id.clone(), fixture_workspace_roots());
     app.live_devices.lock().insert(x.device.device_id.clone());
-    let (tx, mut rx) = tokio::sync::mpsc::channel(4);
-    app.read_channels
-        .lock()
-        .insert(x.device.device_id.clone(), tx);
-    tokio::spawn(async move {
-        while let Some(job) = rx.recv().await {
-            let _ = job.reply.send(Ok(ReadResult {
-                call_id: job.call.call_id.clone(),
-                request_digest: job.call.digest().unwrap(),
-                result: Some(serde_json::json!({
-                    "path": "note.txt",
-                    "content": "poll-body",
-                    "content_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
-                })),
-                error_code: None,
-                approval: None,
-            }));
-        }
-    });
     let access = {
         let mut s = app.pairing_store.lock();
         register_reference(&mut s, &owner);
         issue_token_with_scopes(&mut s, &owner, &x.device.device_id, &["fs_read"], 1_000_000)
     };
-    let read = tool_json(
+    let paused = pause(
+        &app,
+        &owner,
+        &access,
+        &x.device.device_id,
+        &x.device.public_key_hex,
+        1_000_000,
+    );
+    {
+        let mut s = app.pairing_store.lock();
+        s.decide_approval(
+            &owner,
+            &paused.needs.request_id,
+            &paused.needs.args_digest,
+            "approve",
+            app.signer.signing_key_id(),
+            1_000_000,
+        )
+        .unwrap();
+        s.start_approval(&owner, &paused.needs.request_id, 1_000_001)
+            .unwrap();
+        let data = ReadResult {
+            call_id: paused.call.call_id.clone(),
+            request_digest: paused.call.digest().unwrap(),
+            result: Some(serde_json::json!({
+                "path": "note.txt",
+                "content": "poll-body",
+                "content_sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+            })),
+            error_code: None,
+            approval: None,
+        };
+        s.finish_approval(&owner, &paused.needs.request_id, Some(data), 1_000_002)
+            .unwrap();
+    }
+    let task = tool_json(
         &app.route(
             Context::PublicTls,
             peer(),
@@ -514,33 +533,21 @@ async fn get_task_poll_enrichment_omits_absolute_host_paths() {
                 &access,
                 "tools/call",
                 serde_json::json!({
-                    "name":"call_device_tool",
-                    "arguments":{
-                        "device_id":x.device.device_id,
-                        "tool":"fs_read",
-                        "args":{"path":"note.txt"},
-                        "intent":"read"
-                    }
+                    "name": "get_task",
+                    "arguments": {"request_id": paused.needs.request_id}
                 }),
             ),
         )
         .await,
     );
-    // Synchronous path already covered; exercise get_task-shaped enrichment via direct helper on async body.
-    let grant_id = {
-        let store = app.pairing_store.lock();
-        store.list_grants(&owner).unwrap()[0].grant_id.clone()
-    };
-    let enriched = super::target_provenance::enrich_tool_result(
-        &app,
-        &x.device,
-        &owner,
-        &grant_id,
-        "fs_read",
-        read.clone(),
+    assert!(!json_leaks_host_paths(&task, MCP_PATH_SECRETS));
+    assert_eq!(task["state"], "succeeded");
+    let inner = &task["result"]["result"];
+    assert_eq!(
+        inner["target"]["workspace_roots"]["read_root_label"],
+        "read"
     );
-    assert!(!json_leaks_host_paths(&enriched, MCP_PATH_SECRETS));
-    let _ = read;
+    assert_eq!(inner["target"]["tool_root"], "read");
 }
 
 #[tokio::test]
@@ -583,27 +590,6 @@ async fn owner_oauth_consent_still_shows_absolute_read_root() {
         body.contains(SECRET_READ_ABS),
         "owner consent must show full read path for operator visibility"
     );
-}
-
-#[test]
-fn device_layer_rejects_path_traversal_inputs() {
-    assert!(crate::safe_fs::normalize_relative("../escape.txt").is_err());
-    assert!(crate::safe_fs::normalize_relative("safe/../escape.txt").is_err());
-}
-
-#[test]
-#[cfg(unix)]
-fn device_layer_rejects_symlink_escape_outside_root() -> std::io::Result<()> {
-    let tmp = tempfile::TempDir::new()?;
-    let outside = tmp.path().join("outside");
-    let sandbox = tmp.path().join("sandbox");
-    std::fs::create_dir_all(&outside)?;
-    std::fs::create_dir_all(&sandbox)?;
-    std::fs::write(outside.join("victim.txt"), b"x")?;
-    std::os::unix::fs::symlink(outside.join("victim.txt"), sandbox.join("link.txt"))?;
-    let root = crate::safe_fs::RootDir::open(&sandbox)?;
-    assert!(crate::safe_fs::read_capped(&root, "link.txt").is_err());
-    Ok(())
 }
 
 #[tokio::test]

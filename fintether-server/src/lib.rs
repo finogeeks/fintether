@@ -117,8 +117,24 @@ mod pairing_cli;
     unused_imports,
     reason = "daemon entry points are absent here"
 )]
+#[path = "../../fintetherd/src/root_ids.rs"]
+mod root_ids;
+#[cfg(all(test, unix))]
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "daemon entry points are absent here"
+)]
 #[path = "../../fintetherd/src/safe_fs.rs"]
 mod safe_fs;
+#[cfg(all(test, unix))]
+#[allow(
+    dead_code,
+    unused_imports,
+    reason = "daemon entry points are absent here"
+)]
+#[path = "../../fintetherd/src/workspace_root_label.rs"]
+mod workspace_root_label;
 
 #[cfg(all(test, unix))]
 #[path = "../../fintetherd/src/environment_service/mod.rs"]
