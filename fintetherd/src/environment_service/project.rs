@@ -345,7 +345,13 @@ impl Service {
             Value::Null
         };
         let verification = json!({"recipe_id":plan.recipe_id,"language":language,"runtime_version":plan.runtime["version"],"dependency_lock_digest":plan.lock_digest,"presentation_generation":plan.recipe_id.ends_with("-pptx"),"rendering":false,"artifact_probe":proof,"protection":self.protection_label()});
-        Ok(execution_trace::finalize_verification(trace, verification))
+        // Account-permission replies already carry logs. The subprocess trace is
+        // the guarded-mode record and must stay inside the 10_000-byte device reply.
+        if self.guarded_workspace_runs() {
+            Ok(execution_trace::finalize_verification(trace, verification))
+        } else {
+            Ok(verification)
+        }
     }
     async fn command(
         &self,

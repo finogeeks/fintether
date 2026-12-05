@@ -2021,6 +2021,41 @@ mod tests {
             .expect("subprocess_execution");
         assert_eq!(steps.len(), 1);
         assert_eq!(steps[0]["finsafe_wrapped"], json!(true));
+        assert_eq!(steps[0]["execution"]["execution_backend"], json!("finsafe"));
+        for i in 0..40 {
+            execution_trace::record_shared_command(
+                &trace,
+                &s,
+                "recipe_command",
+                &ExecResult {
+                    exit_code: 0,
+                    timed_out: false,
+                    duration_ms: 1,
+                    output_bytes: 0,
+                    resolved_command: format!(
+                        "npm ci --cache /very/long/path/{i} {}",
+                        "x".repeat(400)
+                    ),
+                    value: json!({"__fintether_exec":{"execution_backend":"finsafe","exit_code":0,"resolved_command":format!("{}", "y".repeat(500))}}),
+                },
+            );
+        }
+        let merged =
+            execution_trace::finalize_verification(&trace, json!({"recipe_id":"node-pptx"}));
+        let reply = json!({
+            "preparation_id": "p",
+            "state": "ready",
+            "logs": vec!["l".repeat(240); 8],
+            "verification": merged,
+        });
+        let bytes = serde_json::to_vec(&reply).unwrap();
+        assert!(
+            bytes.len() <= 10_000,
+            "environment reply {} bytes",
+            bytes.len()
+        );
+        assert_eq!(merged["subprocess_execution"].as_array().unwrap().len(), 12);
+        assert!(merged["subprocess_execution_omitted"].as_u64().unwrap() >= 1);
     }
 
     #[test]

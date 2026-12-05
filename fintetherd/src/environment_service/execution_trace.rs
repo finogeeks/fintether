@@ -57,11 +57,24 @@ impl SubprocessTrace {
         if self.entries.is_empty() {
             return verification;
         }
+        // The signed environment reply is capped at 10_000 bytes. Keep a short
+        // prefix of the trace and say when the rest was omitted.
+        const MAX_PUBLIC_ENTRIES: usize = 12;
+        let truncated = self.entries.len() > MAX_PUBLIC_ENTRIES;
+        let shown: Vec<Value> = self
+            .entries
+            .iter()
+            .take(MAX_PUBLIC_ENTRIES)
+            .cloned()
+            .collect();
         if let Some(obj) = verification.as_object_mut() {
-            obj.insert(
-                "subprocess_execution".into(),
-                Value::Array(self.entries.clone()),
-            );
+            obj.insert("subprocess_execution".into(), Value::Array(shown));
+            if truncated {
+                obj.insert(
+                    "subprocess_execution_omitted".into(),
+                    json!(self.entries.len() - MAX_PUBLIC_ENTRIES),
+                );
+            }
         }
         verification
     }
@@ -110,14 +123,29 @@ fn subprocess_record(
             })
         });
     let wrapped = exec.get("execution_backend").and_then(|v| v.as_str()) == Some("finsafe");
+    let resolved = exec
+        .get("resolved_command")
+        .and_then(|v| v.as_str())
+        .unwrap_or(result.resolved_command.as_str());
     let mut record = json!({
         "phase": phase,
         "protection": service.protection_label(),
-        "isolation_mode": service.protection_label(),
-        "effective_mode": service.protection_label(),
         "finsafe_wrapped": wrapped,
-        "execution": exec.clone(),
+        "execution": {
+            "execution_backend": exec.get("execution_backend").cloned().unwrap_or(json!("builtin")),
+            "exit_code": exec.get("exit_code").cloned().unwrap_or(json!(result.exit_code)),
+            "duration_ms": exec.get("duration_ms").cloned().unwrap_or(json!(result.duration_ms)),
+            "resolved_command": resolved.chars().take(96).collect::<String>(),
+        },
     });
+    if let Some(digest) = exec.get("policy_digest").and_then(|v| v.as_str()) {
+        if let Some(obj) = record.get_mut("execution").and_then(|v| v.as_object_mut()) {
+            obj.insert(
+                "policy_digest".into(),
+                digest.chars().take(80).collect::<String>().into(),
+            );
+        }
+    }
     if exec.get("finsafe_wrapper_exit_code").is_some()
         && exec.get("exit_code").is_some()
         && exec.get("finsafe_wrapper_exit_code") != exec.get("exit_code")
