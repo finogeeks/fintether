@@ -289,13 +289,13 @@ async fn inner(
         {
             Ok(()) => return Ok(()),
             Err(e) if retryable_transport(&e) => {
+                // Transport / gateway-down errors keep retrying until the process is stopped.
+                // Auth, TLS identity, and signed-context failures still exit (see retryable_transport).
+                // Docs: reconnect after network drops or gateway restarts without a new pairing code.
                 if connected {
                     retries = 0;
                 }
-                if retries >= 8 {
-                    return Err(e);
-                }
-                retries += 1;
+                retries = retries.saturating_add(1);
                 let paused = reader
                     .as_mut()
                     .map(|r| r.reconnect_pauses().len())
@@ -305,10 +305,10 @@ async fn inner(
                     "transport_retry",
                     serde_json::json!({"attempt":retries,"paused_count":paused}),
                 )?;
-                println!("Owner-pinned transport interrupted; bounded retry with fresh proof.");
+                println!("Owner-pinned transport interrupted; retrying with fresh proof.");
                 std::io::stdout().flush()?;
                 tokio::time::sleep(Duration::from_millis(
-                    (250u64 << retries.saturating_sub(1)).min(4000),
+                    (250u64 << retries.saturating_sub(1).min(5)).min(15_000),
                 ))
                 .await;
             }
@@ -336,6 +336,7 @@ fn retryable_transport(e: &anyhow::Error) -> bool {
                 | std::io::ErrorKind::UnexpectedEof
                 | std::io::ErrorKind::TimedOut
                 | std::io::ErrorKind::NotConnected
+                | std::io::ErrorKind::WouldBlock
         )
     };
     if e.is::<TransportClosed>() || e.is::<tokio::time::error::Elapsed>() {
@@ -344,16 +345,23 @@ fn retryable_transport(e: &anyhow::Error) -> bool {
     if let Some(e) = e.downcast_ref::<std::io::Error>() {
         return io(e);
     }
-    matches!(
-        e.downcast_ref::<Error>(),
-        Some(
+    if let Some(err) = e.downcast_ref::<Error>() {
+        return match err {
             Error::ConnectionClosed
-                | Error::AlreadyClosed
-                | Error::Protocol(ProtocolError::ResetWithoutClosingHandshake)
-        )
-    ) || e
-        .downcast_ref::<Error>()
-        .is_some_and(|e| matches!(e,Error::Io(e) if io(e)))
+            | Error::AlreadyClosed
+            | Error::Protocol(ProtocolError::ResetWithoutClosingHandshake) => true,
+            Error::Io(e) if io(e) => true,
+            // Gateway missing / port-forward empty: HTTP upgrade can fail with 5xx.
+            Error::Http(resp) if resp.status().is_server_error() => true,
+            _ => false,
+        };
+    }
+    // rustls / nested IO often surfaces only in the error chain after a dead peer.
+    e.chain().any(|c| {
+        c.downcast_ref::<std::io::Error>()
+            .is_some_and(|ioe| io(ioe))
+            || c.downcast_ref::<tokio::time::error::Elapsed>().is_some()
+    })
 }
 async fn connect_once(
     dir: &std::path::Path,
@@ -834,9 +842,17 @@ mod audit_tests {
             std::io::ErrorKind::ConnectionReset,
             std::io::ErrorKind::ConnectionRefused,
             std::io::ErrorKind::BrokenPipe,
+            std::io::ErrorKind::UnexpectedEof,
         ] {
             assert!(retryable_transport(&std::io::Error::from(kind).into()));
         }
+        let unavailable = http::Response::builder()
+            .status(503)
+            .body(None)
+            .unwrap();
+        assert!(retryable_transport(
+            &tokio_tungstenite::tungstenite::Error::Http(unavailable).into()
+        ));
         for kind in [
             std::io::ErrorKind::InvalidData,
             std::io::ErrorKind::PermissionDenied,
