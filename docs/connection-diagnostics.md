@@ -75,6 +75,10 @@ Used by `fintetherd diagnose`. Bearer is the **device token** (never log it).
 }
 ```
 
+## Owner web
+
+A signed-in owner can open `/owner/diagnostics`. The page lists session checks for paired devices (`device_session_online`, `device_session_offline`, or `device_not_paired` when none are paired) with `code`, `layer`, `status`, `summary`, `remediation`, `correlation_id`, and the gateway version. The support-export box is the same redacted `fintether.connection_diagnostics.v1` document. It does not accept or display access tokens, device tokens, or keys. Host repair stays on `fintetherd diagnose`.
+
 ## Support export
 
 `--export` and API responses use schema `fintether.connection_diagnostics.v1` with a `correlation_id`. Values are redacted: no access/refresh/device tokens, private keys, passwords, or credential-bearing URLs.

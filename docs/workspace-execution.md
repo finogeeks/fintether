@@ -82,6 +82,12 @@ Refused environment and workspace calls keep their existing `error_code` and add
 | `workspace_execution_consent_binding_mismatch` | `device_task_consent` | `binding_mismatch`: consent for this workspace names the same owner and device but another client or grant, for example after re-authorization. The other values are not returned |
 | `workspace_execution_environment_not_consented` | `device_task_consent` | `environment_not_consented` |
 | `workspace_execution_timeout_exceeds_consent` | `device_task_consent` | `timeout_exceeds_consent` |
+| `device_unavailable`, `environment_device_unavailable` | `device_session` | `device_unavailable` |
+| `device_busy` | `device_session` | `device_busy` |
+| `timed_out` | `device_session` | `timed_out` |
+| `content_stale` | `device_policy` | `content_stale` on a rooted `fs_write` whose `expected_content_sha256` does not match the file |
+
+Denied `call_device_tool` results use the same `denial` object inside the tool JSON (`error_code` stays). `grant_denied` is `missing_scope` with `required_scope` set to the tool name, or `binding_mismatch` when `device_id` is not the grant's device. `list_devices` entries include `target_prelude` (`enforcement: advisory`) with `device_id`, `display_name`, and `workspace_roots`. File tools are not blocked when that prelude has not been shown. `get_workspace_execution`, `get_environment_preparation`, and `list_workspace_artifacts` add `target` and `data_provenance` when the reply carries `stdout`, `stderr`, `artifacts`, or `logs`.
 
 The last four codes are new. Before this change all of these cases returned `workspace_execution_approval_required`. Consent entries for other owners or devices are never reported; a caller only sees `task_consent_missing`.
 

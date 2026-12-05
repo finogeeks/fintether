@@ -429,7 +429,7 @@ impl OwnerApp {
                     } else {
                         "application/x-www-form-urlencoded"
                     })
-            } else if device_pairing || owner_api_machine || mount.is_some() {
+            } else if device_pairing || owner_api_machine || device_diagnostics || mount.is_some() {
                 one_header(&req, "content-type") != Some("application/json")
             } else {
                 !mint_json
@@ -567,6 +567,9 @@ impl OwnerApp {
             return self
                 .owner_device_action(req, auth.ok_or(StatusCode::UNAUTHORIZED)?)
                 .await;
+        }
+        if path == "/owner/diagnostics" && req.method() == "GET" {
+            return diagnostics::owner_page(self, auth.ok_or(StatusCode::UNAUTHORIZED)?).await;
         }
         if path == "/owner/devices" && req.method() == "GET" {
             return self
@@ -1188,7 +1191,7 @@ fn escape(s: &str) -> String {
         .replace('\'', "&#39;")
 }
 fn account_page(s: &Session) -> Response<String> {
-    html(200,&format!("<h1>Your gateway</h1><p>Signed in. Pair device keys in the device area. Cloud-agent authorization and device transport are not yet available in this implementation stage.</p><p><a href=\"/owner/grants\">Agent grants</a> · <a href=\"/owner/devices\">Devices and pairing</a></p><p>Owner: {}</p><form method=\"post\" action=\"/owner/reauth\">{}<label>Password <input type=\"password\" name=\"password\" autocomplete=\"current-password\" required></label><button type=\"submit\">Verify password again</button></form><form method=\"post\" action=\"/owner/logout\">{}<button type=\"submit\">Sign out</button></form>",escape(&s.principal.subject),hidden("csrf",&s.csrf),hidden("csrf",&s.csrf)))
+    html(200,&format!("<h1>Your gateway</h1><p>Signed in. Pair device keys in the device area. Cloud-agent authorization and device transport are not yet available in this implementation stage.</p><p><a href=\"/owner/grants\">Agent grants</a> · <a href=\"/owner/devices\">Devices and pairing</a> · <a href=\"/owner/diagnostics\">Connection diagnostics</a></p><p>Owner: {}</p><form method=\"post\" action=\"/owner/reauth\">{}<label>Password <input type=\"password\" name=\"password\" autocomplete=\"current-password\" required></label><button type=\"submit\">Verify password again</button></form><form method=\"post\" action=\"/owner/logout\">{}<button type=\"submit\">Sign out</button></form>",escape(&s.principal.subject),hidden("csrf",&s.csrf),hidden("csrf",&s.csrf)))
 }
 
 #[cfg(test)]
@@ -2184,6 +2187,7 @@ mod tests {
     mod a17_l1;
     mod approvals;
     mod cimd;
+    mod diagnostics_followups;
     mod i06_target_provenance;
     mod mcp;
     mod operator_hooks;
