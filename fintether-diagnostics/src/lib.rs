@@ -250,8 +250,7 @@ fn dedup_longest_first(mut items: Vec<String>) -> Vec<String> {
 fn bearer_token_re() -> &'static regex::Regex {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
     RE.get_or_init(|| {
-        regex::Regex::new(r"(?i)bearer\s+([A-Za-z0-9._~+/=-]{16,})")
-            .expect("bearer token pattern")
+        regex::Regex::new(r"(?i)bearer\s+([A-Za-z0-9._~+/=-]{16,})").expect("bearer token pattern")
     })
 }
 
@@ -267,23 +266,18 @@ fn credential_param_re() -> &'static regex::Regex {
 
 fn long_hex_re() -> &'static regex::Regex {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        regex::Regex::new(r"\b[0-9a-fA-F]{32,}\b").expect("long hex pattern")
-    })
+    RE.get_or_init(|| regex::Regex::new(r"\b[0-9a-fA-F]{32,}\b").expect("long hex pattern"))
 }
 
 fn long_base64url_re() -> &'static regex::Regex {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
-    RE.get_or_init(|| {
-        regex::Regex::new(r"\b[A-Za-z0-9_-]{32,}\b").expect("long base64url pattern")
-    })
+    RE.get_or_init(|| regex::Regex::new(r"\b[A-Za-z0-9_-]{32,}\b").expect("long base64url pattern"))
 }
 
 fn push_long_base64url(text: &str, out: &mut Vec<String>) {
     for m in long_base64url_re().find_iter(text) {
         let frag = m.as_str();
-        if frag.bytes().any(|b| b.is_ascii_digit())
-            && !frag.bytes().all(|b| b.is_ascii_hexdigit())
+        if frag.bytes().any(|b| b.is_ascii_digit()) && !frag.bytes().all(|b| b.is_ascii_hexdigit())
         {
             out.push(frag.to_string());
         }
