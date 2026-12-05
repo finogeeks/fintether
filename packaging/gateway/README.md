@@ -78,7 +78,7 @@ On the **Docker host**, open **http://127.0.0.1:8790/setup** for first-time owne
 ssh -L 127.0.0.1:8790:127.0.0.1:8790 user@gw.example.com
 ```
 
-Port publishes in the compose file are **`127.0.0.1:8788:8788`** and **`127.0.0.1:8790:8790`** only.
+Port publishes in the compose file are **`127.0.0.1:8788:8788`** and **`127.0.0.1:8790:8790`** only. If **8790** is published on all host interfaces (`0.0.0.0:8790`), a non-browser client that sends `Host: 127.0.0.1:8790` and the loopback `Origin` on POST could complete setup until an owner exists (then HTTP 410); host loopback publish is the security boundary.
 
 If neither `FINTETHER_OWNER_ORIGIN` nor `--owner-origin` is set, the entrypoint enforces **legacy token mode** (`FINTETHER_ADMIN_TOKEN`, `FINTETHER_MCP_TOKENS_JSON` or `FINTETHER_MCP_ACCESS_TOKEN`, plus TLS). Do not use legacy mode on a network.
 
