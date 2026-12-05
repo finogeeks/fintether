@@ -502,7 +502,7 @@ impl OwnerApp {
         if path == "/setup" {
             return Err(StatusCode::NOT_FOUND);
         }
-        if self.state.lock().owner.is_none() {
+        if self.state.lock().owner.is_none() && !device_diagnostics {
             return Err(diag.deny(StatusCode::SERVICE_UNAVAILABLE, "owner_not_provisioned"));
         }
         if path == "/.well-known/fintether-gateway-keys" {

@@ -74,7 +74,7 @@ Owner browser login on a phone does **not** renew host-side owner credentials. F
 
 ## Gateway device check: `POST /v1/diagnostics/device`
 
-Used by `fintetherd diagnose`. Bearer is the **device token** (never log it). Until the token verifies, every failure returns the same `device_credential_invalid` export (same JSON bytes for wrong token, owner mismatch, device id, or public key). Repeated unverified failures are per-IP throttled on a **separate** limiter from owner password sign-in, so exhausting diagnostics does not lock out browser login from the same address and a successful diagnostics check does not reset sign-in backoff.
+Used by `fintetherd diagnose`. Bearer is the **device token** (never log it); do not send browser cookies on this route. Per-IP throttling runs before the handler rejects cookie headers or parses the body. Until enrollment verifies, every outcome returns HTTP 200 with the same `device_credential_invalid` support export (same JSON bytes for wrong token, owner mismatch, device id, public key, or an unprovisioned gateway — no distinct 503 for “owner not created yet”). Repeated unverified failures use a **separate** limiter from owner password sign-in, so exhausting diagnostics does not lock out browser login from the same address and a successful diagnostics check does not reset sign-in backoff.
 
 ```json
 {

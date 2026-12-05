@@ -823,6 +823,98 @@ async fn device_diagnostics_success_does_not_reset_sign_in_throttle() {
 }
 
 #[tokio::test]
+async fn device_diagnostics_unprovisioned_owner_returns_unverified_export() {
+    let (_dir, app, clock) = make();
+    let owner = fintether_protocol::Principal {
+        tenant_id: "default".into(),
+        issuer: "https://test.invalid/identity/local".into(),
+        subject: "nobody".into(),
+    };
+    let body = serde_json::json!({
+        "device_id": "device-unprovisioned",
+        "device_public_key": HASH_A,
+        "owner": owner
+    })
+    .to_string();
+    clock.0.store(50_000, std::sync::atomic::Ordering::SeqCst);
+    let unprovisioned = app
+        .route(
+            Context::PublicTls,
+            peer_at(60),
+            bearer("POST", "/v1/diagnostics/device", &"z".repeat(64), &body),
+        )
+        .await;
+    assert_eq!(unprovisioned.status(), 200, "{}", unprovisioned.body());
+    provision(&app).await;
+    let device = grant_device(&app, 164);
+    let owner = app.state.lock().owner.clone().unwrap();
+    let enrolled = serde_json::json!({
+        "device_id": device.device.device_id,
+        "device_public_key": device.device.public_key_hex,
+        "owner": owner
+    });
+    clock.0.store(50_950, std::sync::atomic::Ordering::SeqCst);
+    let provisioned_bad = app
+        .route(
+            Context::PublicTls,
+            peer_at(61),
+            bearer(
+                "POST",
+                "/v1/diagnostics/device",
+                &"z".repeat(64),
+                &enrolled.to_string(),
+            ),
+        )
+        .await;
+    assert_eq!(provisioned_bad.status(), 200);
+    assert_eq!(provisioned_bad.body(), unprovisioned.body());
+}
+
+#[tokio::test]
+async fn device_diagnostics_cookie_rejection_runs_after_throttle() {
+    let (_dir, app, clock) = make();
+    provision(&app).await;
+    let device = grant_device(&app, 165);
+    let owner = app.state.lock().owner.clone().unwrap();
+    let body = serde_json::json!({
+        "device_id": device.device.device_id,
+        "device_public_key": device.device.public_key_hex,
+        "owner": owner
+    })
+    .to_string();
+    let mut with_cookie = bearer(
+        "POST",
+        "/v1/diagnostics/device",
+        &device.device_token,
+        &body,
+    );
+    with_cookie
+        .headers_mut()
+        .insert("cookie", "fin=evil".parse().unwrap());
+    let source = peer_at(62);
+    clock.0.store(60_000, std::sync::atomic::Ordering::SeqCst);
+    for step in 0..5i64 {
+        clock
+            .0
+            .store(60_000 + step * 10, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            app.route(Context::PublicTls, source, with_cookie.clone())
+                .await
+                .status(),
+            401,
+            "step {step}"
+        );
+    }
+    clock.0.store(60_050, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(
+        app.route(Context::PublicTls, source, with_cookie.clone())
+            .await
+            .status(),
+        429
+    );
+}
+
+#[tokio::test]
 async fn device_diagnostics_throttle_and_worker_isolation() {
     let (_dir, app, clock) = make();
     provision(&app).await;

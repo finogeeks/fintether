@@ -9,6 +9,7 @@ use fintether_diagnostics::{
 use fintether_protocol::Principal;
 use hyper::{Request, Response, StatusCode};
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::net::SocketAddr;
 use subtle::ConstantTimeEq;
 
@@ -24,7 +25,14 @@ pub(super) async fn device_route(
     if req.method() != "POST" {
         return Err(StatusCode::METHOD_NOT_ALLOWED);
     }
+    let attempt = app
+        .state
+        .lock()
+        .diagnostics_limits
+        .reserve(peer.ip(), app.clock.now())
+        .ok_or(StatusCode::TOO_MANY_REQUESTS)?;
     if req.headers().contains_key("cookie") {
+        finish_throttle(app, attempt, false);
         return Err(StatusCode::UNAUTHORIZED);
     }
     let token = super::one_header(&req, "authorization")
@@ -37,14 +45,14 @@ pub(super) async fn device_route(
         device_public_key: String,
         owner: Principal,
     }
-    let body: Body = serde_json::from_str(req.body()).map_err(|_| StatusCode::BAD_REQUEST)?;
+    let body: Body = match serde_json::from_str(req.body()) {
+        Ok(body) => body,
+        Err(_) => {
+            finish_throttle(app, attempt, false);
+            return Err(StatusCode::BAD_REQUEST);
+        }
+    };
     let now = app.clock.now_ms();
-    let attempt = app
-        .state
-        .lock()
-        .diagnostics_limits
-        .reserve(peer.ip(), app.clock.now())
-        .ok_or(StatusCode::TOO_MANY_REQUESTS)?;
     let permit = match app.diagnostics_jobs.clone().try_acquire_owned() {
         Ok(permit) => permit,
         Err(_) => {
@@ -64,11 +72,10 @@ pub(super) async fn device_route(
     let result = tokio::task::spawn_blocking(move || {
         let _permit = permit;
         let store = store.lock();
-        let gateway_owner = {
-            let state = state.lock();
-            state.owner.clone().ok_or(StatusCode::SERVICE_UNAVAILABLE)?
-        };
-        let owner_matches = principals_constant_time_eq(&gateway_owner, &body_owner);
+        let gateway_owner = state.lock().owner.clone();
+        let owner_matches = gateway_owner
+            .as_ref()
+            .is_some_and(|g| principals_constant_time_eq(g, &body_owner));
         let device_ok = store
             .session_device(&body_device_id, &body_key, &token, &body_owner)
             .is_ok();
@@ -117,13 +124,16 @@ fn finish_throttle(app: &OwnerApp, attempt: Attempt, verified: bool) {
 }
 
 fn principals_constant_time_eq(a: &Principal, b: &Principal) -> bool {
-    let Ok(a) = serde_json::to_string(a) else {
-        return false;
+    bool::from(principal_fingerprint(a).ct_eq(&principal_fingerprint(b)))
+}
+
+fn principal_fingerprint(owner: &Principal) -> [u8; 32] {
+    let Ok(json) = serde_json::to_string(owner) else {
+        return [0u8; 32];
     };
-    let Ok(b) = serde_json::to_string(b) else {
-        return false;
-    };
-    bool::from(a.as_bytes().ct_eq(b.as_bytes()))
+    let mut hasher = Sha256::new();
+    hasher.update(json.as_bytes());
+    hasher.finalize().into()
 }
 
 fn unverified_device_report(version: &str) -> DiagnosticReport {
@@ -429,7 +439,26 @@ fn mcp_checks(
 
 #[cfg(test)]
 mod tests {
+    use super::{principal_fingerprint, principals_constant_time_eq};
     use fintether_diagnostics::redact_json;
+    use fintether_protocol::Principal;
+
+    #[test]
+    fn principal_fingerprint_differs_for_different_length_owners() {
+        let a = Principal {
+            tenant_id: "a".into(),
+            issuer: "https://test.invalid/i".into(),
+            subject: "one".into(),
+        };
+        let b = Principal {
+            tenant_id: "aa".into(),
+            issuer: "https://test.invalid/i".into(),
+            subject: "one".into(),
+        };
+        assert_ne!(principal_fingerprint(&a), principal_fingerprint(&b));
+        assert!(!principals_constant_time_eq(&a, &b));
+        assert!(principals_constant_time_eq(&a, &a));
+    }
 
     #[test]
     fn mcp_export_redacts_bearer_material() {
