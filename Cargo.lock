@@ -1046,6 +1046,7 @@ dependencies = [
  "futures",
  "hex",
  "hostname",
+ "http",
  "jsonschema",
  "libc",
  "parking_lot",
