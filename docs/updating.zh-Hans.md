@@ -4,7 +4,7 @@
 
 更新就是替换程序文件并重启。你的数据文件夹保持不变，所以**设备保持配对，智能体保持登录**。
 
-> **将在下一个版本提供：**`fintetherd --version`（显示已安装版本）和 `fintetherd update`（检查并安装新的 `fintetherd`）。当前版本中还没有。在它们发布之前，请按下面的方法手动更新。
+> **计划在后续版本提供：**`fintetherd --version`（设备已安装版本）和 `fintetherd update`（检查并安装新版 `fintetherd`）。网关与 `fintether-cli` 也尚无 `--version`。在这些功能发布前，请按下面的方法手动更新。
 
 ## 更新之前
 

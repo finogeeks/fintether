@@ -71,10 +71,10 @@ Gateway install (on the Linux server, as root): download `install-gateway.sh` fr
      --policy-file "$HOME/fintether-first-task/policy.json"
    ```
 
-   Expect `Owner-authenticated WSS connected`. On a device build from this tree, the next line starts with `shared read directory` and includes that path. **v0.1.1 does not print that line.** Before you continue, look at the `--read-root` you just passed and keep that path on screen.
+   Expect `Owner-authenticated WSS connected`. **v0.1.2** prints `shared read directory …` and `shared write directory …` on the next lines (v0.1.1 did not print those lines). Confirm the read path matches the `--read-root` you passed.
 
 6. **See the target, the directory, and the access before any tool call.**
-   - **Device:** the consent page lists each device by name and id. v0.1.1 names an unnamed pairing `My device`. Match the id to `device_id` in `pairing.json` (do not open the rest of that file; it holds the device token).
+   - **Device:** the consent page lists each device by name and id. **v0.1.2** shows unnamed pairings like `My device · <id> · live read <path>` while connected (v0.1.1 showed only `My device` and the id). Match the id to `device_id` in `pairing.json` (do not open the rest of that file; it holds the device token).
    - **Shared directory:** the path from step 5. While the device is connected, the OAuth consent device list can show that live read path next to the device name. `list_devices` and successful `fs_read` results also carry the live directory and `content_sha256`. An offline device stays listed by id without a live path. See [I06](https://github.com/finogeeks/fintether/issues/23).
    - **Access:** type `fs_read` and nothing else. The field is empty until you type. Do not type a wildcard. Do not grant `fs_write` for this task. Approving `fs_read` does not approve a write.
 
@@ -88,7 +88,7 @@ Gateway install (on the Linux server, as root): download `install-gateway.sh` fr
 
    Order: set the owner password, sign in at `/owner`, pair the device, register the agent, start MCP sign-in, approve one device and `fs_read`.
 
-   On the consent page, select the device from step 6 and type `fs_read`. After Approve, the browser must reach `http://localhost:8787/callback`. The released v0.1.1 gateway keeps `form-action 'self'` and Chrome will not follow this cross-origin redirect; a gateway rebuilt from this fix will. Do not disable certificate checks to get past it.
+   On the consent page, select the device from step 6 and type `fs_read`. After Approve, the browser must reach your agent's registered callback (for example `http://localhost:8787/callback` for Cursor). **v0.1.2** gateway consent CSP includes `form-action 'self' http://127.0.0.1:53682/callback` as well as `'self'` (v0.1.1 allowed only `'self'`, which blocked some cross-origin redirects in Chrome). The callback must still be the redirect registered for that request. Do not disable certificate checks to get past it.
 8. **One read.** Ask the agent: *Using the fintether MCP tools, list my devices, then read hello.txt on the device you were shown.* The result should contain `hello from my device`. The path is relative to `--read-root`.
 
 Stop here. The first task is done.
@@ -136,7 +136,7 @@ bash scripts/first-task-preflight.sh
 | `connect_not_running` | Start `fintetherd connect` again with the same data directory | No |
 | `fixture_missing` | Create `hello.txt` in the read directory | No |
 | `policy_not_private` | `chmod 600` the policy file and start connect again | No |
-| `shared_directory_mismatch` | Restart connect with the `--read-root` you intend. v0.1.1 has no directory line, so this code appears only on a newer device build | No |
+| `shared_directory_mismatch` | Restart connect with the `--read-root` you intend. v0.1.2 prints `shared read directory` so preflight can compare; v0.1.1 had no directory line in the connect log | No |
 
 If `pairing.json` is present, the script prints `RESUME` and tells you not to run `fintetherd pair` again.
 

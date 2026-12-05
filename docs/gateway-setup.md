@@ -77,7 +77,7 @@ less install-gateway.sh
 sudo FINTETHER_VERSION="${VER}" sh install-gateway.sh
 ```
 
-The script requires **root**, verifies checksums like `install.sh`, installs binaries to `/usr/local/bin`, creates the `fintether` user, `gateway-data` and `tls` directories (mode `0700`), writes `/etc/fintether/gateway.env` and the systemd unit **only if missing**, and does **not** copy TLS certificates. Re-running upgrades binaries only. Use `sudo sh install-gateway.sh --enable` to `daemon-reload`, enable, and start after you have TLS and `gateway.env` ready.
+The script requires **root**, verifies checksums like `install.sh`, installs binaries to `/usr/local/bin` (override with `FINTETHER_PREFIX`, not `FINTETHER_INSTALL_DIR`), creates the `fintether` user, `gateway-data` and `tls` directories (mode `0700`), writes `/etc/fintether/gateway.env` and the systemd unit **only if missing**, and does **not** copy TLS certificates. Re-running upgrades binaries only. Use `sudo sh install-gateway.sh --enable` to `daemon-reload`, enable, and start after you have TLS and `gateway.env` ready.
 
 ### Manual install
 
@@ -285,5 +285,7 @@ docker run --rm \
 ```
 
 Never use `-p 8790:8790` or `-p 0.0.0.0:8790:8790`. If **8790** is published on all host interfaces, a non-browser client that sends `Host: 127.0.0.1:8790` and the loopback `Origin` on POST could complete setup until an owner exists (then HTTP 410); host loopback publish is the security boundary. After setup, use HTTPS at your `--owner-origin` (the **8788** mapping) for `/owner` and agent traffic. Remote Linux Docker host: `ssh -L 127.0.0.1:8790:127.0.0.1:8790 …` as in step 5 above. For compose, use [`packaging/gateway/docker-compose.yml`](../packaging/gateway/docker-compose.yml) (not the repo-root harness); see [packaging/gateway/README.md](../packaging/gateway/README.md). The production image entrypoint sets **`0700`** on `FINTETHER_DATA_DIR` before start so named volumes pass owner-only storage checks on first `up`.
+
+If **host port 8788** is already in use on the Docker host (Mac or Linux), do not publish a different host port without updating the owner origin. Use a compose override with `ports: !override`, map loopback to another host port (for example `127.0.0.1:38788:8788`), keep `127.0.0.1:8790:8790`, and set `FINTETHER_OWNER_ORIGIN` to that same host port (for example `https://localhost:38788`). Browsers, devices, and agents must use exactly that origin.
 
 Docker is still **not** the primary supported production install (musl tarball / `install-gateway.sh`). It is a documented packaging option once TLS and host loopback publishes are in place.

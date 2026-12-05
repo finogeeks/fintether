@@ -26,7 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/finogeeks/fintether/main/install.sh
 ```
 
 - **macOS：**安装到 `~/Library/Application Support/FinTether/bin/`，并在旁边放置 `uninstall-macos.sh`。
-- **Linux：**安装到 `~/.local/bin`（可用 `FINTETHER_INSTALL_DIR` 覆盖）。
+- **Linux：**安装到 `~/.local/bin`（可用 `FINTETHER_INSTALL_DIR` 覆盖）。网关安装脚本使用 `FINTETHER_PREFIX`；设错变量会静默回退到默认路径。
 - 校验和：只核对 `SHA256SUMS` 中与当前压缩包对应的一行（仅在紧急情况下设置 `FINTETHER_INSECURE_SKIP_CHECKSUM=1`）。
 - 本地 `FINTETHER_DOWNLOAD_BASE` 镜像目录只会校验该目录中的 `SHA256SUMS`；可信度取决于准备该镜像的一方。
 - 可选 `--service`：写入 systemd 用户单元（Linux），或在 `~/Library/Application Support/FinTether/launchd/` 写入 **暂存** 的 LaunchAgent plist（配对完成后再复制到 `~/Library/LaunchAgents/`）。
@@ -238,8 +238,8 @@ launchctl enable "gui/$(id -u)/ai.finaios.fintetherd"
 | 命令 | 作用 |
 |---|---|
 | `fintetherd env …` | 在本设备上准备和检查语言运行环境（`prepare`、`list`、`check`、`register`、`catalog`）。与 `--environment-policy` 配合使用。见 `fintetherd env --help`。 |
-| `fintetherd --version` | **将在下一个版本提供。**当前版本中不可用。 |
-| `fintetherd update` | **将在下一个版本提供。**在此之前请参阅[更新](updating.zh-Hans.md)。 |
+| `fintetherd --version` | **计划在后续版本提供。**当前尚不可用。 |
+| `fintetherd update` | **计划在后续版本提供。**在此之前请参阅[更新](updating.zh-Hans.md)。 |
 
 **请忽略直接运行 `fintetherd --help` 时显示的参数**（`--gateway-ws`、`--key-file`、`--sandbox-root`、`--approval-mode`、`--device-token-file`、`--demo` 等）。它们属于只供开发使用的旧版令牌模式。请改用 `fintetherd pair --help` 和 `fintetherd connect --help`。
 

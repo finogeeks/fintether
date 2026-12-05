@@ -144,7 +144,7 @@ else
       fail shared_directory_mismatch "The latest connect line does not name shared read directory ${READ_ROOT}. Stop connect and start it again with that --read-root. Do not pair again."
     fi
   elif [[ -n "$READ_ROOT" ]]; then
-    printf 'NOTE v0.1.1 fintetherd does not print the shared directory. Confirm --read-root is %s before you approve the client. A newer device build prints "shared read directory".\n' "$READ_ROOT"
+    printf 'NOTE v0.1.1 did not print shared read directory lines; v0.1.2 does. This connect log has no shared-directory line — confirm --read-root is %s before you approve the client.\n' "$READ_ROOT"
     ok shared_directory "Using the --read-root you configured (${READ_ROOT}) because this connect log has no shared-directory line."
   fi
 fi
