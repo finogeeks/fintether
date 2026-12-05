@@ -2,6 +2,7 @@
 mod https_fetch;
 mod project;
 mod recipes;
+mod runtime_guarded;
 mod workspace;
 use anyhow::{ensure, Context, Result};
 use fintether_protocol::{
@@ -297,9 +298,7 @@ impl Service {
                 "owner_acknowledged": true,
                 "supported_modes": [ACCOUNT_PERMISSIONS_MODE, GUARDED_MODE],
                 "unsupported_modes": [],
-                "dev_limitations": [
-                    "runtime_archive_extract_and_self_test_in_process",
-                ],
+                "dev_limitations": ["guarded_workspace_requires_dev_flag_and_is_not_production_ready"],
                 "workspace_task_execution_backend": "finsafe",
                 "preparation_execution_backend": "finsafe",
             })
@@ -310,7 +309,7 @@ impl Service {
 
     pub fn connect_isolation_banner(&self) -> &'static str {
         if self.guarded_workspace_runs() {
-            "Workspace execution (DEV): preparation HTTPS fetches, recipe commands, and task runs use FinShield; runtime extract/self-test still in-process; not production-ready"
+            "Workspace execution (DEV): preparation (fetch, runtime extract, self-test, recipe commands) and task runs use FinShield; not production-ready"
         } else {
             ISOLATION_BANNER
         }
