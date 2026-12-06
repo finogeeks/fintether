@@ -2,9 +2,13 @@
 
 # Set up the gateway
 
-The gateway is your own small server in the middle. Agents call it, you sign in to it, and devices connect out to it. This guide puts it on a Linux server or cloud VM with a real TLS certificate. Words like *owner origin* or *http-bind* are explained in [Concepts](concepts.md).
+You run the gateway yourself. Agents call it, you sign in to it, and devices connect out to it. It can run on any machine the device can reach. The gateway presents its own TLS certificate (a private or self-signed CA is fine). A public domain is optional.
 
-**Time:** about 30 minutes. **You need:** a Linux server with a public IP address and `sudo`, a domain name you control, and the `fintether-gateway` program ([get it](getting-started.md#what-you-need)).
+This guide is the **public Linux server** option: a Linux server or cloud VM with a public IP, a domain name, and a public TLS certificate. Keep the steps below for that option. For a local or private-CA setup, see [standard-quickstart](standard-quickstart.md) or [Getting started](getting-started.md). Words like *owner origin* or *http-bind* are explained in [Concepts](concepts.md).
+
+The official binary is Linux (x64 or arm64). There is no native macOS gateway binary; on a Mac, run the gateway in Docker ([packaging/gateway](../packaging/gateway/README.md) — not the primary Standard install).
+
+**Time:** about 30 minutes. **For this option you need:** a Linux server with a public IP address and `sudo`, a domain name you control, and the `fintether-gateway` program ([get it](getting-started.md#what-you-need)).
 
 ## 1. Point a domain name at your server
 

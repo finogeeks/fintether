@@ -10,18 +10,18 @@ https://github.com/user-attachments/assets/10c760e0-1e1f-45a6-811d-98bb4be90afa
 
 ## What you will end up with
 
-- A **gateway** on a server, reachable at an address such as `https://gw.example.com:8788`.
+- A **gateway** on a machine the device can reach, at an address such as `https://localhost:8788` or `https://gw.example.com:8788`.
 - One **device** (your Mac or Linux computer) paired to it and connected, sharing one folder for reading and one for writing.
 - An **agent** (Cursor, Codex, or your own) that can read files in that folder, and that asks you before it writes.
 
 ## What you need
 
-| | For a local trial | For a real setup |
+| | Local or private CA | Public Linux server (optional) |
 |---|---|---|
-| Gateway machine | Linux x64 only (optional same-machine trial) | A Linux server or cloud VM (x64 or arm64) with a public IP address |
-| Domain name | Not needed (`localhost`) | A name you control, such as `gw.example.com` |
-| TLS certificate | A test certificate the repo script makes for you | A real one, for example free from Let's Encrypt ([how](gateway-setup.md#2-get-a-tls-certificate)) |
-| Device | The same computer | Any Mac (Apple silicon) or Linux computer. Windows is not supported yet. |
+| Gateway machine | Any machine the device can reach. Official binary: Linux x64 or arm64. On a Mac, run the gateway in Docker (no native macOS binary). Same-machine binary trial: Linux x64 only. | A Linux server or cloud VM (x64 or arm64) with a public IP address |
+| Domain name | Optional (`localhost` is fine) | A name you control, such as `gw.example.com` |
+| TLS certificate | The gateway presents its own certificate. A private or self-signed CA is fine (the repo script can make a test one). | A public certificate, for example free from Let's Encrypt ([how](gateway-setup.md#2-get-a-tls-certificate)) |
+| Device | The same computer, or another machine that can reach the gateway | Any Mac (Apple silicon) or Linux computer. Windows is not supported yet. |
 | Agent | Cursor, Codex, or `curl` | Same |
 | Programs | `fintether-gateway`, `fintetherd`, and a copy of this repository (for two helper scripts) | Same |
 
@@ -36,7 +36,7 @@ Installers verify the archive against the single matching line in `SHA256SUMS` f
 
 For a **production Standard gateway**, prefer the musl **gateway tarballs** or `install-gateway.sh`. **Standard in Docker** is documented in [packaging/gateway/README.md](../packaging/gateway/README.md) (host loopback port maps; not the primary supported install yet). The root `docker-compose.yml` image is legacy/token test harness only. See [releasing.md](releasing.md) for hosted assets.
 
-**Agent-guided setup (recommended):** gateway on a Linux server, device on your Mac or Linux PC — [agent-setup.md](agent-setup.md) and the two skills under `skills/`. Tag **`v0.1.2`** contains those skills, the installers, and the release binaries. Pin `FINTETHER_VERSION=0.1.2`. No Rust required.
+**Agent-guided setup (recommended):** gateway on a machine the device can reach (Linux binary, or Docker on a Mac), device on your Mac or Linux PC — [agent-setup.md](agent-setup.md) and the two skills under `skills/`. Tag **`v0.1.2`** contains those skills, the installers, and the release binaries. Pin `FINTETHER_VERSION=0.1.2`. No Rust required.
 
 **First successful task:** [first-task.md](first-task.md). One read of `hello.txt` on a paired device, with the device, the shared directory, and `fs_read` confirmed before the call. That page is the onboarding journey. The same-machine trial below is optional and is not that journey.
 
@@ -125,11 +125,11 @@ Then ask it to write `note.txt`. The agent receives an approval link. Open it wh
 
 Stop both programs with Ctrl-C and delete `$FT`.
 
-## Do it for real
+## Next: two machines, or a public server
 
 | Step | Guide |
 |---|---|
-| 1. Get a domain name and a TLS certificate, open one port, run the gateway as a service | [Set up the gateway](gateway-setup.md) |
+| 1. Run the gateway on a machine the device can reach. A public Linux server with a domain and certificate is one option ([gateway-setup](gateway-setup.md)); a private or self-signed CA is also fine ([standard-quickstart](standard-quickstart.md)) | [Set up the gateway](gateway-setup.md) · [standard-quickstart](standard-quickstart.md) |
 | 2. Create the owner account through an SSH tunnel | [gateway-setup § 5](gateway-setup.md#5-create-the-owner-account) |
 | 3. Install `fintetherd` on the device, pair it, run it in the background | [fintetherd guide](fintetherd.md) |
 | 4. Add FinShield on the device (recommended) | [Use FinShield](finshield.md) |

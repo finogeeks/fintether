@@ -6,7 +6,7 @@ FinTether is usually **two computers**:
 
 | Machine | Role | Typical OS | Agent skill |
 |---|---|---|---|
-| **Gateway host** | Runs `fintether-gateway` (owner pages, OAuth, `/mcp`) | Linux server or cloud VM (x64 or arm64) | [`skills/fintether-gateway-setup/SKILL.md`](../skills/fintether-gateway-setup/SKILL.md) |
+| **Gateway host** | Runs `fintether-gateway` (owner pages, OAuth, `/mcp`) | Any machine the device can reach. Official binary: Linux x64 or arm64. On a Mac, run the gateway in Docker (no native macOS binary). | [`skills/fintether-gateway-setup/SKILL.md`](../skills/fintether-gateway-setup/SKILL.md) (Linux install path) |
 | **Device host** | Runs `fintetherd` (your files and tools) | macOS Apple silicon or Linux x64 | [`skills/fintetherd-setup/SKILL.md`](../skills/fintetherd-setup/SKILL.md) |
 
 Run **one skill per machine**. Paste the skill into the agent that is working **on that machine** (SSH session on the gateway VM, local agent on your MacBook, and so on). Do not ask a single agent on one machine to do both roles unless you intentionally use the optional same-machine trial (see below).
@@ -28,11 +28,11 @@ You do **not** need Rust, `cargo`, `rustup`, or Xcode Command Line Tools for thi
 
 ## Order of work
 
-1. **Gateway machine** — DNS (grey-cloud on Cloudflare), TLS PEMs on the server, `install-gateway.sh`, owner setup (the human chooses a password of at least 15 characters in the browser over an SSH tunnel; FinTether does not generate, email, or redisplay it), gateway verification script.
+1. **Gateway machine** — run the gateway on a machine the device can reach. The gateway presents its own TLS certificate (a private or self-signed CA is fine). A public domain is optional. For a public Linux server: DNS (grey-cloud on Cloudflare), TLS PEMs on the server, `install-gateway.sh`. On a Mac, use Docker ([packaging/gateway](../packaging/gateway/README.md) — not the primary Standard install) rather than the Linux install skill. Owner setup (the human chooses a password of at least 15 characters in the browser; use an SSH tunnel if the setup page is on a remote host; FinTether does not generate, email, or redisplay it), then the gateway verification script.
 2. **Device machine** — `install.sh`, explicit `--data-dir`, policy file, human `fintetherd pair` in a real terminal, `fintetherd connect`, device verification script.
 3. **Agent registration** — [connect-an-agent.md](connect-an-agent.md) (browser OAuth). Optional for “is FinTether working?”; required to attach Cursor/Codex.
 
-Tell the device skill the gateway **owner origin** (for example `https://gw.example.com:8788`) before pairing.
+Tell the device skill the gateway **owner origin** (for example `https://localhost:8788` or `https://gw.example.com:8788`) before pairing.
 
 ## What “done” looks like
 
@@ -66,7 +66,7 @@ If a platform has no published binary, the skill **stops** and says so. There is
 
 ## Optional: same-machine trial (Linux x64 only)
 
-You may run gateway and device on **one** Linux x64 machine for learning. This is **not** the default two-machine layout. macOS cannot run a release gateway binary in v0.1.2 — there is no same-machine Mac trial with binaries only. For a developer compile walkthrough, see [standard-quickstart.md](standard-quickstart.md) (Rust required — not an agent path). The supported first read is [first-task.md](first-task.md).
+You may run gateway and device on **one** Linux x64 machine for learning. This is **not** the default two-machine layout. macOS cannot run a release gateway binary in v0.1.2 — there is no same-machine Mac trial with binaries only. On a Mac you can still run the gateway in Docker and `fintetherd` natively. For a developer compile walkthrough, see [standard-quickstart.md](standard-quickstart.md) (Rust required — not an agent path). The supported first read is [first-task.md](first-task.md).
 
 ## Rollback
 
