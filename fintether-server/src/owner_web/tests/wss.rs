@@ -241,6 +241,7 @@ impl Fixture {
                     policy_version: None,
                     paused_request_ids: vec![],
                     workspace_roots: None,
+                    display_name: None,
                 }),
             },
             signature: String::new(),
@@ -353,6 +354,7 @@ impl Fixture {
         frame.envelope.payload = EnvelopePayload::Heartbeat {
             seq,
             policy_version: None,
+            display_name: None,
         };
         self.send(ws, frame).await?;
         let reply = Self::read(ws).await?;

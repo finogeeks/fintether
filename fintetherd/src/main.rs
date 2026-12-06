@@ -142,6 +142,7 @@ async fn main() -> anyhow::Result<()> {
             || value == "approve-signin"
             || value == "bootstrap-proof"
             || value == "diagnose"
+            || value == "rename"
     ) {
         #[cfg(unix)]
         let sub = std::env::args_os().nth(1).unwrap_or_default();
@@ -176,6 +177,9 @@ async fn main() -> anyhow::Result<()> {
             }
             if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("install")) {
                 return pairing_cli::install(rest).await;
+            }
+            if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("rename")) {
+                return pairing_cli::rename(rest).await;
             }
             if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("approve-signin"))
             {

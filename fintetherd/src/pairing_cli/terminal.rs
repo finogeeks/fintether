@@ -42,6 +42,12 @@ impl Cancellation {
             .await
             .map_err(|_| anyhow::anyhow!("terminal input unavailable"))?
     }
+    pub async fn prompt_owned(&self, prompt: String, hidden: bool, max: usize) -> Result<String> {
+        let stop = self.stop.clone();
+        tokio::task::spawn_blocking(move || read_line(&prompt, hidden, max, &stop))
+            .await
+            .map_err(|_| anyhow::anyhow!("terminal input unavailable"))?
+    }
 }
 impl Drop for Cancellation {
     fn drop(&mut self) {
@@ -57,7 +63,7 @@ impl Drop for Restore {
         unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSAFLUSH, &self.0) };
     }
 }
-fn read_line(prompt: &'static str, hidden: bool, max: usize, stop: &AtomicBool) -> Result<String> {
+fn read_line(prompt: &str, hidden: bool, max: usize, stop: &AtomicBool) -> Result<String> {
     if !std::io::stdin().is_terminal() {
         bail!("pairing requires an interactive terminal");
     }

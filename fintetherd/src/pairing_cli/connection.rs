@@ -235,6 +235,11 @@ async fn inner(
         dir.join("pairing.json"),
         &hex::encode(key.signing.verifying_key().as_bytes()),
     )?;
+    if super::device_profile::read_display_name(&dir)?.as_deref() == Some("device") {
+        eprintln!(
+            "This device still uses the default display name \"device\". Choose a label with: fintetherd rename --name <display_name>"
+        );
+    }
     let workspace_finsafe = reader.as_ref().and_then(|r| r.workspace_finsafe_invoker());
     let environments = environment_policy
         .map(|p| crate::environment_service::Service::open(&dir, p, workspace_finsafe.clone()))
@@ -454,6 +459,7 @@ async fn connect_once(
                     .map(|r| r.reconnect_pauses())
                     .unwrap_or_default(),
                 workspace_roots: reader.as_mut().map(|r| r.workspace_roots_for_hello()),
+                display_name: super::device_profile::read_display_name(dir).ok().flatten(),
             }),
         ),
         key,
@@ -573,13 +579,19 @@ async fn connect_once(
     let _environment_connection =
         crate::environment_service::ConnectionGuard(environments.cloned());
     let (mut tx_seq, mut rx_seq) = (3u64, 3u64);
+    let mut last_published_display = super::device_profile::read_display_name(dir).ok().flatten();
     let mut ticker = tokio::time::interval(Duration::from_secs(interval.into()));
     ticker.tick().await;
     loop {
         tokio::select! {
             _=ticker.tick()=>{
                 terminal_results::prune(dir)?;
-                send(&mut ws,frame(pins,tx_seq,&nonce,EnvelopePayload::Heartbeat{seq:tx_seq,policy_version:None}),key).await?;
+                let display_name = super::device_profile::read_display_name(dir).ok().flatten()
+                    .filter(|n| last_published_display.as_ref() != Some(n));
+                if display_name.is_some() {
+                    last_published_display = display_name.clone();
+                }
+                send(&mut ws,frame(pins,tx_seq,&nonce,EnvelopePayload::Heartbeat{seq:tx_seq,policy_version:None,display_name}),key).await?;
                 tx_seq=tx_seq.checked_add(1).ok_or_else(||anyhow!("sequence exhausted"))?;
             },
             received=receive(&mut ws,pins,&pin,rx_seq,dir,45)=>{
@@ -673,7 +685,12 @@ async fn connect_once(
                             tokio::select! {
                                 result=&mut work=>break result?,
                                 _=ticker.tick()=>{
-                                    send(&mut ws,frame(pins,tx_seq,&nonce,EnvelopePayload::Heartbeat{seq:tx_seq,policy_version:None}),key).await?;
+                                    let display_name = super::device_profile::read_display_name(dir).ok().flatten()
+                                        .filter(|n| last_published_display.as_ref() != Some(n));
+                                    if display_name.is_some() {
+                                        last_published_display = display_name.clone();
+                                    }
+                                    send(&mut ws,frame(pins,tx_seq,&nonce,EnvelopePayload::Heartbeat{seq:tx_seq,policy_version:None,display_name}),key).await?;
                                     tx_seq=tx_seq.checked_add(1).ok_or_else(||anyhow!("sequence exhausted"))?;
                                 },
                                 incoming=receive(&mut ws,pins,&pin,rx_seq,dir,45)=>{

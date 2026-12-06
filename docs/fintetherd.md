@@ -41,11 +41,13 @@ You need the gateway address and a code: the **sign-in code** from the agent's s
 
 ```sh
 fintetherd install --data-dir ~/.fintether
+# or: fintetherd install --data-dir ~/.fintether --name "Office Mac"
 ```
 
 | Prompt | What to type |
 |---|---|
 | `Gateway address:` | The gateway origin, exactly, for example `https://gw.example.com:8788` |
+| `Name this device [hostname]:` | A display name (stored as `display_name` in `list_devices`). Enter accepts the suggested hostname. Or pass `--name` on the command line (required when stdin is not a TTY). |
 | `Binding or sign-in code:` | The code (hidden while you type) |
 | `Access: 1 workspace, 2 named commands, 3 both:` | Your choice |
 | Workspace: name, description, folders, timeout | For example `app_workspace`, `Build and test my app`, `~/code/app`, Enter for `30m` |
@@ -58,6 +60,16 @@ You should see `Bound. Allow-list written. Run fintetherd connect to stay availa
 Install refuses a code on the command line or in an environment variable, needs a real terminal, and refuses a data folder that is already bound (`already paired`). If the agent already has a device, a sign-in code is refused here; use a binding code, or `approve-signin` on the bound device.
 
 Private or self-signed CA: `FINTETHER_TLS_CA_FILE=/path/to/ca.pem fintetherd install …`. There is no skip-verify option.
+
+### Rename the display name
+
+On the device only (not on the gateway):
+
+```sh
+fintetherd rename --name "Lab Mac" --data-dir ~/.fintether
+```
+
+This updates `device_profile.json` immediately. Restart `fintetherd connect` so the next hello publishes the name to the gateway. `device_id` does not change. If the name is still the leftover default `device`, `connect` prints a hint to run `rename` and still connects.
 
 ## 4. `access.toml`
 
@@ -177,11 +189,12 @@ It shows the agent and how many devices it can reach, and asks `Approve this sig
 
 | Command | What it does |
 |---|---|
-| `fintetherd install [--data-dir PATH]` | Bind this device to an agent and write `access.toml` |
+| `fintetherd install [--data-dir PATH] [--name DISPLAY_NAME]` | Bind this device to an agent and write `access.toml` |
+| `fintetherd rename --name DISPLAY_NAME [--data-dir PATH]` | Change this device's display name locally |
 | `fintetherd connect [--data-dir PATH]` | Connect to the gateway and stay connected |
 | `fintetherd approve-signin [--data-dir PATH]` | Approve a new sign-in for the agent this device is bound to |
 
-The only option these three commands take is `--data-dir`. Other options on `fintetherd --help` belong to an older developer mode and are not part of this setup.
+`install` accepts `--name` in addition to `--data-dir`. `rename` requires `--name` and `--data-dir`. `connect` and `approve-signin` only take `--data-dir`. Other options on `fintetherd --help` belong to an older developer mode and are not part of this setup.
 
 ## Troubleshooting
 

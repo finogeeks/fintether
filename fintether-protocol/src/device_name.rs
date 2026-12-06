@@ -1,19 +1,16 @@
 use std::collections::HashSet;
 
-/// Validate a display label: 1–64 chars, printable ASCII, trimmed.
+/// Validate a display label: 1–64 Unicode chars after trim; no control characters.
 pub fn validate_display_name(raw: &str) -> anyhow::Result<String> {
     let s = raw.trim();
     if s.is_empty() {
         anyhow::bail!("display_name must not be empty");
     }
-    if s.len() > 64 {
+    if s.chars().count() > 64 {
         anyhow::bail!("display_name exceeds 64 characters");
     }
-    if !s
-        .chars()
-        .all(|c| !c.is_control() && c.is_ascii() && c != '\0')
-    {
-        anyhow::bail!("display_name must be printable ASCII");
+    if s.chars().any(char::is_control) {
+        anyhow::bail!("display_name must not contain control characters");
     }
     Ok(s.to_string())
 }
@@ -46,6 +43,12 @@ mod tests {
     fn rejects_empty_and_too_long() {
         assert!(validate_display_name("").is_err());
         assert!(validate_display_name(&"x".repeat(65)).is_err());
+    }
+
+    #[test]
+    fn allows_unicode_and_rejects_controls() {
+        assert!(validate_display_name("办公室 Mac").is_ok());
+        assert!(validate_display_name("a\nb").is_err());
     }
 
     #[test]

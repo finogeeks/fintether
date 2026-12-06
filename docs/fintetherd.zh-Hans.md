@@ -41,11 +41,13 @@ mkdir -p -m 700 ~/.fintether
 
 ```sh
 fintetherd install --data-dir ~/.fintether
+# 或：fintetherd install --data-dir ~/.fintether --name "办公室 Mac"
 ```
 
 | 提示 | 输入什么 |
 |---|---|
 | `Gateway address:` | 网关来源，必须完全一致，例如 `https://gw.example.com:8788` |
+| `Name this device [hostname]:` | 显示名称（在 `list_devices` 中为 `display_name`）。按 Enter 接受建议的主机名。或在命令行使用 `--name`（非 TTY 时必须提供）。 |
 | `Binding or sign-in code:` | 代码（输入时不显示） |
 | `Access: 1 workspace, 2 named commands, 3 both:` | 你的选择 |
 | 工作区：名称、说明、文件夹、时限 | 例如 `app_workspace`、`Build and test my app`、`~/code/app`，按 Enter 使用 `30m` |
@@ -58,6 +60,16 @@ fintetherd install --data-dir ~/.fintether
 `install` 不接受通过命令行或环境变量传入的代码，需要真实终端，并拒绝已经绑定过的数据目录（`already paired`）。如果智能体已经有设备，这里的登录码会被拒绝；请使用绑定码，或在已绑定的设备上运行 `approve-signin`。
 
 私有或自签名 CA：`FINTETHER_TLS_CA_FILE=/path/to/ca.pem fintetherd install …`。没有跳过校验的选项。
+
+### 修改显示名称
+
+只能在设备上操作（不能在网关上）：
+
+```sh
+fintetherd rename --name "实验室 Mac" --data-dir ~/.fintether
+```
+
+会立即更新 `device_profile.json`。请重启 `fintetherd connect`，让下一次 hello 把名称同步到网关。`device_id` 不会变。若名称仍是遗留的默认 `device`，`connect` 会提示你运行 `rename`，并照常连接。
 
 ## 4. `access.toml`
 
@@ -177,11 +189,12 @@ fintetherd approve-signin --data-dir ~/.fintether
 
 | 命令 | 作用 |
 |---|---|
-| `fintetherd install [--data-dir PATH]` | 把这台设备绑定到一个智能体，并写入 `access.toml` |
+| `fintetherd install [--data-dir PATH] [--name DISPLAY_NAME]` | 把这台设备绑定到一个智能体，并写入 `access.toml` |
+| `fintetherd rename --name DISPLAY_NAME [--data-dir PATH]` | 修改本机设备的显示名称 |
 | `fintetherd connect [--data-dir PATH]` | 连接网关并保持连接 |
 | `fintetherd approve-signin [--data-dir PATH]` | 为这台设备绑定的智能体批准一次新的登录 |
 
-这三条命令只接受 `--data-dir` 一个选项。`fintetherd --help` 上显示的其他选项属于较早的开发者模式，不是这套设置的一部分。
+`install` 除 `--data-dir` 外还可使用 `--name`。`rename` 需要 `--name` 和 `--data-dir`。`connect` 与 `approve-signin` 只接受 `--data-dir`。`fintetherd --help` 上显示的其他选项属于较早的开发者模式，不是这套设置的一部分。
 
 ## 故障排查
 

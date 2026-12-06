@@ -81,7 +81,18 @@ impl Gateway {
         crate::tls::listen_requires_tls_or_proxy_flag(self.tls.as_deref())?;
         let ws_listener = TcpListener::bind(self.config.bind).await?;
         let http_self = self.clone();
-        let http_listener = TcpListener::bind(self.config.http_bind).await?;
+        let http_listener = TcpListener::bind(self.config.http_bind)
+            .await
+            .map_err(|error| {
+                if error.kind() == std::io::ErrorKind::AddrInUse {
+                    anyhow::anyhow!(
+                        "cannot listen on {}: address already in use; pass a different address with --http-bind (default 127.0.0.1:8788)",
+                        self.config.http_bind
+                    )
+                } else {
+                    error.into()
+                }
+            })?;
         let http_tls = self.tls.clone();
         tokio::spawn(async move {
             loop {

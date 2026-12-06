@@ -35,7 +35,7 @@ Device endpoints for `approve-signin` (JSON, no bearer token; the device proves 
 - The authenticated agent mints a code with `POST /v1/device-binding-codes`.
 - The code is 16 characters from the Crockford alphabet, shown as `XXXX-XXXX-XXXX-XXXX`.
 - It is **single-use** and lasts **10 minutes** (`600` seconds) from mint.
-- The device owner types it into `fintetherd install` on that computer. The device shows the agent's name and `client_id` and asks for a yes before it stores the bind.
+- The device owner types it into `fintetherd install` on that computer (with a chosen **display name**, via the install prompt or `--name`). The device shows the agent's name and `client_id` and asks for a yes before it stores the bind.
 - The gateway records `client_id` ↔ `device_id` so it can route. That directory is not the allow-list.
 - A second device uses a new code from the same agent. Widening what the agent may run, or binding a different agent, is done on the device again.
 - The agent may drop its own directory row (`POST /v1/device-binds/revoke`). That stops calls. It does not add commands.
@@ -43,6 +43,13 @@ Device endpoints for `approve-signin` (JSON, no bearer token; the device proves 
 ## Allow-list file
 
 Path: `<data-dir>/access.toml`, mode `0600`, owned by the user running `fintetherd`. The device re-reads it on every call.
+
+### Device display name
+
+- At install, the owner sets a **display name** (`fintetherd install --name …` or the `Name this device` prompt). It is stored locally in `device_profile.json` and sent to the gateway at enroll and on each `connect`.
+- `list_devices` returns it as `display_name`. Agents may show it to the owner; **`call_device_tool` still uses `device_id` only**.
+- Names are 1–64 Unicode characters after trimming; control characters are rejected. Duplicate display names for one agent are allowed; use `device_id` to tell devices apart.
+- Rename on the device only: `fintetherd rename --name …` with the same `--data-dir` as install. Restart `fintetherd connect` so the next hello publishes the new name (the Standard session has no mid-session name update). There is no gateway or `/owner` rename.
 
 `fintetherd install` offers three choices: workspace, named commands, or both. The file must contain at least one entry and at most 32.
 

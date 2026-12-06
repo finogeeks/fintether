@@ -210,6 +210,7 @@ async fn m1_preauth_hello_does_not_knock_offline() -> anyhow::Result<()> {
                 policy_version: None,
                 paused_request_ids: vec![],
                 workspace_roots: None,
+                display_name: None,
             }),
         };
         ws.send(Message::Text(serde_json::to_string(&hello)?))
@@ -270,6 +271,7 @@ async fn m2_unsigned_hello_does_not_revoke() -> anyhow::Result<()> {
                 policy_version: None,
                 paused_request_ids: vec![],
                 workspace_roots: None,
+                display_name: None,
             }),
         };
         ws.send(Message::Text(serde_json::to_string(&hello)?))
@@ -894,6 +896,7 @@ async fn ws_auth_device(
         policy_version: None,
         paused_request_ids: vec![],
         workspace_roots: None,
+        display_name: None,
     };
     ws.send(Message::Text(serde_json::to_string(&Envelope {
         v: PROTOCOL_VERSION,

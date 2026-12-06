@@ -1,4 +1,5 @@
 //! Install-time bind: gateway, agent binding code, and access.toml.
+use super::device_profile;
 use super::{inert, now_ms, origin, proof, response, response_with, yes};
 use crate::pairing_cli::private_identity;
 use crate::pairing_cli::terminal::Cancellation;
@@ -14,7 +15,6 @@ use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::IsTerminal;
-use std::path::PathBuf;
 use std::time::Duration;
 
 #[derive(Deserialize)]
@@ -62,17 +62,21 @@ commands in this device's access.toml. Only continue if you started this sign-in
 }
 
 pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
-    let dir = data_dir(&values)?;
+    let (dir, flag_name) = device_profile::parse_install_flags(&values)?;
     if std::env::var_os("FINTETHER_PAIRING_CODE").is_some() {
         bail!("binding code environment input is forbidden; use an interactive terminal");
-    }
-    if !std::io::stdin().is_terminal() {
-        bail!("install requires an interactive terminal, including over SSH");
     }
     if std::fs::symlink_metadata(dir.join("pairing.json")).is_ok() {
         bail!("already paired; explicit confirmed repair or unpair is required");
     }
+    if !std::io::stdin().is_terminal() {
+        if flag_name.is_none() {
+            bail!("device display name required; pass --name <display_name>");
+        }
+        bail!("install requires an interactive terminal, including over SSH");
+    }
     let cancel = Cancellation::new()?;
+    let display_name = device_profile::resolve_for_install(flag_name, Some(&cancel)).await?;
     let gateway = origin(&cancel.prompt("Gateway address: ", false, 2048).await?)?;
     let code = cancel.prompt("Binding or sign-in code: ", true, 64).await?;
     let choice = cancel
@@ -111,7 +115,7 @@ pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
         one_time_code: code.clone(),
         public_key_hex: hex::encode(key.signing.verifying_key().as_bytes()),
         platform: PairPlatform::Desktop,
-        display_name: Some("device".into()),
+        display_name: Some(display_name.clone()),
         device_key_proof: proof(
             &key.signing,
             &gateway,
@@ -176,6 +180,7 @@ pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
     .map_err(|_| anyhow::anyhow!("confirmed binding did not match this device"))?;
     pins.publish_new(dir.join("pairing.json"))?;
     write_private(&dir.join("access.toml"), &allow)?;
+    device_profile::write_display_name(&dir, &display_name)?;
     println!("Bound. Allow-list written. Run fintetherd connect to stay available.");
     Ok(())
 }
@@ -252,14 +257,6 @@ async fn commands(cancel: &Cancellation) -> Result<Vec<CommandDraft>> {
         bail!("add at least one command");
     }
     Ok(out)
-}
-
-fn data_dir(values: &[OsString]) -> Result<PathBuf> {
-    match values {
-        [] => Ok("./fintetherd-data".into()),
-        [flag, path] if flag == "--data-dir" && !path.is_empty() => Ok(path.into()),
-        _ => bail!("usage: fintetherd install [--data-dir PATH]"),
-    }
 }
 
 fn split_list(raw: &str) -> Vec<String> {

@@ -35,7 +35,7 @@
 - 已認證的 AI 代理用 `POST /v1/device-binding-codes` 簽發綁定碼。
 - 綁定碼是 Crockford 字母表中的 16 個字元，顯示為 `XXXX-XXXX-XXXX-XXXX`。
 - 它 **只能使用一次**，從簽發起 **10 分鐘**（`600` 秒）內有效。
-- 裝置主人在那台電腦上把它輸入 `fintetherd install`。裝置會顯示 AI 代理的名稱和 `client_id`，並在儲存綁定之前要求確認。
+- 裝置主人在那台電腦上把它輸入 `fintetherd install`（並設定**顯示名稱**，透過安裝提示或 `--name`）。裝置會顯示 AI 代理的名稱和 `client_id`，並在儲存綁定之前要求確認。
 - 閘道器記下 `client_id` ↔ `device_id`，以便轉送。這份目錄不是允許清單。
 - 第二台裝置使用同一 AI 代理簽發的新綁定碼。擴大 AI 代理可以執行的內容，或改綁另一個 AI 代理，都要再次在這台裝置上操作。
 - AI 代理可以刪除自己的目錄紀錄（`POST /v1/device-binds/revoke`）。這會停止呼叫，不會增加命令。
@@ -43,6 +43,13 @@
 ## 允許清單檔案
 
 路徑：`<資料目錄>/access.toml`，權限 `0600`，擁有者是執行 `fintetherd` 的使用者。裝置在每次呼叫時重新讀取它。
+
+### 裝置顯示名稱
+
+- 安裝時，主人設定**顯示名稱**（`fintetherd install --name …` 或 `Name this device` 提示）。保存在本機的 `device_profile.json` 中，並在註冊與每次 `connect` 時傳給閘道器。
+- `list_devices` 以 `display_name` 回傳。AI 代理可以把它展示給主人；**`call_device_tool` 仍只使用 `device_id`**。
+- 名稱在去掉首尾空白後為 1–64 個 Unicode 字元；控制字元會被拒絕。同一 AI 代理下允許重複顯示名稱；用 `device_id` 區分裝置。
+- 只能在裝置上改名：`fintetherd rename --name …`，`--data-dir` 須與 install 時相同。請重新啟動 `fintetherd connect`，讓下一次 hello 發布新名稱（Standard 工作階段沒有執行中改名）。閘道器或 `/owner` 不能改名。
 
 `fintetherd install` 提供三種選擇：工作區、命名命令，或兩者都要。檔案至少有一條、至多 32 條。
 

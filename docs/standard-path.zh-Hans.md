@@ -41,9 +41,10 @@ Content-Type: application/json
 
 ```sh
 fintetherd install --data-dir ~/.fintether
+# 可选：fintetherd install --data-dir ~/.fintether --name "办公室 Mac"
 ```
 
-提示依次是网关来源（`https://…`）、代码（第一台设备用智能体页面上的登录码，之后用绑定码），以及三种选择之一：
+提示依次是网关来源（`https://…`）、本机的**显示名称**（或使用 `--name`；没有 TTY 时必须提供）、代码（第一台设备用智能体页面上的登录码，之后用绑定码），以及三种选择之一：
 
 1. 工作区 — 任意命令行，从你指定的文件夹开始。
 2. 命名命令 — 每个条目一条精确的 argv。

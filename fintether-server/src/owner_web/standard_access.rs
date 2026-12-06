@@ -139,17 +139,11 @@ fn valid_redirect(uri: &str) -> bool {
     }
 }
 
-fn display_name(raw: Option<&str>) -> String {
-    let name = raw.unwrap_or("device");
-    if (1..=64).contains(&name.len())
-        && name
-            .chars()
-            .all(|c| c.is_ascii_graphic() && c != '"' && c != '\\')
-    {
-        name.to_string()
-    } else {
-        "device".into()
-    }
+fn enroll_display_name(raw: Option<&str>) -> Result<String, StatusCode> {
+    let Some(raw) = raw else {
+        return Err(StatusCode::BAD_REQUEST);
+    };
+    fintether_protocol::device_name::validate_display_name(raw).map_err(|_| StatusCode::BAD_REQUEST)
 }
 
 impl OwnerApp {
@@ -588,7 +582,7 @@ impl OwnerApp {
         {
             return Err(StatusCode::BAD_REQUEST);
         }
-        let name = display_name(body.display_name.as_deref());
+        let name = enroll_display_name(body.display_name.as_deref())?;
         match self.pairing_store.lock().standard_begin_bind(
             &code,
             &body.public_key_hex,
@@ -835,10 +829,13 @@ where
     if tools_json.len() > 48_000 {
         return;
     }
-    let _ = app
-        .pairing_store
-        .lock()
-        .standard_set_tools(&device.device_id, &tools_json, now);
+    {
+        let mut store = app.pairing_store.lock();
+        let _ = store.standard_set_tools(&device.device_id, &tools_json, now);
+        if let Some(name) = value.get("display_name").and_then(|v| v.as_str()) {
+            let _ = store.standard_set_display_name(&device.device_id, name, now);
+        }
+    }
     let (generation, mut calls) = app.standard_live.lock().attach(&device.device_id);
     let _ = ws
         .send(Message::Text(json!({"type":"ready"}).to_string()))

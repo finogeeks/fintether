@@ -12,9 +12,11 @@ pub(super) async fn bootstrap_proof(values: Vec<std::ffi::OsString>) -> anyhow::
 }
 mod approve_signin;
 mod connection;
+mod device_profile;
 mod diagnostics;
 mod install;
 mod private_identity;
+mod rename;
 mod standard_session;
 pub(super) async fn diagnose(values: Vec<OsString>) -> anyhow::Result<()> {
     diagnostics::run(values).await
@@ -75,7 +77,8 @@ pub fn subcommand_help(sub: &str, flag: &str) -> Option<&'static str> {
     }
     match sub {
         "pair" => Some("Usage: fintetherd pair [--data-dir PATH] [--execution-backend builtin|finsafe] [--finsafe-bin PATH]\n\nGuided two-phase pairing with a Standard gateway. Prompts for the HTTPS gateway\naddress, the one-time pairing code (hidden) and explicit confirmation of the owner\naccount. Requires a real terminal. Never pass the code as an argument or env var.\nPATH must be a private 0700 directory (default ./fintetherd-data).\n--execution-backend finsafe probes the FinShield CLI only (preflight); it is not persisted.\nPrivate CA: set FINTETHER_TLS_CA_FILE to the CA's public certificate.\nSee docs/standard-quickstart.md."),
-        "install" => Some("Usage: fintetherd install [--data-dir PATH]\n\nBind this device to an agent and write access.toml. Prompts for the HTTPS gateway,\nthe agent's binding or sign-in code (hidden), and workspace access, named commands, or both.\nRequires a real terminal. Never pass the code as an argument or env var.\nA workspace entry prints one warning: in is a starting directory, not a confinement wall.\nFinShield, a separate product, can confine commands.\nPrivate CA: set FINTETHER_TLS_CA_FILE to the CA's public certificate.\nSee docs/standard-contract.md."),
+        "install" => Some("Usage: fintetherd install [--data-dir PATH] [--name DISPLAY_NAME]\n\nBind this device to an agent and write access.toml. Prompts for the HTTPS gateway,\nthe agent's binding or sign-in code (hidden), a device display name (or --name), and\nworkspace access, named commands, or both.\nRequires a real terminal. Never pass the code as an argument or env var.\nA workspace entry prints one warning: in is a starting directory, not a confinement wall.\nFinShield, a separate product, can confine commands.\nPrivate CA: set FINTETHER_TLS_CA_FILE to the CA's public certificate.\nSee docs/standard-contract.md."),
+        "rename" => Some("Usage: fintetherd rename --name DISPLAY_NAME [--data-dir PATH]\n\nChange this device's display name stored locally. Restart fintetherd connect so the next\nhello publishes it to the gateway. Requires the same --data-dir as install. See\ndocs/standard-contract.md."),
         "approve-signin" => Some("Usage: fintetherd approve-signin [--data-dir PATH]\n\nApprove a new sign-in for the agent this device is already bound to. Prompts for\nthe code on the agent's sign-in page (hidden) and shows how many devices that\nagent can reach. Approving gives the new session access to all of them.\nRequires a real terminal. See docs/standard-path.md."),
         "connect" => Some("Usage: fintetherd connect [--data-dir PATH]\n\nConnect this device to its gateway and stay available. Requires access.toml from `fintetherd install`.\n  --data-dir PATH  device data folder (default ./fintetherd-data)\nPrivate CA: set FINTETHER_TLS_CA_FILE to the CA's public certificate.\nSee docs/standard-path.md."),
         "bootstrap-proof" => Some("Usage: fintetherd bootstrap-proof [--data-dir PATH]\n\nUnbound key-proof for a signed-in first-party owner app. Prompts for the bootstrap\ncontext JSON and explicit confirmation. See docs/http-api.md."),
@@ -210,6 +213,9 @@ fn proof(
 }
 pub(super) async fn install(values: Vec<OsString>) -> Result<()> {
     install::run(values).await
+}
+pub(super) async fn rename(values: Vec<OsString>) -> Result<()> {
+    rename::run(values).await
 }
 pub(super) async fn approve_signin(values: Vec<OsString>) -> Result<()> {
     approve_signin::run(values).await

@@ -35,7 +35,7 @@
 - 已认证的智能体用 `POST /v1/device-binding-codes` 签发绑定码。
 - 绑定码是 Crockford 字母表中的 16 个字符，显示为 `XXXX-XXXX-XXXX-XXXX`。
 - 它 **只能使用一次**，从签发起 **10 分钟**（`600` 秒）内有效。
-- 设备主人在那台电脑上把它输入 `fintetherd install`。设备会显示智能体的名称和 `client_id`，并在保存绑定之前要求确认。
+- 设备主人在那台电脑上把它输入 `fintetherd install`（并设定**显示名称**，通过安装提示或 `--name`）。设备会显示智能体的名称和 `client_id`，并在保存绑定之前要求确认。
 - 网关记下 `client_id` ↔ `device_id`，以便转发。这份目录不是允许清单。
 - 第二台设备使用同一智能体签发的新绑定码。扩大智能体可以运行的内容，或改绑另一个智能体，都要再次在这台设备上操作。
 - 智能体可以删除自己的目录记录（`POST /v1/device-binds/revoke`）。这会停止调用，不会增加命令。
@@ -43,6 +43,13 @@
 ## 允许清单文件
 
 路径：`<数据目录>/access.toml`，权限 `0600`，属主是运行 `fintetherd` 的用户。设备在每次调用时重新读取它。
+
+### 设备显示名称
+
+- 安装时，主人设定**显示名称**（`fintetherd install --name …` 或 `Name this device` 提示）。保存在本地的 `device_profile.json` 中，并在注册与每次 `connect` 时发给网关。
+- `list_devices` 以 `display_name` 返回。智能体可以把它展示给主人；**`call_device_tool` 仍只使用 `device_id`**。
+- 名称在去掉首尾空白后为 1–64 个 Unicode 字符；控制字符会被拒绝。同一智能体下允许重名显示名称；用 `device_id` 区分设备。
+- 只能在设备上改名：`fintetherd rename --name …`，`--data-dir` 须与 install 时相同。重启 `fintetherd connect`，让下一次 hello 发布新名称（Standard 会话没有运行中改名）。网关或 `/owner` 不能改名。
 
 `fintetherd install` 提供三种选择：工作区、命名命令，或两者都要。文件至少有一条、至多 32 条。
 

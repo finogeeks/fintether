@@ -41,9 +41,10 @@ Content-Type: application/json
 
 ```sh
 fintetherd install --data-dir ~/.fintether
+# 可選：fintetherd install --data-dir ~/.fintether --name "辦公室 Mac"
 ```
 
-提示依序是閘道器來源（`https://…`）、代碼（第一台裝置用 AI 代理頁面上的登入碼，之後用綁定碼），以及三種選擇之一：
+提示依序是閘道器來源（`https://…`）、這台電腦的**顯示名稱**（或使用 `--name`；沒有 TTY 時必須提供）、代碼（第一台裝置用 AI 代理頁面上的登入碼，之後用綁定碼），以及三種選擇之一：
 
 1. 工作區 — 任意命令列，從你指定的資料夾開始。
 2. 命名命令 — 每個條目一條精確的 argv。

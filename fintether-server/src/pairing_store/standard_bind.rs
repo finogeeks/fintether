@@ -752,6 +752,24 @@ impl PairingStore {
         Ok(())
     }
 
+    pub(crate) fn standard_set_display_name(
+        &mut self,
+        device_id: &str,
+        display_name: &str,
+        now_ms: i64,
+    ) -> Result<()> {
+        use fintether_protocol::device_name::validate_display_name;
+        let name = validate_display_name(display_name).map_err(|_| PairingError::Invalid)?;
+        let updated = self.connection.execute(
+            "UPDATE standard_devices SET display_name=?1,last_seen_ms=?2 WHERE device_id=?3",
+            params![name, now_ms, device_id],
+        )?;
+        if updated == 0 {
+            return Err(PairingError::Invalid);
+        }
+        Ok(())
+    }
+
     pub(crate) fn standard_revoke(&mut self, client_id: &str, device_id: &str) -> Result<bool> {
         let n = self.connection.execute(
             "DELETE FROM standard_devices WHERE client_id=?1 AND device_id=?2",

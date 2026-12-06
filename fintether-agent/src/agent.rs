@@ -237,6 +237,7 @@ impl Agent {
             policy_version,
             paused_request_ids: vec![],
             workspace_roots: None,
+            display_name: None,
         };
         self.send_payload(EnvelopePayload::Hello(hello), ulid::Ulid::new().to_string())
             .await?;
@@ -302,6 +303,7 @@ impl Agent {
             EnvelopePayload::Heartbeat {
                 seq,
                 policy_version,
+                display_name: None,
             },
             ulid::Ulid::new().to_string(),
         )

@@ -684,3 +684,102 @@ async fn device_session_relays_large_output_and_answers_pings_mid_call() {
     assert_eq!(result["stdout"].as_str().unwrap().len(), 8 * 4096);
     assert!(device_side.await.unwrap(), "ping answered during the call");
 }
+
+#[tokio::test]
+async fn standard_session_hello_applies_display_name() {
+    use futures::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::{protocol::Role, Message};
+    use tokio_tungstenite::WebSocketStream;
+
+    let (_dir, app, _) = make();
+    provision(&app).await;
+    let (agent, device) = sign_in(&app, "Before rename").await;
+    let device_id = device.id.clone();
+    let (server_io, client_io) = tokio::io::duplex(1 << 20);
+    let server = WebSocketStream::from_raw_socket(
+        server_io,
+        Role::Server,
+        Some(super::super::transport::ws_config(true)),
+    )
+    .await;
+    tokio::spawn(super::super::standard_access::session(app.clone(), server));
+    let mut ws = WebSocketStream::from_raw_socket(client_io, Role::Client, None).await;
+    ws.send(Message::Text(
+        serde_json::json!({
+            "type": "hello",
+            "device_token": device.token,
+            "tools": [],
+            "display_name": "Published on connect",
+        })
+        .to_string(),
+    ))
+    .await
+    .unwrap();
+    let ready = ws.next().await.unwrap().unwrap();
+    assert!(ready.to_text().unwrap().contains("ready"));
+
+    let listed = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            mcp(
+                &agent.token,
+                serde_json::json!({"jsonrpc":"2.0","id":40,"method":"tools/call","params":{"name":"list_devices","arguments":{}}}),
+            ),
+        )
+        .await;
+    let body: serde_json::Value = serde_json::from_str(listed.body()).unwrap();
+    let text = body["result"]["content"][0]["text"].as_str().unwrap();
+    let devices: serde_json::Value = serde_json::from_str(text).unwrap();
+    let row = devices["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["device_id"].as_str() == Some(device_id.as_str()))
+        .expect("device listed");
+    assert_eq!(row["display_name"], "Published on connect");
+}
+
+#[tokio::test]
+async fn enroll_stores_exact_display_name_and_allows_duplicates() {
+    let (_dir, app, _) = make();
+    provision(&app).await;
+    let (agent, _) = sign_in(&app, "Office Mac").await;
+    let first = bind_device(&app, &agent, "Shared label").await;
+    let second = bind_device(&app, &agent, "Shared label").await;
+    assert_ne!(first.id, second.id);
+    let listed = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            mcp(
+                &agent.token,
+                serde_json::json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"list_devices","arguments":{}}}),
+            ),
+        )
+        .await;
+    let body: serde_json::Value = serde_json::from_str(listed.body()).unwrap();
+    let text = body["result"]["content"][0]["text"].as_str().unwrap();
+    let devices: serde_json::Value = serde_json::from_str(text).unwrap();
+    let names: Vec<_> = devices["devices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|d| d["display_name"].as_str())
+        .collect();
+    assert!(names.iter().filter(|n| **n == "Shared label").count() >= 2);
+    assert!(names.contains(&"Office Mac"));
+}
+
+#[tokio::test]
+async fn invalid_enroll_display_name_is_rejected() {
+    let (_dir, app, _) = make();
+    provision(&app).await;
+    let client_id = register(&app).await;
+    let code = page_code(&authorize(&app, &client_id, "bad-name").await);
+    let key = SigningKey::generate(&mut rand::thread_rng());
+    for bad in ["", "   ", &"x".repeat(65), "bad\u{0007}name"] {
+        let resp = begin(&app, &key, &code, bad).await;
+        assert_eq!(resp.status(), 400, "name={bad:?} body={}", resp.body());
+    }
+}
