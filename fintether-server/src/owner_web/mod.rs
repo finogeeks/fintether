@@ -2308,6 +2308,7 @@ mod tests {
     mod owner_app;
     mod pairing;
     mod standard_access;
+    mod standard_cimd_authorize;
     mod standard_medium;
     mod standard_medium_acceptance;
     mod standard_s2_events;

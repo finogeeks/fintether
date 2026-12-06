@@ -30,6 +30,10 @@ struct AgentHint {
     client_id: String,
     #[serde(default)]
     client_name: Option<String>,
+    #[serde(default)]
+    client_kind: Option<String>,
+    #[serde(default)]
+    redirect_uris: Vec<String>,
 }
 
 const AGENT_HAS_DEVICES: &str = "this agent already uses another device; run \
@@ -44,7 +48,43 @@ struct Confirmed {
     enrolled_at: i64,
 }
 
+fn cimd_metadata_host(client_id: &str) -> String {
+    client_id
+        .strip_prefix("https://")
+        .and_then(|rest| rest.split(['/', '?', '#']).next())
+        .and_then(|authority| authority.split('@').next())
+        .and_then(|hostport| hostport.split(':').next())
+        .filter(|h| !h.is_empty())
+        .unwrap_or(client_id)
+        .to_string()
+}
+
+fn registration_label(agent: &AgentHint) -> String {
+    match agent.client_kind.as_deref() {
+        Some("cimd") => {
+            let host = cimd_metadata_host(&agent.client_id);
+            format!(
+                "Unverified, self-asserted metadata, not first-party (host {}).",
+                inert(&host)
+            )
+        }
+        _ => {
+            let redirect = agent
+                .redirect_uris
+                .first()
+                .map(|u| inert(u))
+                .unwrap_or_else(|| "(unknown redirect)".into());
+            format!(
+                "Self-registered client {} with redirect {}.",
+                inert(&agent.client_id),
+                redirect
+            )
+        }
+    }
+}
+
 fn describe(pending: &Pending) -> String {
+    let label = registration_label(&pending.agent);
     let agent = match &pending.agent.client_name {
         Some(name) if !name.is_empty() => {
             format!("{} ({})", inert(name), inert(&pending.agent.client_id))
@@ -53,11 +93,11 @@ fn describe(pending: &Pending) -> String {
     };
     if pending.kind.as_deref() == Some("sign_in") {
         format!(
-            "Agent {agent} is signing in. Binding this device lets that agent run the \
+            "{label} Agent {agent} is signing in. Binding this device lets that agent run the \
 commands in this device's access.toml. Only continue if you started this sign-in."
         )
     } else {
-        format!("This device will be bound to agent {agent}")
+        format!("{label} This device will be bound to agent {agent}")
     }
 }
 
@@ -134,7 +174,9 @@ pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
         &[(409, AGENT_HAS_DEVICES)],
     )
     .await?;
-    if pending.confirm_by <= now_ms()? || pending.agent.client_id.len() > 128 {
+    if pending.confirm_by <= now_ms()?
+        || !super::gateway_agent_client_id_valid(&pending.agent.client_id)
+    {
         bail!("invalid binding reply");
     }
     println!("{}", describe(&pending));

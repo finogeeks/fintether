@@ -480,6 +480,7 @@ async fn knowing_a_client_id_gives_no_token_without_device_approval() {
 
     let page = authorize(&app, &agent.client_id, "attacker").await;
     let code = page_code(&page);
+    assert!(page.body().contains("Self-registered"));
     assert!(page.body().contains("coder") && page.body().contains(&agent.client_id));
     assert_eq!(
         page_code(&authorize(&app, &agent.client_id, "attacker").await),

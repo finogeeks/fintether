@@ -1,8 +1,12 @@
 //! Agent registration, device binding, and MCP relay.
 //! Allow-list decisions are made on the device.
 
+use super::oauth::{cimd_error_response, CIMD_HTML_INVALID, CIMD_HTML_UNAVAILABLE};
 use super::{one_header, response, OwnerApp};
-use crate::pairing_store::{PairingError, SigninState};
+use crate::oauth_cimd::{looks_like_cimd_client_id, CimdError};
+use crate::pairing_store::{
+    AuthorizeRequest, PairingError, SigninState, StandardClient, StandardClientKind,
+};
 use base64::Engine;
 use fintether_protocol::pairing::{
     normalize_pairing_code, pairing_code_hash, verify_key_proof, KeyProofPurpose,
@@ -89,19 +93,43 @@ pub(super) fn is_post_path(path: &str) -> bool {
 
 /// Waiting page for an agent sign-in. The browser reloads it until the
 /// owner approves or cancels on a device.
-fn signin_page(client_name: &str, client_id: &str, code: &str) -> Response<String> {
+fn signin_page(
+    client_name: &str,
+    client_id: &str,
+    code: &str,
+    kind: StandardClientKind,
+    redirect_uri: &str,
+) -> Response<String> {
+    let trust = match kind {
+        StandardClientKind::Dcr => format!(
+            "<p><strong>Self-registered.</strong> This client is not verified. Client id <code>{}</code>; redirect <code>{}</code>. The name below is not a trust signal.</p>",
+            super::escape(client_id),
+            super::escape(redirect_uri),
+        ),
+        StandardClientKind::Cimd => {
+            let host = url::Url::parse(client_id)
+                .ok()
+                .and_then(|u| u.host_str().map(str::to_string))
+                .unwrap_or_else(|| client_id.to_string());
+            format!(
+                "<p><strong>Unverified, self-asserted metadata, not first-party.</strong> Metadata URL <code>{}</code> (host <code>{}</code>). The name below is not a trust signal.</p>",
+                super::escape(client_id),
+                super::escape(&host),
+            )
+        }
+    };
     let body = if code.is_empty() {
         "<h1>Waiting for the device</h1><p>Finish the prompt on the device. This page continues by itself.</p>".to_string()
     } else {
         format!(
             "<h1>Approve this agent on a device</h1>\
-             <p>Agent <strong>{}</strong> (<code>{}</code>) wants to sign in.</p>\
+             {trust}\
+             <p>Agent <strong>{}</strong> wants to sign in.</p>\
              <p>On the computer you want it to use, run <code>fintetherd install</code> and enter this code:</p>\
              <p><strong><code>{}</code></strong></p>\
              <p>If this agent already uses another computer, run <code>fintetherd approve-signin</code> there instead.</p>\
              <p>The code works once and expires in 10 minutes. This page continues by itself.</p>",
             super::escape(client_name),
-            super::escape(client_id),
             super::escape(code),
         )
     };
@@ -165,35 +193,29 @@ impl OwnerApp {
         }
     }
 
-    /// Authorization step for a registered agent. The page shows a sign-in
-    /// code for the owner to enter on a device; it redirects with an
-    /// authorization code only after the device approves.
-    pub(super) fn standard_authorize(
-        &self,
-        request: &crate::pairing_store::AuthorizeRequest,
-    ) -> Result<Option<Response<String>>, StatusCode> {
-        if request.response_type != "code"
-            || request.code_challenge_method != "S256"
-            || request
+    fn standard_mcp_request_ok(&self, request: &AuthorizeRequest) -> bool {
+        request.response_type == "code"
+            && request.code_challenge_method == "S256"
+            && request
                 .scope
                 .split_whitespace()
-                .all(|s| s != "fintether.device")
-            || request.resource != format!("{}/mcp", self.origin)
-            || request.code_challenge.len() < 43
-        {
-            return Ok(None);
-        }
-        let mut store = self.pairing_store.lock();
-        let Some(client) = store
-            .standard_client(&request.client_id)
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        else {
-            return Ok(None);
-        };
-        if !client.redirects.iter().any(|u| u == &request.redirect_uri) {
-            return Err(StatusCode::BAD_REQUEST);
-        }
-        let state = store
+                .any(|s| s == "fintether.device")
+            && request.resource == format!("{}/mcp", self.origin)
+            && request.code_challenge.len() >= 43
+    }
+
+    fn standard_redirect_match(client: &StandardClient, redirect_uri: &str) -> bool {
+        client.redirects.iter().any(|u| u == redirect_uri)
+    }
+
+    fn standard_signin_response(
+        &self,
+        client: &StandardClient,
+        request: &AuthorizeRequest,
+    ) -> Result<Response<String>, StatusCode> {
+        let state = self
+            .pairing_store
+            .lock()
             .standard_signin_page(
                 &client.client_id,
                 &request.redirect_uri,
@@ -205,40 +227,152 @@ impl OwnerApp {
                 PairingError::Limited => StatusCode::TOO_MANY_REQUESTS,
                 _ => StatusCode::SERVICE_UNAVAILABLE,
             })?;
-        drop(store);
         let mut url =
             url::Url::parse(&request.redirect_uri).map_err(|_| StatusCode::BAD_REQUEST)?;
         match state {
-            SigninState::Pending { code } => {
-                return Ok(Some(signin_page(&client.name, &client.client_id, &code)));
-            }
-            SigninState::Done => {
-                return Ok(Some(super::html(
-                    200,
-                    "<h1>Sign-in finished</h1><p>You can close this window.</p>",
-                )));
-            }
+            SigninState::Pending { code } => Ok(signin_page(
+                &client.name,
+                &client.client_id,
+                &code,
+                client.kind,
+                &request.redirect_uri,
+            )),
+            SigninState::Done => Ok(super::html(
+                200,
+                "<h1>Sign-in finished</h1><p>You can close this window.</p>",
+            )),
             SigninState::Approved { auth_code } => {
                 url.query_pairs_mut()
                     .append_pair("code", &auth_code)
                     .append_pair("state", &request.state)
                     .append_pair("iss", &self.origin);
+                let mut response = response(StatusCode::FOUND, "", "text/plain");
+                response.headers_mut().insert(
+                    "location",
+                    url.as_str()
+                        .parse()
+                        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?,
+                );
+                Ok(response)
             }
             SigninState::Denied => {
                 url.query_pairs_mut()
                     .append_pair("error", "access_denied")
                     .append_pair("state", &request.state)
                     .append_pair("iss", &self.origin);
+                let mut response = response(StatusCode::FOUND, "", "text/plain");
+                response.headers_mut().insert(
+                    "location",
+                    url.as_str()
+                        .parse()
+                        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?,
+                );
+                Ok(response)
             }
         }
-        let mut response = response(StatusCode::FOUND, "", "text/plain");
-        response.headers_mut().insert(
-            "location",
-            url.as_str()
-                .parse()
-                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?,
-        );
-        Ok(Some(response))
+    }
+
+    async fn standard_cimd_client(
+        &self,
+        client_id: &str,
+        redirect_uri: &str,
+    ) -> Result<StandardClient, Response<String>> {
+        let resolved = match self.cimd.resolve(client_id).await {
+            Ok(c) => c,
+            Err(CimdError::Network | CimdError::Timeout | CimdError::Limited) => {
+                return Err(cimd_error_response(503, CIMD_HTML_UNAVAILABLE));
+            }
+            Err(_) => return Err(cimd_error_response(400, CIMD_HTML_INVALID)),
+        };
+        let reg = resolved.registration();
+        if !reg.redirect_uris.iter().any(|u| u == redirect_uri) {
+            return Err(cimd_error_response(400, CIMD_HTML_INVALID));
+        }
+        self.pairing_store
+            .lock()
+            .standard_upsert_cimd(
+                &reg.client_id,
+                &reg.client_name,
+                &reg.redirect_uris,
+                self.clock.now_ms(),
+            )
+            .map_err(|_| cimd_error_response(503, CIMD_HTML_UNAVAILABLE))
+    }
+
+    /// Standard MCP authorize without an owner cookie (CIMD preferred, DCR fallback).
+    pub(super) async fn standard_mcp_authorize(
+        &self,
+        request: &AuthorizeRequest,
+    ) -> Result<Option<Response<String>>, StatusCode> {
+        if !self.standard_mcp_request_ok(request) {
+            return Ok(None);
+        }
+        let known = self
+            .pairing_store
+            .lock()
+            .standard_client(&request.client_id)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let client = if let Some(client) = known {
+            if client.kind == StandardClientKind::Cimd {
+                match self
+                    .standard_cimd_client(&request.client_id, &request.redirect_uri)
+                    .await
+                {
+                    Ok(c) => c,
+                    Err(page) => return Ok(Some(page)),
+                }
+            } else if !Self::standard_redirect_match(&client, &request.redirect_uri) {
+                return Err(StatusCode::BAD_REQUEST);
+            } else {
+                client
+            }
+        } else if looks_like_cimd_client_id(&request.client_id) {
+            match self
+                .standard_cimd_client(&request.client_id, &request.redirect_uri)
+                .await
+            {
+                Ok(c) => c,
+                Err(page) => return Ok(Some(page)),
+            }
+        } else {
+            return Err(StatusCode::BAD_REQUEST);
+        };
+        Ok(Some(self.standard_signin_response(&client, request)?))
+    }
+
+    /// Sync path for an already-known DCR client (tests and internal callers).
+    #[allow(dead_code)]
+    pub(super) fn standard_authorize(
+        &self,
+        request: &AuthorizeRequest,
+    ) -> Result<Option<Response<String>>, StatusCode> {
+        if !self.standard_mcp_request_ok(request) {
+            return Ok(None);
+        }
+        let Some(client) = self
+            .pairing_store
+            .lock()
+            .standard_client(&request.client_id)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        else {
+            return Ok(None);
+        };
+        if client.kind == StandardClientKind::Cimd {
+            return Ok(None);
+        }
+        if !Self::standard_redirect_match(&client, &request.redirect_uri) {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        Ok(Some(self.standard_signin_response(&client, request)?))
+    }
+
+    fn agent_identity_json(client: &StandardClient) -> Value {
+        json!({
+            "client_id": client.client_id,
+            "client_name": client.name,
+            "client_kind": client.kind.as_str(),
+            "redirect_uris": client.redirects,
+        })
     }
 
     pub(super) fn standard_token(
@@ -583,18 +717,29 @@ impl OwnerApp {
             return Err(StatusCode::BAD_REQUEST);
         }
         let name = enroll_display_name(body.display_name.as_deref())?;
-        match self.pairing_store.lock().standard_begin_bind(
-            &code,
-            &body.public_key_hex,
-            &name,
-            self.clock.now_ms(),
-        ) {
-            Ok(begun) => super::pairing::json_response(&json!({
-                "enrollment_id": begun.enrollment_id,
-                "agent": {"client_id": begun.client_id, "client_name": begun.client_name},
-                "kind": begun.kind.as_str(),
-                "confirm_by": begun.confirm_by,
-            })),
+        let mut store = self.pairing_store.lock();
+        match store.standard_begin_bind(&code, &body.public_key_hex, &name, self.clock.now_ms()) {
+            Ok(begun) => {
+                let agent = store
+                    .standard_client(&begun.client_id)
+                    .ok()
+                    .flatten()
+                    .map(|c| Self::agent_identity_json(&c))
+                    .unwrap_or_else(|| {
+                        json!({
+                            "client_id": begun.client_id,
+                            "client_name": begun.client_name,
+                            "client_kind": "dcr",
+                            "redirect_uris": [],
+                        })
+                    });
+                super::pairing::json_response(&json!({
+                    "enrollment_id": begun.enrollment_id,
+                    "agent": agent,
+                    "kind": begun.kind.as_str(),
+                    "confirm_by": begun.confirm_by,
+                }))
+            }
             Err(PairingError::Conflict) => Ok(json_err(StatusCode::CONFLICT, "agent_has_devices")),
             Err(PairingError::Expired) | Err(PairingError::Invalid) => Err(StatusCode::BAD_REQUEST),
             Err(_) => Err(StatusCode::SERVICE_UNAVAILABLE),
@@ -616,17 +761,29 @@ impl OwnerApp {
             .and_then(|v| v.as_str())
             .ok_or(StatusCode::BAD_REQUEST)?;
         let code = normalize_pairing_code(raw).map_err(|_| StatusCode::BAD_REQUEST)?;
-        let claim = self
-            .pairing_store
-            .lock()
+        let mut store = self.pairing_store.lock();
+        let claim = store
             .standard_signin_inspect(token, &code, self.clock.now_ms())
             .map_err(|e| match e {
                 PairingError::Invalid | PairingError::Expired => StatusCode::BAD_REQUEST,
                 _ => StatusCode::SERVICE_UNAVAILABLE,
             })?;
+        let agent = store
+            .standard_client(&claim.client_id)
+            .ok()
+            .flatten()
+            .map(|c| Self::agent_identity_json(&c))
+            .unwrap_or_else(|| {
+                json!({
+                    "client_id": claim.client_id,
+                    "client_name": claim.client_name,
+                    "client_kind": "dcr",
+                    "redirect_uris": [],
+                })
+            });
         super::pairing::json_response(&json!({
             "claim_id": claim.claim_id,
-            "agent": {"client_id": claim.client_id, "client_name": claim.client_name},
+            "agent": agent,
             "devices": claim.devices,
         }))
     }

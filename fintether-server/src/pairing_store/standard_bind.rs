@@ -19,11 +19,35 @@ const SIGNIN_KEEP_MS: i64 = 3_600_000;
 const MAX_PENDING_SIGNINS: i64 = 32;
 const ALPHABET: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum StandardClientKind {
+    Dcr,
+    Cimd,
+}
+
+impl StandardClientKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Dcr => "dcr",
+            Self::Cimd => "cimd",
+        }
+    }
+
+    fn parse_db(s: &str) -> Option<Self> {
+        match s {
+            "dcr" => Some(Self::Dcr),
+            "cimd" => Some(Self::Cimd),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct StandardClient {
     pub client_id: String,
     pub name: String,
     pub redirects: Vec<String>,
+    pub kind: StandardClientKind,
 }
 
 #[derive(Clone)]
@@ -95,6 +119,7 @@ pub(super) fn initialize(tx: &Transaction<'_>) -> Result<()> {
             client_id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
             redirects TEXT NOT NULL,
+            kind TEXT NOT NULL DEFAULT 'dcr',
             created INTEGER NOT NULL);
          CREATE TABLE IF NOT EXISTS standard_auth_codes(
             code_hash TEXT PRIMARY KEY,
@@ -142,6 +167,26 @@ pub(super) fn initialize(tx: &Transaction<'_>) -> Result<()> {
             last_seen_ms INTEGER NOT NULL,
             tools_json TEXT NOT NULL);",
     )?;
+    migrate_standard_agents_kind(tx)?;
+    Ok(())
+}
+
+fn migrate_standard_agents_kind(tx: &Transaction<'_>) -> Result<()> {
+    let mut has_kind = false;
+    let mut stmt = tx.prepare("PRAGMA table_info(standard_agents)")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        if row.get::<_, String>(1)? == "kind" {
+            has_kind = true;
+            break;
+        }
+    }
+    if !has_kind {
+        tx.execute(
+            "ALTER TABLE standard_agents ADD COLUMN kind TEXT NOT NULL DEFAULT 'dcr'",
+            [],
+        )?;
+    }
     Ok(())
 }
 
@@ -182,13 +227,35 @@ impl PairingStore {
         let client_id = format!("agent_{}", &random_token()[..32]);
         let encoded = serde_json::to_string(redirects).map_err(|_| PairingError::Storage)?;
         self.connection.execute(
-            "INSERT INTO standard_agents(client_id,name,redirects,created) VALUES(?1,?2,?3,?4)",
+            "INSERT INTO standard_agents(client_id,name,redirects,kind,created) VALUES(?1,?2,?3,'dcr',?4)",
             params![client_id, name, encoded, now_ms],
         )?;
         Ok(StandardClient {
             client_id,
             name: name.to_string(),
             redirects: redirects.to_vec(),
+            kind: StandardClientKind::Dcr,
+        })
+    }
+
+    pub(crate) fn standard_upsert_cimd(
+        &mut self,
+        client_id: &str,
+        name: &str,
+        redirects: &[String],
+        now_ms: i64,
+    ) -> Result<StandardClient> {
+        let encoded = serde_json::to_string(redirects).map_err(|_| PairingError::Storage)?;
+        self.connection.execute(
+            "INSERT INTO standard_agents(client_id,name,redirects,kind,created) VALUES(?1,?2,?3,'cimd',?4)
+             ON CONFLICT(client_id) DO UPDATE SET name=excluded.name,redirects=excluded.redirects,kind='cimd'",
+            params![client_id, name, encoded, now_ms],
+        )?;
+        Ok(StandardClient {
+            client_id: client_id.to_string(),
+            name: name.to_string(),
+            redirects: redirects.to_vec(),
+            kind: StandardClientKind::Cimd,
         })
     }
 
@@ -196,17 +263,25 @@ impl PairingStore {
         let row = self
             .connection
             .query_row(
-                "SELECT name,redirects FROM standard_agents WHERE client_id=?1",
+                "SELECT name,redirects,kind FROM standard_agents WHERE client_id=?1",
                 [client_id],
-                |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
+                },
             )
             .optional()?;
-        Ok(row.and_then(|(name, redirects)| {
+        Ok(row.and_then(|(name, redirects, kind)| {
             let redirects: Vec<String> = serde_json::from_str(&redirects).ok()?;
+            let kind = StandardClientKind::parse_db(&kind).unwrap_or(StandardClientKind::Dcr);
             Some(StandardClient {
                 client_id: client_id.to_string(),
                 name,
                 redirects,
+                kind,
             })
         }))
     }
