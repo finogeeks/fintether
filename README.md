@@ -28,7 +28,7 @@ https://github.com/user-attachments/assets/bb398df7-f7fa-46fa-a0a5-3e933f0a02b6
 
 ## Who holds the remote?
 
-The agent does, and you decide what is on it. That is the opposite direction from phone "remote control" features such as [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control), where **you** use your phone to steer one vendor's agent session that runs on your computer. If all you need is to keep an eye on that session from your phone, those features are simpler: no gateway, domain or certificate.
+The agent does, and you decide what is on it. That is the opposite direction from phone "remote control" features such as [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control), where **you** use your phone to steer one vendor's agent session that runs on your computer. If all you need is to keep an eye on that session from your phone, those features are simpler: you don't run a gateway.
 
 FinTether is for the case where the agent runs somewhere else (a cloud agent, a server, another laptop) and needs to reach into **your** machine for a few specific things. It works with any agent that speaks MCP over HTTPS, whatever model it uses, through a gateway you host yourself.
 
@@ -52,7 +52,7 @@ There are three pieces, and you run all of them yourself:
 
 | Piece | What it is | Where it runs |
 |---|---|---|
-| **Gateway** (`fintether-gateway`) | Your own small server. Agents talk to it, you sign in to it, and devices connect out to it. | A Linux server or cloud VM with a domain name and an HTTPS certificate |
+| **Gateway** (`fintether-gateway`) | You run this yourself. Agents talk to it, you sign in to it, and devices connect out to it. | Any machine the device can reach. The official binary is Linux (x64 or arm64); on a Mac, run it in Docker (there is no native macOS binary). The gateway presents its own TLS certificate (a private or self-signed CA is fine). A public domain is optional. |
 | **Device daemon** (`fintetherd`) | A background program on the computer that has the files and tools. It dials **out** to your gateway, so nothing needs to be opened on that computer's network. | The Mac (Apple silicon) or Linux x86_64 computer you want the agent to reach. See [platforms](#v011-at-a-glance) for Windows. |
 | **Your agent** | Any AI agent that speaks [MCP](https://modelcontextprotocol.io/) over HTTPS: Cursor, Codex, your own harness. FinTether does not include a chat app or a model. | Anywhere: the cloud, your laptop, another server |
 
@@ -64,7 +64,7 @@ How a request travels: the agent calls your gateway's MCP address → the gatewa
 
 ## What you need before you start
 
-- **A Linux server with a domain name and a TLS certificate** for the gateway (a small cloud VM and a free Let's Encrypt certificate are enough). This is the biggest setup step; there is no hosted gateway in the open-source edition.
+- **A machine that can run the gateway**, and that the device can reach. The official binary is Linux (x64 or arm64); on a Mac, run the gateway in Docker. The gateway presents its own TLS certificate (a private or self-signed CA is fine; see [standard-quickstart](docs/standard-quickstart.md)). A public domain is optional. There is no hosted gateway in the open-source edition.
 - **The device:** a Mac with Apple silicon or a Linux x86_64 computer, which has to be online while the agent works. If it is asleep or `fintetherd connect` is not running, that tool call fails right away; there is no offline queue.
 - **Your own agent and model.** FinTether does not ship a chat UI or a model.
 - **A plan for the limits.** Folders, policy, approvals and FinShield are how you keep the agent's reach small. Connecting two machines does not by itself protect anything.
@@ -73,7 +73,7 @@ How a request travels: the agent calls your gateway's MCP address → the gatewa
 
 ### The five steps, at a glance
 
-1. **Gateway:** put `fintether-gateway` on a server that has a domain name and a TLS certificate. → [gateway-setup](docs/gateway-setup.md)
+1. **Gateway:** run `fintether-gateway` on a machine the device can reach. The gateway presents its own TLS certificate (a private or self-signed CA is fine). A public domain is optional. → [standard-quickstart](docs/standard-quickstart.md) (local trial) · [gateway-setup](docs/gateway-setup.md) (public Linux server)
 2. **Owner:** open the gateway's one-time setup page and choose your owner password. → [gateway-setup § Create the owner](docs/gateway-setup.md#5-create-the-owner-account)
 3. **Device:** on your Mac or Linux computer, run `fintetherd pair`, type the gateway address and the pairing code from your owner page, then keep `fintetherd connect` running with the folders you want to share. → [fintetherd](docs/fintetherd.md)
 4. **Agent:** register your agent with the gateway once, then sign in from the agent and choose which tools it may use. → [connect-an-agent](docs/connect-an-agent.md)
@@ -86,7 +86,7 @@ Install from the release tag, not from `main`, and read each script before you r
 curl -fsSLO https://raw.githubusercontent.com/finogeeks/fintether/v0.1.2/install.sh
 env FINTETHER_VERSION=0.1.2 sh install.sh
 
-# Gateway (Linux server, as root)
+# Gateway (Linux machine, as root)
 curl -fsSLO https://raw.githubusercontent.com/finogeeks/fintether/v0.1.2/install-gateway.sh
 sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh
 ```
@@ -104,7 +104,7 @@ sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh
 | See the whole journey before I start | [Getting started](docs/getting-started.md) |
 | Read one fixture file on my device | [First successful task](docs/first-task.md) |
 | Optional same-machine trial (Linux x64 binaries only) | [Getting started → Try it locally](docs/getting-started.md#try-it-on-one-computer-first) |
-| Put a real gateway on a cloud server, with a TLS certificate | [Set up the gateway](docs/gateway-setup.md) |
+| Put the gateway on a public Linux server, with a domain and TLS certificate | [Set up the gateway](docs/gateway-setup.md) |
 | Install the gateway on Linux (root) | [gateway-setup → automated install](docs/gateway-setup.md#automated-install-recommended) |
 | Optional Standard gateway in Docker (build from this repo; not the primary install) | [packaging/gateway/README.md](packaging/gateway/README.md) |
 | Install and run `fintetherd` on my device, and know every option | [fintetherd guide](docs/fintetherd.md) |
@@ -115,6 +115,7 @@ sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh
 | I want to… | Go to |
 |---|---|
 | Point Cursor, Codex or my own agent at the gateway | [Connect an agent](docs/connect-an-agent.md) |
+| Set up dsh, Codex, Hermes, OpenCode or pi with FinTether | [Coding agents setup guide](docs/coding-agents.md) |
 
 ### Hardening
 
@@ -200,6 +201,7 @@ Device **pairing** and the ongoing **outbound WebSocket** are separate from **ag
 |---|---|
 | [http-api.md](docs/http-api.md) | Every HTTP and MCP route and how it is authorized |
 | [developer-guide.md](docs/developer-guide.md) | Crates, protocol, `tools.toml`, embedding, test harness |
+| [coding-agents.md](docs/coding-agents.md) | Tested MCP setup for dsh, Codex, Hermes, OpenCode and pi |
 | [agent-harnesses.md](docs/agent-harnesses.md) | FinClaw reference harness and legacy token mode |
 | [workspace-execution.md](docs/workspace-execution.md) · [environment-preparation.md](docs/environment-preparation.md) | Managed workspaces and runtimes over MCP |
 | [production-deployment.md](docs/production-deployment.md) | Audit files, policy reload, release artifacts |

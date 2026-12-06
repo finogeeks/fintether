@@ -10,6 +10,8 @@
 2. **配置**：在智能体中填入网关的 MCP 地址：`https://<你的网关>/mcp`。
 3. **登录**：从智能体发起登录，你在浏览器中批准，并填写它可以使用的工具。
 
+使用 dsh、Codex、Hermes、OpenCode 或 pi？[coding-agents.zh-Hans.md](coding-agents.zh-Hans.md) 提供了已测试的配置和各自需要的参数。
+
 为什么要多一步登记？你的网关只与你介绍给它的智能体对话。FinTether 不允许陌生程序自行注册。
 
 ## 第 1 步：登记智能体
@@ -141,7 +143,7 @@ Cloud Agents 运行在 Cursor 的服务器上，因此你的网关必须能从�
 
 私有或测试 CA：运行 Codex 时把 `SSL_CERT_FILE` 指向一个包含系统 CA 证书包和你的 CA 的文件。
 
-*状态：登录和令牌交换已测试；在 Codex 会话中调用工具尚未进行端到端测试。*
+*状态：登录和令牌交换已用 0.172.0 测试。工具调用（`list_devices`、`fs_read`）已用 Codex CLI 0.174.0 和静态 bearer 令牌完成端到端测试，该次运行需要 [coding-agents.zh-Hans.md](coding-agents.zh-Hans.md#codex-cli) 中的设置。*
 
 ## 其他任何 MCP 客户端
 
@@ -168,6 +170,6 @@ Cloud Agents 运行在 Cursor 的服务器上，因此你的网关必须能从�
 | 重定向 / 回调被拒绝 | 回调未登记，或使用了自定义协议 | 登记确切的回调地址；使用 https 或回环地址 |
 | Codex 登录返回 HTTP 400 | `config.toml` 中没有显式的 `client_id` | 加上上面的 `[mcp_servers.fintether.oauth]` 配置块 |
 | `grant_denied` | 智能体调用了你没有授予的工具 | 重新登录并加上该工具，或保持拒绝 |
-| `unsupported_protocol_version` | 客户端使用了不支持的 MCP 版本 | 更新客户端 |
+| `unsupported_protocol_version` | 客户端使用了不支持的 MCP 版本，或发送了不支持的 `MCP-Protocol-Version` 请求头（Hermes 发送 `2025-11-25`） | 更新客户端，或把请求头设为 `2025-06-18`（见 [Hermes](coding-agents.zh-Hans.md#hermes-agent)） |
 | `device_offline` | `fintetherd connect` 没在运行 | 在设备上启动它 |
 | 一周后智能体要求重新登录 | 刷新令牌 7 天后失效 | 重新登录 |

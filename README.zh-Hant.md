@@ -28,7 +28,7 @@ https://github.com/user-attachments/assets/bb398df7-f7fa-46fa-a0a5-3e933f0a02b6
 
 ## 遙控器在誰手裡？
 
-在 AI 代理手裡，而上面有什麼由你決定。這和 [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) 這類手機「遠端控制」功能方向正好相反：那類功能是**你**用手機去操控某一家廠商的、執行在你電腦上的 AI 代理會話。如果你只需要用手機盯著那個會話，那類功能更簡單：不需要閘道器、網域名稱或憑證。
+在 AI 代理手裡，而上面有什麼由你決定。這和 [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) 這類手機「遠端控制」功能方向正好相反：那類功能是**你**用手機去操控某一家廠商的、執行在你電腦上的 AI 代理會話。如果你只需要用手機盯著那個會話，那類功能更簡單：你不必自己執行閘道器。
 
 FinTether 面向的是另一種情況：AI 代理執行在別處（雲端 AI 代理、伺服器、另一臺筆電），需要伸手到**你的**電腦上做幾件特定的事。任何透過 HTTPS 使用 MCP 的 AI 代理都可以接入，不限模型，經過的是你自己架設的閘道器。
 
@@ -52,7 +52,7 @@ FinTether 面向的是另一種情況：AI 代理執行在別處（雲端 AI 代
 
 | 部分 | 是什麼 | 執行在哪裡 |
 |---|---|---|
-| **閘道器**（`fintether-gateway`） | 你自己的一臺小伺服器。AI 代理呼叫它，你登入它，裝置主動連到它。 | 一臺有網域名稱和 HTTPS 憑證的 Linux 伺服器或雲主機 |
+| **閘道器**（`fintether-gateway`） | 由你自己執行。AI 代理呼叫它，你登入它，裝置主動連到它。 | 裝置能夠存取的任何一臺機器。官方二進位適用於 Linux（x64 或 arm64）；在 Mac 上用 Docker 執行（沒有原生的 macOS 閘道器程式）。閘道器使用自己的 TLS 憑證（私有或自簽 CA 即可）。公開網域名稱是可選的。 |
 | **裝置守護程序**（`fintetherd`） | 在存放檔案和工具的電腦上背景執行的程式。它主動**向外**連線你的閘道器，所以這臺電腦的網路上不需要開放任何連接埠。 | 你希望 AI 代理存取的 Mac（Apple 晶片）或 Linux x86_64 電腦。Windows 情況見[平臺支援](#發布狀態與平臺)。 |
 | **你的 AI 代理** | 任何透過 HTTPS 使用 [MCP](https://modelcontextprotocol.io/) 的 AI 代理：Cursor、Codex、你自己的執行框架。FinTether 不包含聊天應用，也不包含大模型。 | 任何地方：雲端、你的筆電、另一臺伺服器 |
 
@@ -64,7 +64,7 @@ FinTether 面向的是另一種情況：AI 代理執行在別處（雲端 AI 代
 
 ## 開始前需要準備
 
-- **一臺有網域名稱和 TLS 憑證的 Linux 伺服器**用來執行閘道器（一臺小雲主機加免費的 Let's Encrypt 憑證就夠了）。這是安裝中最大的一步；開源版不提供託管閘道器。
+- **一臺能執行閘道器、且裝置能夠存取的機器。**官方二進位適用於 Linux（x64 或 arm64）；在 Mac 上用 Docker 執行閘道器。閘道器使用自己的 TLS 憑證（私有或自簽 CA 即可，見 [standard-quickstart](docs/standard-quickstart.md)）。公開網域名稱是可選的。開源版不提供託管閘道器。
 - **裝置：**一臺 Apple 晶片的 Mac 或一臺 Linux x86_64 電腦，AI 代理工作期間必須在線。如果裝置休眠或 `fintetherd connect` 沒在執行，這次工具呼叫會立即失敗，沒有離線佇列。
 - **自備 AI 代理和模型。**FinTether 不帶聊天介面，也不帶大模型。
 - **規劃好限制。**資料夾、策略、審批和 FinShield 是你收緊 AI 代理能力範圍的手段。把兩臺電腦連起來，本身並不提供任何保護。
@@ -73,7 +73,7 @@ FinTether 面向的是另一種情況：AI 代理執行在別處（雲端 AI 代
 
 ### 五個步驟一覽
 
-1. **閘道器：**把 `fintether-gateway` 放到一臺有網域名稱和 TLS 憑證的伺服器上。→ [部署閘道器](docs/gateway-setup.zh-Hans.md)
+1. **閘道器：**在裝置能夠存取的機器上執行 `fintether-gateway`。閘道器使用自己的 TLS 憑證（私有或自簽 CA 即可）。公開網域名稱是可選的。→ [standard-quickstart](docs/standard-quickstart.md)（本地試用）· [部署閘道器](docs/gateway-setup.zh-Hans.md)（公網 Linux 伺服器）
 2. **所有者：**開啟閘道器的一次性設定頁面，設定你的所有者密碼。→ [部署閘道器 § 建立所有者帳號](docs/gateway-setup.zh-Hans.md#5-创建所有者账号)
 3. **裝置：**在你的 Mac 或 Linux 電腦上執行 `fintetherd pair`，輸入閘道器位址和所有者頁面上產生的配對碼，然後讓 `fintetherd connect` 帶著你想共享的資料夾持續執行。→ [fintetherd](docs/fintetherd.zh-Hans.md)
 4. **AI 代理：**在閘道器上為 AI 代理登記一次，然後從 AI 代理發起登入，並選擇它可以使用的工具。→ [接入 AI 代理](docs/connect-an-agent.zh-Hans.md)
@@ -86,7 +86,7 @@ FinTether 面向的是另一種情況：AI 代理執行在別處（雲端 AI 代
 curl -fsSLO https://raw.githubusercontent.com/finogeeks/fintether/v0.1.2/install.sh
 env FINTETHER_VERSION=0.1.2 sh install.sh
 
-# 閘道器（Linux 伺服器，root 權限）
+# 閘道器（Linux 機器，root 權限）
 curl -fsSLO https://raw.githubusercontent.com/finogeeks/fintether/v0.1.2/install-gateway.sh
 sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh
 ```
@@ -104,7 +104,7 @@ sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh
 | 開始前先看完整流程 | [快速開始](docs/getting-started.zh-Hans.md) |
 | 在裝置上讀取一個範例檔案 | [第一次成功的任務](docs/first-task.md)（英文） |
 | 可選單機試用（僅 Linux x64 二進位） | [快速開始 → 先在一臺電腦上試用](docs/getting-started.zh-Hans.md#先在一台电脑上试用) |
-| 在雲伺服器上部署真正的閘道器，並設定 TLS 憑證 | [部署閘道器](docs/gateway-setup.zh-Hans.md) |
+| 在公網 Linux 伺服器上部署閘道器，並設定網域名稱和 TLS 憑證 | [部署閘道器](docs/gateway-setup.zh-Hans.md) |
 | 可選：用 Docker 執行標準模式閘道器（從本倉庫建置；不是主要安裝方式） | [packaging/gateway/README.md](packaging/gateway/README.md) |
 | 在裝置上安裝並執行 `fintetherd`，弄懂每個參數 | [fintetherd 使用指南](docs/fintetherd.zh-Hans.md) |
 | 允許裝置連線我的閘道器，審批 AI 代理的操作 | [配對與審批](docs/pairing-and-approvals.zh-Hans.md) |
@@ -114,6 +114,7 @@ sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh
 | 我想… | 去這裡 |
 |---|---|
 | 讓 Cursor、Codex 或我自己的 AI 代理連線閘道器 | [接入 AI 代理](docs/connect-an-agent.zh-Hans.md) |
+| 為 dsh、Codex、Hermes、OpenCode 或 pi 設定 FinTether | [程式設計 AI 代理設定指南](docs/coding-agents.zh-Hans.md)（簡體中文） |
 
 ### 加固
 
@@ -199,6 +200,7 @@ FinTether 尚處於 1.0 之前。最新發布是 **v0.1.2**，在 [Releases 頁�
 |---|---|
 | [http-api.md](docs/http-api.md) | 所有 HTTP 和 MCP 路由及其鑑權方式（英文） |
 | [developer-guide.md](docs/developer-guide.md) | crate、協定、`tools.toml`、嵌入、測試環境（英文） |
+| [coding-agents.zh-Hans.md](docs/coding-agents.zh-Hans.md) | dsh、Codex、Hermes、OpenCode、pi 的已測試 MCP 設定（簡體中文） |
 | [agent-harnesses.md](docs/agent-harnesses.md) | FinClaw 參考實作與舊版令牌模式（英文） |
 | [workspace-execution.md](docs/workspace-execution.md) · [environment-preparation.md](docs/environment-preparation.md) | 透過 MCP 管理工作區與執行環境（英文） |
 | [production-deployment.md](docs/production-deployment.md) | 稽核檔案、策略重載、發布產物（英文） |
