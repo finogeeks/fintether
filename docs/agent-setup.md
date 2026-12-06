@@ -19,7 +19,7 @@ Give each skill to the agent working **on that machine** (an SSH session on the 
 2. **Device.** The agent builds `fintetherd` and prepares the data folder. **You** run `fintetherd install` in a real terminal on the device, type the gateway address and the code from your agent's sign-in page, and choose workspace access, named commands, or both. Then the agent (or you) keeps `fintetherd connect` running, for example as a service.
 3. **Your agent.** Point it at `https://<gateway>/mcp` ([Connect an agent](connect-an-agent.md)). Its sign-in page shows the code you type in step 2.
 
-Tell the device agent the gateway origin (for example `https://gw.example.com:8788`) and, for a private CA, where `ca.pem` is.
+Tell the agent working on the device the gateway origin (for example `https://gw.example.com:8788`) and, for a private CA, where `ca.pem` is.
 
 ## What “done” looks like
 

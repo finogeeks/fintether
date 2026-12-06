@@ -1,15 +1,13 @@
 [English](build-from-source.md) · **简体中文**
 
-# 从源码构建（进阶）
+# 从源码构建
 
-**仅供开发者与贡献者。**首次部署与智能体应使用 [agent-setup.md](agent-setup.md) 与 [Releases](https://github.com/finogeeks/fintether/releases) 上的二进制安装脚本，不要走本页。
-
-在你要修改 FinTether，或要从克隆运行 [standard-quickstart.md](standard-quickstart.md) 合约测试时使用本指南。
+Standard 版本尚未发布，所以目前获取 `fintether-gateway` 和 `fintetherd` 的方式是从当前 `main` 构建。Releases 页面上的二进制和安装脚本不遵循 Standard 设置流程。
 
 ## Linux（Debian/Ubuntu）
 
 ```sh
-sudo apt-get install -y build-essential pkg-config libssl-dev git curl python3 jq
+sudo apt-get install -y build-essential pkg-config libssl-dev git curl
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 source "$HOME/.cargo/env"
 git clone https://github.com/finogeeks/fintether.git
@@ -17,9 +15,9 @@ cd fintether
 cargo build --release --locked -p fintether-server -p fintetherd -p fintether-cli --bins
 ```
 
-## macOS（Apple 芯片）
+## macOS
 
-安装 Xcode 命令行工具（`xcode-select --install`）和 [rustup](https://rustup.rs/)，然后运行同样的 `git clone` 和 `cargo build` 命令。
+安装 Xcode 命令行工具（`xcode-select --install`）和 [rustup](https://rustup.rs/)，然后运行同样的 `git clone` 和 `cargo build` 命令。在 Mac 上，使用你在这里构建的 `fintetherd`。在 Mac 上网关运行在 Docker 中（[部署网关 § Docker](gateway-setup.zh-Hans.md#在-docker-中运行网关mac)）；该镜像从本仓库构建网关。
 
 ## 结果
 
@@ -27,9 +25,9 @@ cargo build --release --locked -p fintether-server -p fintetherd -p fintether-cl
 
 | 文件 | 放到哪里 |
 |---|---|
-| `fintether-gateway` | 网关服务器 |
-| `fintetherd` | 每台设备 |
-| `fintether-cli` | 需要校验审计日志的地方（运维 / 开发工具；设备上不需要） |
+| `fintether-gateway` | 网关机器（Linux） |
+| `fintetherd` | 每台设备（Mac 或 Linux） |
+| `fintether-cli` | 可选的开发者工具；设备上不需要 |
 
 把它们复制到 `/usr/local/bin`（服务器）或 `~/.local/bin`（设备）。请在与运行环境相同类型的机器上构建（例如给 Mac 用的 `fintetherd` 在 Mac 上构建）。
 
@@ -38,5 +36,6 @@ cargo build --release --locked -p fintether-server -p fintetherd -p fintether-cl
 - `rust-toolchain.toml` 会自动选择 Rust 版本。
 - 保留 `--locked`，以便严格使用 `Cargo.lock` 中的依赖版本。
 - 按上面的方式在一条命令中构建三个包；不要把多个 `-p` 与 `--bin` 混用。
+- 只构建一个程序：设备上用 `-p fintetherd --bins`，网关上用 `-p fintether-server --bins`。
 
-面向贡献者的构建、测试和 Docker 测试环境：[developer-guide.md](developer-guide.md)、[developing.md](developing.md)（英文）。
+下一步：[快速开始](getting-started.zh-Hans.md)。面向贡献者的构建、测试和测试环境：[developer-guide.md](developer-guide.md)（英文）、[developing.md](developing.md)（英文）。

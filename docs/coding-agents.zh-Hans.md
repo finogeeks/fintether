@@ -2,13 +2,13 @@
 
 # 让编程智能体使用 FinTether：dsh、Codex、Hermes、OpenCode、pi
 
-本页说明如何把五个终端编程智能体指向 FinTether 网关的 MCP 地址，以及每个智能体在我们的测试中需要的设置。本页以[接入智能体](connect-an-agent.zh-Hans.md)为基础：登记客户端、所有者密码和工具列表请先看那一页。
+本页说明如何把五个终端编程智能体指向 FinTether 网关的 MCP 地址，以及每个智能体在我们的测试中需要的设置。本页以[接入智能体](connect-an-agent.zh-Hans.md)为基础：登记客户端、在设备上批准登录，以及两个网关工具，请先看那一页。
 
 这里的每个智能体都连接同一个地址 `https://<你的网关>/mcp`。智能体可以运行在网关所在的机器上、设备上，或任何能访问网关的电脑上。模型提供方由你选择：任何兼容 OpenAI 的接口用法都相同，示例中使用占位符。
 
 ## 测试范围
 
-测试日期 2026-12-06，对象为 FinTether v0.1.2（提交 `b09f7b1`）Standard 模式。网关、一台已配对的设备（`fintetherd`）和智能体运行在同一台 Linux x86_64 机器上，使用私有测试 CA，证书校验保持开启。模型提供方为一个兼容 OpenAI 的接口（天翼 AI `Xing4.1-Preview`）。每个智能体运行一次无界面提示：列出设备，然后用 `fs_read` 读取 `hello.txt` 并原样引用。每个智能体都用 1 小时有效的静态 bearer 令牌认证（见[认证](#认证)）。本次未测试写入。
+测试日期 2026-12-06，对象为较早的网关构建（提交 `b09f7b1`），当时还没有设备允许清单（`access.toml`）和设备批准的登录。网关、一台设备和智能体运行在同一台 Linux x86_64 机器上，使用私有测试 CA，证书校验保持开启。模型提供方为一个兼容 OpenAI 的接口（天翼 AI `Xing4.1-Preview`）。每个智能体运行一次无界面提示，列出设备并调用一个设备工具，用 1 小时有效的静态 bearer 令牌认证（见[认证](#认证)）。下面的客户端设置是每个智能体访问网关 MCP 地址所需要的。这些运行尚未在当前 `main` 上重做。
 
 | 智能体 | 测试版本 | 安装 | 结果 |
 |---|---|---|---|
@@ -22,11 +22,11 @@ npm 上的 `@mariozechner/pi-coding-agent` 已弃用，由 `@earendil-works/pi-c
 
 ## 认证
 
-**OAuth（日常使用推荐）。**网关支持 OAuth 2.1 授权码 + PKCE、预先登记的 client ID、`scope=fintether.device` 和 `resource=https://<你的网关>/mcp`。每个智能体用 `scripts/register-oauth-client.sh` 登记一次（见[接入智能体第 1 步](connect-an-agent.zh-Hans.md#第-1-步登记智能体)）。Codex 的登录已测试（见[接入智能体中的 Codex CLI](connect-an-agent.zh-Hans.md)）。Hermes、OpenCode 和 pi 的文档写明支持用预先登记的 client ID 做 OAuth，但这些登录尚未在 FinTether 上测试。FinTether 不支持动态客户端注册，所以请始终显式设置 client ID。
+**OAuth（日常使用推荐）。**网关支持 OAuth 2.1 授权码 + PKCE、`scope=fintether.device` 和 `resource=https://<你的网关>/mcp`。每个智能体用 `POST /oauth/register` 登记一次（见[接入智能体第 1 步](connect-an-agent.zh-Hans.md#第-1-步登记智能体)），并在智能体的配置中填写 `agent_…` client ID 和登记时的确切回调。登录页面会显示一个一次性登录码，你在设备上批准它（见[接入智能体第 2 步](connect-an-agent.zh-Hans.md#第-2-步登录)）。本页各智能体的 OAuth 登录尚未针对设备批准的登录测试。
 
-**静态 bearer（本页测试所用，仅限测试）。**不支持 OAuth 的智能体或无界面测试，可以发送 `Authorization: Bearer <access_token>`。令牌需先通过一次 OAuth 流程获得（[standard-quickstart.md § 10](standard-quickstart.md) 的 curl 步骤列出了每个请求）。访问令牌 **1 小时**后过期，所以每次运行前重新获取。把令牌放在环境变量里（例如 `FINTETHER_MCP_TOKEN`），不要写进配置文件，也不要粘贴到聊天中。下面每段配置都在启动时从环境变量读取它。
+**静态 bearer（本页测试所用，仅限测试）。**不支持 OAuth 的智能体或无界面测试，可以发送 `Authorization: Bearer <access_token>`。令牌需先通过一次 OAuth 流程获得（[本地试用](standard-quickstart.md#6-finish-the-agents-sign-in-agent-terminal)（英文）的 curl 步骤列出了每个请求）。访问令牌 **1 小时**后过期，所以每次运行前重新获取。把令牌放在环境变量里（例如 `FINTETHER_MCP_TOKEN`），不要写进配置文件，也不要粘贴到聊天中。下面每段配置都在启动时从环境变量读取它。
 
-只授予智能体需要的工具，例如 `fs_read`。写入仍需你在所有者页面逐次批准。
+智能体在设备上可以运行什么，由那台设备的 `access.toml` 决定。只放智能体需要的内容。
 
 ## 私有或测试 CA
 
@@ -45,12 +45,11 @@ npm 上的 `@mariozechner/pi-coding-agent` 已弃用，由 `@earendil-works/pi-c
 所有智能体使用同一个提示：
 
 ```text
-Use the fintether MCP tools only. First list_devices. Then read hello.txt from my device with
-call_device_tool (tool fs_read, intent read, args {"path": "hello.txt"}). Reply with the exact
-file contents in quotes and stop. Do not write files.
+Use the fintether MCP tools only. First list_devices. Then call call_device_tool on my device
+with tool read_hello and args {}. Reply with the exact output in quotes and stop.
 ```
 
-通过的标准：先有一次 `list_devices` 调用，然后有一次使用 `fs_read` 的 `call_device_tool` 调用，最后的回复原样引用文件内容。
+这假定设备的 `access.toml` 中有一条 `read_hello`（见[第一个任务](first-task.md)（英文））。通过的标准：先有一次 `list_devices` 调用，然后有一次使用 `read_hello` 的 `call_device_tool` 调用，最后的回复原样引用输出。
 
 ## dsh
 
@@ -122,7 +121,7 @@ SSL_CERT_FILE=/path/to/bundle.pem codex exec --skip-git-repo-check --ephemeral \
 
 - **`wire_api = "responses"`**：Codex 0.174 已不再支持 `wire_api = "chat"`，你的提供方必须提供 `/v1/responses`。
 - **`web_search = "disabled"`**：Codex 默认会附加内置的 `web_search` 工具，不支持它的提供方会拒绝请求。
-- **审批：**在 `approval_policy = "never"`（`codex exec` 的默认值）下，即使设置了 `default_tools_approval_mode = "auto"`，Codex 也拒绝了每次 MCP 调用（"MCP tool call requires approval, but approval policy is never"）。只有加 `--dangerously-bypass-approvals-and-sandbox` 才能让调用执行。这个参数同时会关闭 Codex 的命令沙箱，因此只在一次性环境中的脚本测试里使用，不要设为默认。FinTether 自身的授权与写入审批仍然生效。
+- **审批：**在 `approval_policy = "never"`（`codex exec` 的默认值）下，即使设置了 `default_tools_approval_mode = "auto"`，Codex 也拒绝了每次 MCP 调用（"MCP tool call requires approval, but approval policy is never"）。只有加 `--dangerously-bypass-approvals-and-sandbox` 才能让调用执行。这个参数同时会关闭 Codex 的命令沙箱，因此只在一次性环境中的脚本测试里使用，不要设为默认。每台设备的 `access.toml` 仍然生效。
 - **工具输出为空：**Codex 把每个 MCP 结果作为两项发送：先是 `Wall time: … Output:`，然后才是数据。用测试模型重放同一请求 6 次，有 4 次把它当成空结果，智能体不停重试。上面的 `developer_instructions` 一行解决了这个问题（2 次运行均通过）。其他模型可能不需要。
 - 如果模型自行编造 `call_id`，只用 UUID 或干脆省略。使用非 UUID 的 `call_id` 时，调用被以 `authorization_ended` 拒绝。
 
@@ -216,9 +215,9 @@ mcp_servers:
 }
 ```
 
-检查：`pi mcp list` 显示 `fintether: connected, 18 tools`。运行：`pi --no-session --model myprovider/<model> -p "<提示>"`（加 `--mode json` 可看到工具调用）。
+检查：`pi mcp list` 显示 `fintether: connected`。运行：`pi --no-session --model myprovider/<model> -p "<提示>"`（加 `--mode json` 可看到工具调用）。
 
-说明：pi 默认通过它的 `codemode` 工具提供 MCP 工具，模型会写一小段脚本来调用 `tools.mcp__fintether__list_devices(...)`。在我们的运行中，模型第一次把 `path` 放在顶层，得到模式（schema）错误，读取模式后改为传 `args: {"path": "hello.txt"}`。带凭据的服务器请放在用户级的 `~/.pi/agent/mcp.json`，不要放进项目的 `.pi/mcp.json`。
+说明：pi 默认通过它的 `codemode` 工具提供 MCP 工具，模型会写一小段脚本来调用 `tools.mcp__fintether__list_devices(...)`。在我们的运行中，模型第一次把一个参数放在顶层，得到模式（schema）错误，读取模式后把它改放在 `args` 下。带凭据的服务器请放在用户级的 `~/.pi/agent/mcp.json`，不要放进项目的 `.pi/mcp.json`。
 
 ## 故障排查
 

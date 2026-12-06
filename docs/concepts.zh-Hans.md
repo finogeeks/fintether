@@ -7,66 +7,101 @@
 ## 全貌
 
 ```
- 你的智能体（云端或某台电脑）          你的网关（你运行的服务器）              你的设备（Mac / Linux）
- Cursor · Codex · 自己的框架   ──►    fintether-gateway               ◄──     fintetherd
-      HTTPS + OAuth 令牌              所有者页面 · OAuth · /mcp                通过安全 WebSocket 主动外连
-                                     （一个公网 HTTPS 端口）                   只运行你允许的工具
+ 你的智能体（云端或某台电脑）            你的网关（你运行的机器）                 你的设备（Mac / Linux）
+ Cursor · Codex · 自己的框架   ──►    fintether-gateway                  ◄──     fintetherd
+      HTTPS + OAuth 令牌              OAuth 登录 · /mcp · 转发                   通过安全 WebSocket 主动外连
+                                     （一个 HTTPS 端口）                        只运行 access.toml 中的条目
 ```
 
-智能体从不直接连接设备，设备也从不接受外来连接。两者都连到你的网关，网关只转发你允许的内容。
+智能体从不直接连接设备，设备也从不接受外来连接。两者都连到你的网关。网关确认智能体是谁并转发调用；设备决定运行什么。
 
 另见[架构图](architecture.png)和 [47 秒视频](../README.zh-Hans.md)。
+
+## 两条信任路径
+
+设备与你的网关保持一条**向外的会话**，每个**智能体**用 **OAuth 2.1 + PKCE** 登录。两者不共享凭据。它们在设备上交汇：设备批准每次智能体登录，设备的 `access.toml` 决定运行什么。
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Owner as 所有者（在设备旁）
+    participant Dev as fintetherd（设备）
+    participant GW as fintether-gateway
+    participant Agent as MCP 智能体
+
+    Note over Agent,GW: 智能体登录（OAuth 2.1 + PKCE）
+    Agent->>GW: POST /oauth/register
+    Agent->>GW: GET /oauth/authorize (PKCE S256)
+    GW->>Agent: 页面显示一次性登录码
+
+    Note over Owner,GW: 设备绑定与批准（安装时）
+    Owner->>Dev: fintetherd install：网关、代码、工作区 / 命令
+    Dev->>GW: 带代码的绑定请求（HTTPS）
+    Dev->>Owner: 显示智能体，请求确认
+    Owner->>Dev: yes（写入 access.toml）
+    Dev->>GW: 确认绑定
+    GW->>Agent: 登录继续，智能体兑换令牌
+    Dev->>GW: fintetherd connect（向外的 WebSocket，保持打开）
+
+    Note over Agent,Dev: 工具调用（设备必须在线）
+    Agent->>GW: MCP call_device_tool（bearer 令牌）
+    GW->>GW: 令牌有效？智能体绑定了这台设备？设备在线？
+    GW->>Dev: 通过设备的会话转发
+    Dev->>Dev: 名字在 access.toml 中？运行
+    Dev-->>Agent: stdout / stderr 流，然后是退出码
+```
+
+之后的电脑使用智能体签发的绑定码，而不是登录码。之后的登录在已经绑定该智能体的电脑上用 `fintetherd approve-signin` 批准。
+
+如果设备离线，或 `fintetherd connect` 没有运行，调用会立即以 `offline` 失败。**没有**离线队列。
 
 ## 组成部分与角色
 
 | 术语 | 大白话 | 在哪里看到 |
 |---|---|---|
-| **网关**（Gateway） | 位于中间、属于你自己的一台小服务器。它提供所有者页面、为智能体办理登录，并把工具调用转交给设备。 | `fintether-gateway` 程序 |
+| **网关**（Gateway） | 位于中间、属于你自己的一台小服务器。它为智能体办理登录，记录每个智能体绑定了哪些设备，并转发调用。它不决定设备可以运行什么。 | `fintether-gateway` 程序 |
 | **设备**（Device） | 你希望智能体使用其文件或工具的电脑。 | 运行 `fintetherd` |
-| **fintetherd**（设备守护进程） | 设备上的程序。“守护进程”就是指它在后台一直运行。 | `fintetherd pair`、`fintetherd connect` |
-| **所有者**（Owner） | 就是你。控制网关的唯一一个人。每个网关只有一个所有者密码。你在设置页自己选定它。FinTether 不会发邮件，之后也不会再显示它。 | `/owner` 页面 |
-| **智能体**（Agent） | 调用工具的 AI 程序：Cursor、Codex、Claude、你自己的框架。FinTether 文档中也称为“MCP 客户端”。 | 智能体的 MCP 设置 |
+| **fintetherd**（设备守护进程） | 设备上的程序。它保存 `access.toml`，只运行其中列出的内容。“守护进程”就是指它在后台一直运行。 | `fintetherd install`、`connect`、`approve-signin` |
+| **所有者**（Owner） | 就是你。你运行网关和设备，并在每台设备上决定智能体可以运行什么。 | 设备的终端 |
+| **智能体**（Agent） | 调用工具的 AI 程序：Cursor、Codex、你自己的框架。FinTether 也称智能体为“MCP 客户端”。 | 智能体的 MCP 设置 |
 | **MCP**（Model Context Protocol） | AI 智能体发现和调用工具的通用方式。你的网关提供一个 MCP 地址。 | `https://<你的网关>/mcp` |
-| **fintether-cli** | 给运维和开发者用的辅助工具（例如校验审计日志）。设备上不需要。 | `fintether-cli audit-verify` |
 
-## 网关相关的词（最容易让人困惑的那些）
+## 网关相关的词
 
 | 术语 | 大白话 | 例子 |
 |---|---|---|
-| **域名 / 主机名** | 别人用来访问你服务器的名字。在 DNS 服务商那里把它指向服务器的 IP 地址。 | `gw.example.com` |
-| **TLS 证书**（也叫 SSL 证书） | 一个小文件，向浏览器、智能体和设备证明你的服务器确实是 `gw.example.com`，并让它们加密连接（就是浏览器里的小锁）。它由两个文件组成：**证书**（公开，通常叫 `fullchain.pem`）和**私钥**（保密，通常叫 `privkey.pem`）。 | `--tls-cert fullchain.pem --tls-key privkey.pem` |
-| **证书颁发机构（CA）** | 签发证书的机构。像 Let's Encrypt（免费）这样的**公共 CA** 会被所有电脑自动信任。**私有 / 测试 CA** 是你自己创建的，这时每个智能体和设备都必须被告知信任它。 | [获取 TLS 证书](gateway-setup.zh-Hans.md#2-获取-tls-证书) |
-| **所有者源地址**（owner origin） | 你网关的精确地址，写成 `https://主机:端口`，后面不带任何路径。所有人都必须使用这个完全相同的字符串：你的浏览器、`fintetherd pair` 以及你的智能体。只要有一方用了不同的主机名或端口，网关就会拒绝请求。这是防止仿冒网站的安全检查。 | `--owner-origin https://gw.example.com:8788` |
-| **标准模式**（Standard mode） | 运行网关的正常、安全方式：一个所有者、密码登录、配对码、智能体用 OAuth、写入需审批。传入 `--owner-origin` 即开启。**请始终使用标准模式。** | `fintether-gateway --owner-origin …` |
-| **旧版令牌模式**（legacy token mode） | 较早的开发 / 测试模式，用共享的密钥令牌代替所有者。忘了传 `--owner-origin` 时就会进入这种模式，并要求设置 `FINTETHER_ADMIN_TOKEN`。绝不要在网络上使用。 | 看到 “FINTETHER_ADMIN_TOKEN must be set” 说明你忘了 `--owner-origin` |
-| **http-bind** | 网关**主 HTTPS 监听**使用的网络地址和端口。名字里写着 http 是历史原因，实际是 HTTPS。所有者页面、OAuth、`/mcp` 和设备连接都共用这一个端口。默认 `127.0.0.1:8788`（只有本机能访问）。要让其他机器访问，用 `0.0.0.0:8788`。 | `--http-bind 0.0.0.0:8788` |
-| **owner-setup-bind** | **一次性设置页面**的监听地址。你只用它一次，用来设置所有者密码。它是明文 HTTP，所以必须留在 `127.0.0.1`（只有本机）；网关会拒绝其他地址。在笔记本上可以通过 SSH 隧道访问。所有者创建后它就永久关闭（HTTP 410）。 | `--owner-setup-bind 127.0.0.1:8790` |
-| **监听地址 `127.0.0.1` 与 `0.0.0.0`** | `127.0.0.1`（回环地址）表示只有同一台电脑上的程序能连接；`0.0.0.0` 表示所有网卡，只要防火墙放行，互联网上就能连接。 | |
-| **数据目录** | 网关存放数据库、签名密钥和审计日志的文件夹。要备份，不要手动修改。 | `--data-dir /var/lib/fintether/gateway-data` |
-| **反向代理** | 放在另一台服务器前面的服务器，例如 nginx、Caddy 或 Cloudflare 的橙色云代理。**FinTether 网关不能放在 HTTP 反向代理后面**：它必须自己持有 TLS 证书，并会拒绝经过代理的请求（`forwarded_header_forbidden`）。 | |
-| **SSH 隧道** | 在笔记本上打开一个只监听服务器本机 `127.0.0.1` 的页面的方法。 | `ssh -L 127.0.0.1:8790:127.0.0.1:8790 you@gw.example.com` |
+| **来源**（Origin，网关来源） | 你网关的精确地址：`https://主机:端口`，后面不带任何内容。设备和智能体都必须使用这个完全相同的字符串。主机或端口不同就会被拒绝。 | `--owner-origin https://gw.example.com:8788` |
+| **标准模式**（Standard mode） | 本指南中运行网关的方式。传入 `--owner-origin` 即开启。 | `fintether-gateway --owner-origin …` |
+| **设置密码** | 你在网关本机设置页上选定一次的密码。它让网关进程开始提供服务。它不用于授权设备、智能体或命令。 | `http://127.0.0.1:8790/setup` |
+| **TLS 证书** | 证明网关身份并加密连接的两个文件：证书（公开，通常叫 `fullchain.pem`）和私钥（保密，通常叫 `privkey.pem`）。 | `--tls-cert fullchain.pem --tls-key privkey.pem` |
+| **证书颁发机构（CA）** | 签发证书的一方。Let's Encrypt 这样的公共 CA 到处都被信任。私有或自签名 CA 是你自己创建的，这时每台设备和每个智能体都必须拿到它的 `ca.pem`。 | [TLS 选项](gateway-setup.zh-Hans.md) |
+| **http-bind** | 网关 HTTPS 监听的地址和端口（名字是历史原因）。默认 `127.0.0.1:8788`（只有本机）。用 `0.0.0.0:8788` 让其他机器能访问。 | `--http-bind 0.0.0.0:8788` |
+| **owner-setup-bind** | 一次性设置页面的监听地址。它是明文 HTTP，所以留在 `127.0.0.1`。从其他电脑访问时用 SSH 隧道。设置完成后永久关闭（HTTP 410）。 | `--owner-setup-bind 127.0.0.1:8790` |
+| **数据目录** | 网关存放数据库和签名密钥的地方。要备份，不要修改。 | `--data-dir /var/lib/fintether/gateway-data` |
+| **反向代理** | 放在服务器前面的 nginx、Caddy 或 Cloudflare 的橙色云代理。网关不能放在反向代理后面：它自己持有证书，并拒绝经过代理的请求（`forwarded_header_forbidden`）。 | |
+| **旧版令牌模式**（legacy token mode） | 一个旧的开发者模式，忘了传 `--owner-origin` 时就会进入，并要求设置 `FINTETHER_ADMIN_TOKEN`。绝不要使用。 | |
 
 ## 设备相关的词
 
 | 术语 | 大白话 | 在哪里 |
 |---|---|---|
-| **配对**（Pairing） | 把设备与网关关联起来的一次性步骤。你在所有者页面生成一个**配对码**（15 分钟内有效，只能用一次），在 `fintetherd pair` 中输入。设备随后显示它将归属的所有者账号，并请你确认。 | [配对与审批](pairing-and-approvals.zh-Hans.md) |
-| **固定**（Pinning） | 配对时设备会保存网关的公钥。之后每次连接都会检查网关是否仍持有该密钥，仿冒的服务器无法接管设备。 | `pairing.json` |
-| **读取根目录 / 写入根目录** | 智能体唯一可以读取或写入的文件夹。之外的一切都会被拒绝，包括 `..` 和符号链接之类的绕行。 | `--read-root`、`--write-root` |
-| **策略文件** | 设备上的一个小 JSON 文件，为每类操作（读取、写入、破坏性操作）规定 `allow`（允许）、`prompt`（询问你）或 `deny`（拒绝）。必须是私有文件（权限 `0600`）。 | `--policy-file policy.json` |
-| **声明的工具** | 你选择额外提供的命令（例如一个脚本），写在 `tools.toml` 里。电脑上其他任何东西都不能被调用。 | `<数据目录>/tools.toml` |
-| **执行后端** | 工具在设备上实际如何运行。`builtin`（默认）在你选定的文件夹内直接运行；`finsafe` 在 FinShield 的沙箱中运行。 | `--execution-backend finsafe` |
-| **FinShield / FinSafe** | FinShield 是免费的 AI 工具桌面安全护卫；`finsafe` 是它的命令行程序名。 | [使用 FinShield](finshield.zh-Hans.md) |
+| **绑定**（Bind） | 在 `fintetherd install` 时把设备与一个智能体关联起来。你输入一个一次性代码，并在设备的终端上确认智能体。 | 数据目录中的 `pairing.json` |
+| **登录码** | 智能体登录页面上显示的一次性代码（`XXXX-XXXX-XXXX-XXXX`，10 分钟）。第一台设备时输入 `install`，之后的登录时输入 `approve-signin`。 | `/oauth/authorize` 页面 |
+| **绑定码** | 已登录的智能体为添加另一台电脑而签发的一次性代码。格式和有效期相同。 | `POST /v1/device-binding-codes` |
+| **`access.toml`** | 设备上的允许清单。每条 `[[allow]]` 是一个工具。已列出的条目被调用时就会运行；其他一切都在设备上被拒绝。权限 `0600`。 | `<数据目录>/access.toml` |
+| **工作区条目** | 带 `shell = true` 的条目：智能体提供命令行，命令从你指定的某个文件夹开始运行。 | `in = ["~/code/app"]` |
+| **命名命令** | 只有一条精确 argv 的条目，可以带由智能体填写的 `{占位符}`。 | `run = ["make", "build"]` |
+| **`in`** | 条目的起始目录。它不是隔离墙：命令可以访问你的用户账户能访问的任何内容。 | |
+| **FinShield** | 另一个产品，用操作系统级沙箱限制命令在电脑上能做什么。可选，强烈推荐。 | [FinShield](finshield.zh-Hans.md) |
 
 ## 智能体相关的词
 
 | 术语 | 大白话 |
 |---|---|
-| **OAuth** | 标准的“用…登录”流程。智能体打开你网关上的一个页面，你以所有者身份登录并选择允许什么，智能体随后拿到一个令牌。你永远不需要把密码交给智能体。 |
-| **OAuth 客户端 / client ID** | 网关用来识别某个智能体的名字。每个智能体登记一次。client ID 的形式像一个网址（例如 `https://cursor.local/client.json`）；你自己登记时，它不必是真实存在的网站。 |
-| **重定向地址（回调）** | 你批准后浏览器返回的地址，通常是智能体在本机开启的一个小监听，例如 `http://localhost:8787/callback`。必须与登记的一致。 |
+| **OAuth 2.1** | 标准的“用…登录”流程。智能体打开你网关上的一个页面，在设备批准这次登录后拿到令牌。 |
+| **Client ID** | 网关用来识别某个智能体的名字，`agent_…`。智能体通过 `POST /oauth/register` 获得它。只有 client ID 拿不到令牌。 |
+| **重定向地址（回调）** | 登录后浏览器返回的地址，通常是智能体在本机开启的一个小监听，例如 `http://localhost:8787/callback`。必须与登记的某一个完全一致。 |
 | **PKCE** | 一项额外检查，把登录过程与发起它的智能体绑定。智能体会自动处理。 |
-| **权限范围 / 授权**（scope / grant） | 智能体可以做什么。在授权页面上你填写确切的工具名，例如 `fs_read` 或 `fs_read fs_write`。这次批准就是一个**授权**，可以在 `/owner/grants` 撤销。 |
-| **访问令牌 / 刷新令牌** | 智能体的临时钥匙。访问令牌有效 1 小时，智能体会自动刷新。**7 天**后智能体必须重新登录。 |
-| **审批**（Approval） | 每次写入（以及策略中标为 `prompt` 的操作）都会暂停，直到你在智能体给出的链接上点击**批准**。你需要在最近 15 分钟内输入过密码。 |
-| **审计日志** | 磁盘上只追加、哈希链式的记录。网关和设备各保存一份。 |
+| **访问令牌 / 刷新令牌** | 智能体的临时钥匙。访问令牌有效 1 小时；刷新令牌每次使用都会轮换。 |
+| **`list_devices`** | 登记到该智能体的每一台设备，包括离线的，带 `online` / `offline` 状态。 |
+| **`call_device_tool`** | 在一台设备上运行一条 `access.toml` 条目。输出以流的形式返回；退出码（或超时）在最后给出。 |

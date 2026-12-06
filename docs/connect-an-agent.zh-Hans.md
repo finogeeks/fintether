@@ -2,77 +2,89 @@
 
 # 接入智能体
 
-任何能通过 **HTTPS + OAuth 使用远程 MCP 服务器**的 AI 智能体，都可以通过 FinTether 工作。智能体可以在云端，也可以在任何一台电脑上；它只需要能访问你网关的地址。
+任何能通过 **HTTPS + OAuth 2.1 使用远程 MCP 服务器**的 AI 智能体，都可以通过 FinTether 工作。智能体可以在云端，也可以在任何一台电脑上；它只需要能访问你网关的地址。
 
-你总是要做三件事：
+你要做三件事：
 
-1. **登记**：在网关上为智能体登记一次（一个脚本，约一分钟）。
-2. **配置**：在智能体中填入网关的 MCP 地址：`https://<你的网关>/mcp`。
-3. **登录**：从智能体发起登录，你在浏览器中批准，并填写它可以使用的工具。
+1. **登记**：在网关上为智能体登记一次。它会得到一个 `client_id`。
+2. **配置**：在智能体中填入 MCP 地址 `https://<你的网关>/mcp` 和这个 `client_id`。
+3. **登录**：从智能体发起登录。登录页面显示一个一次性登录码，你**在设备上**批准它：用 `fintetherd install`（第一台设备），或 `fintetherd approve-signin`（智能体已经有设备时）。
 
-使用 dsh、Codex、Hermes、OpenCode 或 pi？[coding-agents.zh-Hans.md](coding-agents.zh-Hans.md) 提供了已测试的配置和各自需要的参数。
-
-为什么要多一步登记？你的网关只与你介绍给它的智能体对话。FinTether 不允许陌生程序自行注册。
+你从不在网关页面上授予工具。智能体可以运行什么，由每台设备上的 `access.toml` 决定。
 
 ## 第 1 步：登记智能体
 
-你需要本仓库的一份副本（用其中的脚本），以及 `curl`、`python3` 和 `jq`。在任何能访问网关的电脑上运行：
+登记是一个公开的 OAuth 端点（动态客户端登记）。它给智能体一个名字，不给任何访问权限。支持动态登记的智能体会自己完成这一步。否则，在任何能访问网关的电脑上用 `curl` 登记一次：
 
 ```sh
-bash scripts/register-oauth-client.sh \
-  https://gw.example.com:8788 \
-  '<智能体的回调地址>' \
-  '<client ID，写成 https 网址形式>' \
-  '<显示名称>'
+curl -sS -X POST https://gw.example.com:8788/oauth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"client_name":"My agent","redirect_uris":["http://127.0.0.1:53682/callback"]}'
+# add --cacert /path/to/ca.pem for a private CA
 ```
 
-它会要求输入一次所有者密码（不显示，脚本也不保存），完成登记，并打印 `client_id` 和 `redirect_uri`。这个密码就是你在设置页自己选定的那个，见下文。client ID 只是一个网址形式的唯一名字，不需要是真实网站。回调地址必须是智能体实际使用的那个；下面各小节给出了每种智能体的值。
+回复中有一个以 `agent_` 开头的 `client_id`。`redirect_uris`（1 到 4 个）的规则：
 
-使用私有或测试 CA 时，先 `export FINTETHER_TLS_CA_FILE=/path/to/ca.pem`。
+- `https://…`，或回环地址 `http://127.0.0.1:<端口>/…`、`http://[::1]:<端口>/…`、`http://localhost:<端口>/…`。不接受 `myapp://` 这类自定义协议。
+- 智能体登录时发送的 `redirect_uri` 必须与你登记的某一个完全相同，**包括端口**。请登记智能体实际使用的那个回调。
 
-## 所有者密码
+再次登记会创建一个新的 `client_id`。新的 `client_id` 就是一个新的智能体，没有任何设备。
 
-这个密码是你自己创建的。在一次性页面 `http://127.0.0.1:8790/setup` 上设定至少 15 个字符并确认。网关在另一台机器上时，用 SSH 隧道打开该页面。FinTether 不会生成密码，不会发邮件，之后也不会再显示它。提交后该页面关闭（HTTP 410）。
+## 第 2 步：登录
 
-登记脚本要密码时，以及浏览器在 `https://<你的网关>/owner` 要密码时，都填这同一个密码。Cursor 的 MCP 登录如果发现你还没登录，就会打开这个页面。
+智能体把你带到网关的 `/oauth/authorize` 页面，带上 PKCE（`S256`）、`resource=https://<你的网关>/mcp` 和 `scope=fintether.device`。页面显示：
 
-普通设置页不会保存密码文件。只有当你使用了 [standard-quickstart.md](standard-quickstart.md) 里可选的终端步骤时，才会有 `$FT/owner-password.txt`（权限 0600）。去读那个文件。不要把它贴进聊天。
+> Agent **My agent** (`agent_…`) wants to sign in. On the computer you want it to use, run `fintetherd install` and enter this code: **`XXXX-XXXX-XXXX-XXXX`**
 
-先在浏览器打开 `https://<你的网关>/owner` 并登录，再从智能体发起登录。同意页需要这个浏览器会话。如果授权页显示 **Request refused**，先在 `/owner` 登录，然后重新从智能体发起登录。
+登录码只能用一次，10 分钟后过期。让页面保持打开，它会自己继续。
 
-已登录的所有者页面上，**Verify password again**（重新验证密码）要的是这同一个密码。它不是第二个账号，也不会改密码。它把“密码新鲜度”刷新大约 15 分钟。创建配对码和之后的审批需要这段新鲜度。
+| 智能体的情况 | 在设备上 |
+|---|---|
+| 还没有设备 | 运行 `fintetherd install`，输入登录码，选择智能体可以运行的内容，然后确认。这样既绑定了设备，也批准了这次登录（[快速开始](getting-started.zh-Hans.md)） |
+| 已有一台或多台设备 | 在已经绑定该智能体的电脑上运行 `fintetherd approve-signin`，输入登录码，然后确认。新会话可以访问该智能体的所有设备，各自受本机 `access.toml` 约束 |
 
-密码丢了？`--owner-reset` 会设一个新密码，并撤销所有智能体授权。它不能用来查回旧密码。见 [gateway-setup.zh-Hans.md](gateway-setup.zh-Hans.md)。
+确认后，页面带着 `code` 重定向到智能体的回调，智能体用 PKCE verifier 在 `/oauth/token` 兑换。拒绝，或 10 分钟过后，回调会带上 `error=access_denied`。
 
-按这个顺序做：在设置页设定所有者密码，在 `/owner` 登录，配对设备，登记智能体，发起 MCP 登录，然后批准一台设备和你填写的工具，例如 `fs_read`。
+访问令牌有效期 1 小时。刷新令牌每次使用都会轮换。如果智能体丢了刷新令牌，它重新登录，你用 `approve-signin` 批准。
 
 ## 智能体可以调用什么
 
-你的网关提供以下 MCP 工具：
+`tools/list` 公布两个工具：
 
 | 工具 | 用途 |
 |---|---|
-| `list_devices` | 查看该智能体可以使用哪些设备，以及它们是否在线 |
-| `call_device_tool` | 在设备上运行一个工具：`{"device_id": …, "tool": "fs_read", "args": {"path": "hello.txt"}, "intent": "read"}` |
-| `get_task`、`cancel_task` | 跟进正在等待你审批的调用 |
-| 工作区与环境工具 | 在设备上管理工作区（进阶；见 [workspace-execution.md](workspace-execution.md)，英文） |
+| `list_devices` | 登记到这个智能体的每一台设备，包括离线的：`device_id`、`display_name`、`status`（`online` 或 `offline`）、`last_seen_unix_ms`，以及设备上次连接时公布的 `tools` |
+| `call_device_tool` | 在一台设备上运行一条 `access.toml` 条目：`{"device_id": "…", "tool": "<条目名>", "args": {…}}` |
 
-设备工具包括 `fs_read`（intent `read`）、`fs_write`（intent `write`），以及你添加的[声明命令](fintetherd.zh-Hans.md#4-选择设备共享的内容)。声明命令不会逐个列出，所以请把它们的名字和参数告诉智能体，例如写进它的指令里。
+工作区条目接受 `args.command`（用 `/bin/sh -c` 运行），以及可选的 `args.cwd`，必须是该条目的某个文件夹。命名命令接受它在 `args` 中声明的占位符，或 `{}`。
 
-推荐的第一句话：*“用 fintether MCP 工具列出我的设备，然后读取我设备上的 hello.txt。”*
+`call_device_tool` 以流的形式回复（`text/event-stream`）：进程运行期间，stdout 和 stderr 以 `notifications/message` 送达，最后是带 `exit_code` 的结果，或一个 `error_code`。错误码：`unbound`、`offline`、`not_allowed`、`timed_out`、`invalid_args`、`output_limit`、`access_file_invalid`（[含义](standard-contract.zh-Hans.md#mcp)）。
 
-## Cursor 桌面版与 Cursor CLI
+要使用多台设备，智能体按每个 `device_id` 分别调用；没有一次发给多台设备的调用。
 
-已在 Linux 上用 Cursor CLI（2026.11.22）测试。桌面版读取同一个 `mcp.json`；其登录按钮尚未测试。
+推荐的第一句话：*“用 fintether MCP 工具列出我的设备，然后在我的设备上调用 `read_hello`。”*（[第一个任务](first-task.md)（英文））。
 
-1. 登记，使用 Cursor 固定的回调地址：
+## 任何 MCP 客户端的要求
+
+- **通过 HTTPS 的远程 MCP（“Streamable HTTP”），POST。**发送 `Accept: application/json, text/event-stream`。大多数请求得到一个 JSON 响应；`call_device_tool` 得到一个事件流。
+- **OAuth 2.1 授权码 + PKCE（S256）**，作为公共客户端，使用已登记的 `agent_…` client ID。发送 `resource=https://<你的网关>/mcp` 和 `scope=fintether.device`。
+- 按上面的规则精确登记的回调。
+- 发现文档位于 `/.well-known/oauth-protected-resource` 和 `/.well-known/oauth-authorization-server`。
+
+请使用已登记的 `agent_…` client ID。写成 HTTPS 网址的 client ID（客户端元数据文档）不会走到这里所说的设备登录。
+
+**静态 bearer，仅供测试。**不支持 OAuth 的客户端，可以发送 `Authorization: Bearer <access_token>`，令牌是你通过一次完整流程取得的（见[本地试用](standard-quickstart.md#6-finish-the-agents-sign-in-agent-terminal)（英文））。令牌 1 小时后过期。
+
+## Cursor（桌面版与 Cursor CLI）
+
+1. 用 Cursor 的本地回调 `http://localhost:8787/callback` 登记：
 
    ```sh
-   bash scripts/register-oauth-client.sh https://gw.example.com:8788 \
-     'http://localhost:8787/callback' 'https://cursor.local/client.json' 'Cursor'
+   curl -sS -X POST https://gw.example.com:8788/oauth/register -H 'Content-Type: application/json' \
+     -d '{"client_name":"Cursor","redirect_uris":["http://localhost:8787/callback"]}'
    ```
 
-2. 写入 `~/.cursor/mcp.json`（或项目中的 `.cursor/mcp.json`）：
+2. 写入 `~/.cursor/mcp.json`（或项目中的 `.cursor/mcp.json`），填入第 1 步得到的 `client_id`：
 
    ```json
    {
@@ -80,7 +92,7 @@ bash scripts/register-oauth-client.sh \
        "fintether": {
          "url": "https://gw.example.com:8788/mcp",
          "auth": {
-           "CLIENT_ID": "https://cursor.local/client.json",
+           "CLIENT_ID": "agent_…",
            "scopes": ["fintether.device"]
          }
        }
@@ -88,42 +100,28 @@ bash scripts/register-oauth-client.sh \
    }
    ```
 
-3. 登录：CLI 中运行 `agent mcp login fintether`；桌面版在 MCP 设置中使用该服务器的登录控件。如果浏览器要密码，填写设置时选定的所有者密码（见[所有者密码](#所有者密码)）。你应该已经在 `https://<你的网关>/owner` 登录。打开显示的页面，选择一台设备，填写工具（例如 `fs_read`），批准。浏览器应离开同意页并打开 `http://localhost:8787/callback`，Cursor 才能完成登录。如果页面显示 **Request refused**，先在 `/owner` 登录，再重新发起这次登录。如果点击批准后页面仍停在「Authorize this client?」，说明网关已经接受决定，但浏览器拦截了回调；请使用允许该已登记回调的网关构建。不要关闭证书校验。
+3. 登录：CLI 中运行 `agent mcp login fintether`；桌面版在 MCP 设置中使用该服务器的登录控件。浏览器显示登录码后，在设备上批准它（见上面的[第 2 步](#第-2-步登录)）。
 4. 检查：`agent mcp list` 显示 `fintether: ready`。
 
-说明：
-
-- Cursor 在本机 **8787** 端口监听登录回调。如果登录卡住，说明有其他程序占用了该端口。
-- 私有或测试 CA：用 `NODE_EXTRA_CA_CERTS=/path/to/ca.pem` 启动 Cursor。不要关闭证书校验。
+说明：Cursor 在本机 **8787** 端口监听回调；如果登录卡住，说明有其他程序占用了该端口。私有或测试 CA：用 `NODE_EXTRA_CA_CERTS=/path/to/ca.pem` 启动 Cursor。
 
 ## Cursor Cloud Agents（云端智能体）
 
-Cloud Agents 运行在 Cursor 的服务器上，因此你的网关必须能从互联网访问并使用公共证书，并且 Cursor 的云端会持有该智能体的令牌。
+Cloud Agents 运行在 Cursor 的服务器上，因此你的网关必须能从互联网访问，并使用 Cursor 云端信任的证书（公共证书），而且 Cursor 的云端会持有该智能体的令牌。
 
-1. 为 Cloud Agents 登记一个**单独的**客户端（绝不要把这个回调加到桌面版客户端上）：
+1. 用 Cursor 云端的回调登记一个**单独的**客户端：
 
    ```sh
-   bash scripts/register-oauth-client.sh https://gw.example.com:8788 \
-     'https://www.cursor.com/agents/mcp/oauth/callback' \
-     'https://cursor-cloud.local/client.json' 'Cursor Cloud Agents'
+   curl -sS -X POST https://gw.example.com:8788/oauth/register -H 'Content-Type: application/json' \
+     -d '{"client_name":"Cursor Cloud Agents","redirect_uris":["https://www.cursor.com/agents/mcp/oauth/callback"]}'
    ```
 
-2. 使用与上面相同格式的 `mcp.json`，把 `"CLIENT_ID"` 改为 `"https://cursor-cloud.local/client.json"`，然后在 Cursor 网页 / Cloud Agents 的 MCP 设置中登录。
-3. 只授予最少需要的工具，用完后在 `/owner/grants` 撤销授权。退出桌面版登录不会让 Cloud Agents 退出。
-
-*状态：此配置依据 Cursor 文档中 Cloud Agents 的回调地址编写，尚未针对 FinTether 网关进行端到端测试。*
+2. 使用相同格式的 `mcp.json` 并填入这个 `client_id`，然后在 Cursor 网页或 Cloud Agents 的 MCP 设置中登录。
+3. 要让它停止使用某台设备，让它调用 `POST /v1/device-binds/revoke`，或从那台设备的 `access.toml` 中删除条目。
 
 ## Codex CLI
 
-已在 Linux 上用 Codex CLI 0.172.0 测试登录。
-
-1. 登记，使用 Codex 的回环回调地址：
-
-   ```sh
-   bash scripts/register-oauth-client.sh https://gw.example.com:8788 \
-     'http://127.0.0.1/callback' 'https://codex.local/client.json' 'Codex'
-   ```
-
+1. 登记一个端口固定的回环回调，例如 `http://127.0.0.1:53682/callback`。
 2. 写入 `~/.codex/config.toml`：
 
    ```toml
@@ -132,44 +130,30 @@ Cloud Agents 运行在 Cursor 的服务器上，因此你的网关必须能从�
    scopes = ["fintether.device"]
 
    [mcp_servers.fintether.oauth]
-   client_id = "https://codex.local/client.json"
-   callback_url = "http://127.0.0.1/callback"
+   client_id = "agent_…"
+   callback_url = "http://127.0.0.1:53682/callback"
    ```
 
-   请显式设置 `client_id`。不设置时，Codex 会尝试用 ChatGPT 托管的客户端文档来标识自己，而网关目前会拒绝这种登录（HTTP 400）。
+   请显式设置 `client_id`，并让 `callback_url` 与登记的回调完全一致。
 
-3. 登录：`codex mcp login fintether`。打开打印出的链接，选择设备，填写工具，批准。看到 `Successfully logged in` 即成功。
+3. 登录：`codex mcp login fintether`，打开打印出的链接，在设备上批准登录码。
 4. 检查：`codex mcp list` 显示 `fintether … enabled  OAuth`。
 
 私有或测试 CA：运行 Codex 时把 `SSL_CERT_FILE` 指向一个包含系统 CA 证书包和你的 CA 的文件。
 
-*状态：登录和令牌交换已用 0.172.0 测试。工具调用（`list_devices`、`fs_read`）已用 Codex CLI 0.174.0 和静态 bearer 令牌完成端到端测试，该次运行需要 [coding-agents.zh-Hans.md](coding-agents.zh-Hans.md#codex-cli) 中的设置。*
-
-## 其他任何 MCP 客户端
-
-你的智能体需要支持：
-
-- **通过 HTTPS 的远程 MCP（“Streamable HTTP”），仅 POST。**网关对每个 JSON-RPC 请求回复一个 JSON 响应。不提供服务器推送事件流（`GET /mcp` 返回 503），也不接受批量请求。
-- **MCP 协议版本** `2025-06-18`、`2025-03-26` 或 `2024-11-05`。
-- **OAuth 2.1 授权码 + PKCE（S256）**，作为公共客户端，使用**预先登记的 client ID**（FinTether 不支持动态客户端注册）。必须发送 `resource=https://<你的网关>/mcp` 和 `scope=fintether.device`。
-- 回调地址为 `https://…`（精确匹配），或回环地址 `http://127.0.0.1:<任意端口>/…`、`http://[::1]:…`、`http://localhost:…`。不接受 `myapp://` 这类自定义协议。
-
-发现文档位于 `/.well-known/oauth-protected-resource` 和 `/.well-known/oauth-authorization-server`。
-
-**不支持 OAuth 的客户端**可以发送你通过其他方式取得的令牌：`Authorization: Bearer <access_token>`。访问令牌 1 小时后过期，因此仅适合测试。
-
-**用 curl 脚本测试：**[standard-quickstart.md § 10](standard-quickstart.md)（英文）列出了每个请求（登记、授权、换取令牌、`initialize`、`list_devices`、`fs_read`、经批准的 `fs_write`）。`scripts/standard-quickstart-helpers.sh` 对它们做了封装。
-
-*Claude Desktop、Claude Code 及其他客户端尚未测试。如果你的客户端可以用（或不能用），欢迎提交 issue。*
+*状态：上面 Cursor、Cursor Cloud Agents 和 Codex 的步骤依据各客户端文档中的 OAuth 设置编写，尚未在当前 `main` 上针对设备批准的登录做端到端测试。逐个请求的流程已在[本地试用](standard-quickstart.md)（英文）中测试。*更多智能体：[coding-agents.zh-Hans.md](coding-agents.zh-Hans.md)。
 
 ## 故障排查
 
 | 现象 | 原因 | 解决 |
 |---|---|---|
-| 登录页面被拒绝 | 没有以所有者身份登录，或会话已过期 | 在 `/owner` 登录，然后重新从智能体发起登录 |
-| 重定向 / 回调被拒绝 | 回调未登记，或使用了自定义协议 | 登记确切的回调地址；使用 https 或回环地址 |
-| Codex 登录返回 HTTP 400 | `config.toml` 中没有显式的 `client_id` | 加上上面的 `[mcp_servers.fintether.oauth]` 配置块 |
-| `grant_denied` | 智能体调用了你没有授予的工具 | 重新登录并加上该工具，或保持拒绝 |
-| `unsupported_protocol_version` | 客户端使用了不支持的 MCP 版本，或发送了不支持的 `MCP-Protocol-Version` 请求头（Hermes 发送 `2025-11-25`） | 更新客户端，或把请求头设为 `2025-06-18`（见 [Hermes](coding-agents.zh-Hans.md#hermes-agent)） |
-| `device_offline` | `fintetherd connect` 没在运行 | 在设备上启动它 |
-| 一周后智能体要求重新登录 | 刷新令牌 7 天后失效 | 重新登录 |
+| 每个请求都显示 **Request refused** | 网关的一次性设置还没完成 | 在网关机器上完成设置（[部署网关 § 5](gateway-setup.zh-Hans.md#5-一次性设置密码)） |
+| 登记时返回 `invalid_redirect_uri` | 自定义协议、非回环的 `http`，或回调超过 4 个 | 使用 `https://` 或回环回调 |
+| `/oauth/authorize` 返回 `400` | 发送的回调不是你登记的那个（包括端口） | 登记这个确切的回调，或修正客户端的回调设置 |
+| 登录页面一直不继续 | 还没有人在设备上批准 | 把登录码输入 `fintetherd install` 或 `fintetherd approve-signin` |
+| `install` 提示智能体已经在用另一台设备 | 智能体已经有设备 | 在那台设备上运行 `fintetherd approve-signin`，或向智能体要一个绑定码来添加这台 |
+| 回调带有 `error=access_denied` | 你拒绝了，或登录码过期 | 重新发起登录 |
+| `/oauth/authorize` 返回 `429` | 同一个智能体打开的登录页面超过 32 个 | 关掉旧页面，等它们过期 |
+| `unbound` | 那台设备没有绑定到这个智能体 | 用绑定码绑定它 |
+| `offline` | 那台设备上没有运行 `fintetherd connect` | 启动它 |
+| `not_allowed` | 名字不在那台设备的 `access.toml` 里 | 在设备上添加该条目 |
