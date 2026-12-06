@@ -181,7 +181,7 @@ It shows the agent and how many devices it can reach, and asks `Approve this sig
 | `fintetherd connect [--data-dir PATH]` | Connect to the gateway and stay connected |
 | `fintetherd approve-signin [--data-dir PATH]` | Approve a new sign-in for the agent this device is bound to |
 
-The only option these three commands take is `--data-dir`. Ignore other options shown by `fintetherd --help` or `fintetherd connect --help`; they belong to an older developer mode and are not part of this setup.
+The only option these three commands take is `--data-dir`. Other options on `fintetherd --help` belong to an older developer mode and are not part of this setup.
 
 ## Troubleshooting
 

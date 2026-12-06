@@ -47,7 +47,7 @@ The gateway needs an HTTPS certificate and a private data folder. Choose one:
 - **A Linux machine or server:** [Set up the gateway](gateway-setup.md).
 - **A Mac:** [run the gateway in Docker](gateway-setup.md#run-the-gateway-in-docker-mac).
 
-On first start, open the gateway's setup page **on the gateway machine** (`http://127.0.0.1:8790/setup`, or through an SSH tunnel) and choose a setup password of at least 15 characters. Until you do, the gateway answers every request with **Request refused** (`owner_not_provisioned` in its log). The password only lets the gateway start serving. It is not where you grant devices, agents, or commands. After setup, the page offers an owner sign-in link; nothing in this guide needs it.
+On first start, open the gateway's setup page **on the gateway machine** (`http://127.0.0.1:8790/setup`, or through an SSH tunnel) and choose a setup password of at least 15 characters. Until you do, the gateway answers every request with **Request refused** (`owner_not_provisioned` in its log). The password only lets the gateway start serving. It is not where you grant devices, agents, or commands. After setup, bind devices on each machine with `fintetherd install`; nothing in this guide uses owner web sign-in.
 
 ## 3. Sign the agent in
 

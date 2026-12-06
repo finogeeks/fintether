@@ -47,7 +47,7 @@ cargo build --release --locked -p fintether-server -p fintetherd -p fintether-cl
 - **Linux 机器或服务器：**[部署网关](gateway-setup.zh-Hans.md)。
 - **Mac：**[在 Docker 中运行网关](gateway-setup.zh-Hans.md#在-docker-中运行网关mac)。
 
-首次启动时，**在网关机器上**打开网关的设置页面（`http://127.0.0.1:8790/setup`，或通过 SSH 隧道），设定一个至少 15 个字符的设置密码。在完成之前，网关对每个请求都回复 **Request refused**（日志中为 `owner_not_provisioned`）。这个密码只是让网关开始提供服务，不是用来授予设备、智能体或命令的地方。设置完成后，页面会提供一个所有者登录链接；本指南中的任何步骤都不需要它。
+首次启动时，**在网关机器上**打开网关的设置页面（`http://127.0.0.1:8790/setup`，或通过 SSH 隧道），设定一个至少 15 个字符的设置密码。在完成之前，网关对每个请求都回复 **Request refused**（日志中为 `owner_not_provisioned`）。这个密码只是让网关开始提供服务，不是用来授予设备、智能体或命令的地方。设置完成后，在每台机器上用 `fintetherd install` 绑定设备；本指南中的任何步骤都不使用所有者网页登录。
 
 ## 3. 让智能体登录
 

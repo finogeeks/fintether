@@ -181,7 +181,7 @@ fintetherd approve-signin --data-dir ~/.fintether
 | `fintetherd connect [--data-dir PATH]` | 连接网关并保持连接 |
 | `fintetherd approve-signin [--data-dir PATH]` | 为这台设备绑定的智能体批准一次新的登录 |
 
-这三条命令只接受 `--data-dir` 一个选项。请忽略 `fintetherd --help` 或 `fintetherd connect --help` 显示的其他选项；它们属于较早的开发者模式，不是这套设置的一部分。
+这三条命令只接受 `--data-dir` 一个选项。`fintetherd --help` 上显示的其他选项属于较早的开发者模式，不是这套设置的一部分。
 
 ## 故障排查
 

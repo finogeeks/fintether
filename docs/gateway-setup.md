@@ -190,7 +190,7 @@ ssh -L 127.0.0.1:8790:127.0.0.1:8790 you@gw.example.com
 
 Open **http://127.0.0.1:8790/setup** and choose a password of at least 15 characters. The page then closes for good (HTTP 410).
 
-This password only lets the gateway process start serving. It is not how you grant devices, agents or commands, and nothing in the setup uses it again. After setup, the page offers an owner sign-in link; you do not need it. Devices and agents are bound on each device with `fintetherd install` ([Getting started](getting-started.md#4-install-fintetherd-on-the-device)).
+This password only lets the gateway process start serving. It is not how you grant devices, agents or commands, and nothing in the setup uses it again. After setup, bind devices on each machine with `fintetherd install` ([Getting started](getting-started.md#4-install-fintetherd-on-the-device)); you do not need owner web sign-in for Standard setup.
 
 ## 6. Keep the certificate valid
 
