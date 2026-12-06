@@ -51,7 +51,7 @@ cargo build --release --locked -p fintether-server -p fintetherd -p fintether-cl
 
 ## 3. 让智能体登录
 
-把智能体指向 `https://<你的网关>/mcp`（[接入智能体](connect-an-agent.zh-Hans.md)）。智能体会向网关注册自己（`POST /oauth/register`），并在浏览器中打开登录页面（`/oauth/authorize`）。
+把智能体指向 `https://<你的网关>/mcp`（[接入智能体](connect-an-agent.zh-Hans.md)）。优先使用公网 HTTPS 客户端元数据文档（Client ID Metadata Document）的 URL 作为 `client_id`；否则用 `POST /oauth/register` 登记。然后在浏览器中打开登录页面（`/oauth/authorize`）。
 
 该页面显示智能体的名称和一个登录码，例如 `0JR2-VPCY-81P2-GZFD`。登录码只能使用一次，10 分钟后过期。页面会等待；请保持打开。它不是用来授予工具的页面。
 

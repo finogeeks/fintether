@@ -6,15 +6,27 @@ Any AI agent that can use a **remote MCP server over HTTPS with OAuth 2.1** can 
 
 You do three things:
 
-1. **Register** the agent with your gateway once. This gives it a `client_id`.
+1. **Give the agent a client ID.** Preferably a public HTTPS metadata URL. Otherwise, register once with your gateway (`POST /oauth/register`).
 2. **Configure** the agent with the MCP address `https://<your-gateway>/mcp` and that `client_id`.
 3. **Sign in** from the agent. The sign-in page shows a one-time code, and you approve it **on a device** with `fintetherd install` (first device) or `fintetherd approve-signin` (an agent that already has devices).
 
 You never grant tools on a gateway page. What the agent may run is the `access.toml` on each device.
 
-## Step 1: register the agent
+## Step 1: give the agent a client ID
 
-Registration is a public OAuth endpoint (dynamic client registration). It gives the agent a name; it gives it no access. Agents that support dynamic registration do this by themselves. Otherwise, register once with `curl` from any computer that can reach the gateway:
+**Preferred: a public HTTPS metadata document** (Client ID Metadata Document, CIMD). If the agent can serve a small JSON document at a public `https://` URL, use that URL as `client_id`. No registration call is needed. The URL must use port 443 and a path (not just `/`), and it must not redirect. The gateway refuses private, loopback and link-local addresses, so the document has to be on a public host. Its `client_id` must equal its own URL exactly, and its `redirect_uris` must list the callback the agent uses:
+
+```json
+{
+  "client_id": "https://agent.example.com/fintether/client.json",
+  "client_name": "My agent",
+  "redirect_uris": ["http://127.0.0.1:53682/callback"]
+}
+```
+
+The gateway fetches the document when the sign-in starts. Serving it proves only that someone controls that URL, so the sign-in page labels the client **unverified, self-asserted metadata**. The sign-in still needs your approval on a device ([Step 2](#step-2-sign-in)).
+
+**Fallback: register with `POST /oauth/register`.** Use this when the agent cannot present a public HTTPS metadata URL the gateway may fetch. Examples are an agent on the same server as the gateway, a headless agent, or an agent whose metadata would be a private or loopback address. Agents that support dynamic registration do this by themselves. Otherwise, register once with `curl` from any computer that can reach the gateway:
 
 ```sh
 curl -sS -X POST https://gw.example.com:8788/oauth/register \
@@ -23,7 +35,7 @@ curl -sS -X POST https://gw.example.com:8788/oauth/register \
 # add --cacert /path/to/ca.pem for a private CA
 ```
 
-The reply contains a `client_id` that starts with `agent_`. Rules for `redirect_uris` (1 to 4 of them):
+The reply contains a `client_id` that starts with `agent_`. Rules for `redirect_uris` (1 to 4 of them, and the same rules apply to a metadata document):
 
 - `https://…`, or a loopback address `http://127.0.0.1:<port>/…`, `http://[::1]:<port>/…`, or `http://localhost:<port>/…`. Custom schemes such as `myapp://` are refused.
 - The `redirect_uri` the agent sends at sign-in must equal one you registered, **including the port**. Register the exact callback your agent uses.
@@ -37,6 +49,8 @@ The agent sends you to the gateway's `/oauth/authorize` page with PKCE (`S256`),
 > Agent **My agent** (`agent_…`) wants to sign in. On the computer you want it to use, run `fintetherd install` and enter this code: **`XXXX-XXXX-XXXX-XXXX`**
 
 The code works once and expires in 10 minutes. Leave the page open; it continues by itself.
+
+The page also says how the gateway knows the client. A metadata URL is labelled **unverified, self-asserted metadata** and shows its host. An `agent_…` ID is labelled **self-registered** and shows its ID and redirect URI. The client name shown on the page is not a trust signal.
 
 | The agent has… | On the device |
 |---|---|
@@ -67,17 +81,17 @@ A good first prompt: *"Using the fintether MCP tools, list my devices, then call
 ## Requirements for any MCP client
 
 - **Remote MCP over HTTPS ("Streamable HTTP"), POST.** Send `Accept: application/json, text/event-stream`. Most requests get one JSON response; `call_device_tool` gets an event stream.
-- **OAuth 2.1 authorization code with PKCE (S256)** as a public client with a registered `agent_…` client ID. Send `resource=https://<your-gateway>/mcp` and `scope=fintether.device`.
-- A callback registered exactly as above.
+- **OAuth 2.1 authorization code with PKCE (S256)** as a public client, with the client ID from Step 1. Send `resource=https://<your-gateway>/mcp` and `scope=fintether.device`.
+- A callback registered exactly as above, or listed in the metadata document's `redirect_uris`.
 - Discovery documents are at `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`.
 
-Use a registered `agent_…` client ID. A client ID written as an HTTPS URL (a client metadata document) does not lead to the device sign-in described here.
+A public HTTPS metadata URL and an `agent_…` ID both go through the same device sign-in in Step 2. Neither gets a token by itself.
 
 **Static bearer, for testing.** A client that cannot do OAuth can send `Authorization: Bearer <access_token>` with a token you obtained through the flow once (see the [Local trial](standard-quickstart.md#6-finish-the-agents-sign-in-agent-terminal)). Tokens expire after 1 hour.
 
 ## Cursor (desktop and Cursor CLI)
 
-1. Register with Cursor's local callback, `http://localhost:8787/callback`:
+1. Register with Cursor's local callback, `http://localhost:8787/callback` (the Step 1 fallback; a metadata URL that lists this callback also works as `client_id`):
 
    ```sh
    curl -sS -X POST https://gw.example.com:8788/oauth/register -H 'Content-Type: application/json' \
@@ -109,7 +123,7 @@ Notes: Cursor listens on local port **8787** for the callback; if sign-in hangs,
 
 Cloud Agents run on Cursor's servers, so your gateway must be reachable from the internet with a certificate Cursor's cloud trusts (a public certificate), and Cursor's cloud holds the agent's token.
 
-1. Register a **separate** client with Cursor's cloud callback:
+1. Register a **separate** client with Cursor's cloud callback (the Step 1 fallback; a separate metadata URL that lists this callback also works):
 
    ```sh
    curl -sS -X POST https://gw.example.com:8788/oauth/register -H 'Content-Type: application/json' \
@@ -121,7 +135,7 @@ Cloud Agents run on Cursor's servers, so your gateway must be reachable from the
 
 ## Codex CLI
 
-1. Register a loopback callback with a fixed port, for example `http://127.0.0.1:53682/callback`.
+1. Register a loopback callback with a fixed port, for example `http://127.0.0.1:53682/callback` (the Step 1 fallback; a metadata URL that lists this callback also works as `client_id`).
 2. Add to `~/.codex/config.toml`:
 
    ```toml
@@ -149,6 +163,8 @@ Private or test CA: run Codex with `SSL_CERT_FILE` pointing to a file that conta
 |---|---|---|
 | Every request says **Request refused** | The gateway's one-time setup is not done | Do the setup on the gateway machine ([gateway-setup § 5](gateway-setup.md#5-one-time-setup-password)) |
 | `invalid_redirect_uri` at registration | Custom scheme, non-loopback `http`, or more than 4 callbacks | Use `https://` or a loopback callback |
+| `Authorization refused` page for a metadata URL | The document is not public HTTPS on port 443, redirects, is not valid for this client, or its `client_id` is not its own URL | Serve a valid document from a public host, or use the `POST /oauth/register` fallback |
+| `temporarily unavailable` page for a metadata URL | The gateway could not fetch the document in time | Check that the URL is reachable from the gateway, then try again |
 | `400` from `/oauth/authorize` | The callback sent is not one you registered (port included) | Register that exact callback, or fix the client's callback setting |
 | The sign-in page never continues | Nobody approved it on a device yet | Type the code into `fintetherd install` or `fintetherd approve-signin` |
 | `install` says the agent already uses another device | The agent already has a device | Run `fintetherd approve-signin` on that device, or ask the agent for a binding code to add this one |

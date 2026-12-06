@@ -46,6 +46,8 @@ This password only lets the gateway process start serving. Nothing in this trial
 
 ## 4. Register the agent and open its sign-in page (agent terminal)
 
+This trial uses the registration fallback (`POST /oauth/register`), because the agent runs on the gateway's own machine and its callback is a loopback address. An agent that can serve a public HTTPS metadata document uses that URL as `client_id` instead ([Connect an agent](connect-an-agent.md)).
+
 ```sh
 export FT="$HOME/fintether-trial"; export O=https://localhost:8788; export CA="$FT/tls/ca.pem"
 REDIR=http://127.0.0.1:9/callback
