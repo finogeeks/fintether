@@ -14,6 +14,10 @@ The image contains **`fintether-gateway`** and **`fintether-cli`** only. It does
 
 Standalone gateway tarballs built on Actions include **`fintether-gateway` and `fintether-cli`**, linked with **musl** for portability; see [docs/releasing.md](../../docs/releasing.md).
 
+## Image labels
+
+The image carries `io.modelcontextprotocol.server.name="io.github.finogeeks/fintether"`. The Official MCP Registry reads this label to confirm that an OCI package belongs to the listing of that name. It has no effect at runtime. See [Official MCP Registry listing](../../docs/releasing.md#official-mcp-registry-listing).
+
 ## Binds and published ports
 
 The image sets `FINTETHER_GATEWAY_IN_CONTAINER=1`. In **Standard owner mode**, the process listens on `0.0.0.0:8788` (owner HTTPS) and `0.0.0.0:8790` (one-time setup HTTP) inside the container network namespace so host port maps can reach it—same pattern as legacy listeners on 8787–8789. **Security is on the host publish address:** map ports only to loopback on the Docker host (Mac or Linux).
