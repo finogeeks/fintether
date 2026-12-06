@@ -6,27 +6,30 @@ The device is the allow-list. The gateway authenticates the agent and relays cal
 
 ## Agent identity
 
-- An agent is an OAuth 2.1 public client of the gateway (MCP authorization).
-- The agent registers with `POST /oauth/register` (dynamic client registration). The gateway returns a stable `client_id` that starts with `agent_`.
-- The agent then uses the authorization-code grant with PKCE `S256`. The resource is `{gateway-origin}/mcp`. The scope is `fintether.device`.
+- An agent is an OAuth 2.1 public client of the gateway (MCP authorization), with PKCE `S256`. The resource is `{gateway-origin}/mcp`. The scope is `fintether.device`.
+- **Preferred: Client ID Metadata Documents (CIMD).** If the agent can serve a stable public HTTPS metadata document, it uses that document's URL as `client_id`. The gateway fetches the document at authorize time (or from the short-lived HTTP cache), requires an exact `client_id` string match to the URL, and requires the requested `redirect_uri` to be listed in the document. CIMD proves only that someone can serve that JSON at that URL. The sign-in page and the device prompt show the URL (and its host) and must label the client **unverified, self-asserted metadata, not first-party**. A `client_name` in the document must not look verified. Self-asserted `first_party` / `verified` fields are ignored. The fetch must not mint a token.
+- **Fallback: dynamic client registration (DCR).** If the agent cannot present a public HTTPS URL the gateway is allowed to fetch (no public document, or a private / loopback / same-server address), it registers with `POST /oauth/register`. The gateway returns a stable `client_id` that starts with `agent_`. Registration does not mint a token. Sign-in and device prompts must label the client **self-registered**, and must show the `agent_*` id and the registered `redirect_uri`. They must never look verified. A self-registered `client_name` is not a trust signal.
+- Clients that support both SHOULD use CIMD. The gateway advertises both `client_id_metadata_document_supported: true` and `registration_endpoint` so a client that cannot do CIMD can still register.
 - Knowing a `client_id` is not enough to get a token. A device owner approves every sign-in on a device (see [Sign-in approval](#sign-in-approval)).
-- Registration does not ask the device owner to visit the gateway to name tools. A caller with no valid access token is refused (`401` and a `WWW-Authenticate` challenge pointing at the protected-resource metadata).
+- A caller with no valid access token is refused (`401` and a `WWW-Authenticate` challenge pointing at the protected-resource metadata).
 - Access tokens last **1 hour**. Refresh tokens rotate. Reuse of a spent refresh token drops that client's tokens.
 
 ## Sign-in approval
 
-- `GET /oauth/authorize` does not redirect right away. It shows a page with the agent's name, its `client_id`, and a one-time **sign-in code** (same format as a binding code). The page reloads every few seconds and stays on the same code for the same request.
+- `GET /oauth/authorize` for Standard (`resource` = `{gateway-origin}/mcp`) does not require an owner login on the gateway and must not redirect the owner to `/owner`. It does not redirect to the agent right away. It shows a page with the agent's name, its `client_id`, the registration label above, and a one-time **sign-in code** (same format as a binding code). The page reloads every few seconds and stays on the same code for the same request.
+- If `client_id` is a CIMD URL, the gateway validates the document before showing that page. Invalid or mismatched metadata is refused locally with an error page (HTTP 400). A transient fetch failure is HTTP 503. The gateway must not redirect to the claimed `redirect_uri` in those cases. Private, loopback, and link-local metadata URLs are refused (they are not CIMD; the agent should use DCR).
+- If `client_id` is unknown and is not a valid CIMD URL, refuse locally (HTTP 400). Do not ask the owner to sign in at `/owner` to complete a Standard authorize.
 - The code is single-use and lasts **10 minutes**. At most 32 sign-in pages per agent can be open at once; more get `429`.
-- **Agent with no devices yet:** the owner types the sign-in code into `fintetherd install`. The device says the agent is signing in and asks for a yes. A yes binds that device and approves the sign-in.
-- **Agent that already has devices:** `fintetherd install` refuses the code on a new computer (`409`, `agent_has_devices`). The owner runs `fintetherd approve-signin` on a computer already bound to that agent and types the code. The device shows how many devices the agent can reach and asks for a yes: an approved sign-in reaches all of them.
-- After a yes, the page redirects to the agent's `redirect_uri` with `code` and `state`. The agent redeems the code at `POST /oauth/token` with its PKCE verifier. After a no, or when the code expires, the redirect carries `error=access_denied`.
+- **Agent with no devices yet:** the owner types the sign-in code into `fintetherd install`. The device says the agent is signing in, shows the same id / name / label, and asks for a yes. A yes binds that device and approves the sign-in.
+- **Agent that already has devices:** `fintetherd install` refuses the code on a new computer (`409`, `agent_has_devices`). The owner runs `fintetherd approve-signin` on a computer already bound to that agent and types the code. The device shows how many devices the agent can reach, the same id / name / label, and asks for a yes: an approved sign-in reaches all of them.
+- After a yes, the page redirects to the agent's `redirect_uri` with `code`, `state`, and `iss`. The agent redeems the code at `POST /oauth/token` with its PKCE verifier. After a no, or when the code expires, the redirect carries `error=access_denied`.
 - A device bound to a different agent cannot approve the sign-in.
 
 Device endpoints for `approve-signin` (JSON, no bearer token; the device proves itself with its device token):
 
 | Endpoint | Body | Reply |
 |---|---|---|
-| `POST /v1/agent-signins` | `device_token`, `code` | `claim_id`, `agent` (`client_id`, `client_name`), `devices` |
+| `POST /v1/agent-signins` | `device_token`, `code` | `claim_id`, `agent` (`client_id`, `client_name`, `client_kind`, `redirect_uris`), `devices` |
 | `POST /v1/agent-signins/confirm` | `device_token`, `claim_id` | `approved: true` |
 | `POST /v1/agent-signins/cancel` | `device_token`, `claim_id` | `approved: false` |
 

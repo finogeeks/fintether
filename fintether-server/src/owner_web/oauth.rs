@@ -5,11 +5,11 @@ use super::*;
 use crate::pairing_store::{AuthorizeRequest, ClientRegistration, ConsentDecision, TokenRequest};
 use std::collections::HashMap;
 
-const CIMD_HTML_INVALID: &str =
+pub(crate) const CIMD_HTML_INVALID: &str =
     "<h1>Authorization refused</h1><p>This client metadata could not be validated.</p>";
-const CIMD_HTML_UNAVAILABLE: &str = "<h1>Authorization temporarily unavailable</h1><p>Client metadata could not be retrieved. Try again later.</p>";
+pub(crate) const CIMD_HTML_UNAVAILABLE: &str = "<h1>Authorization temporarily unavailable</h1><p>Client metadata could not be retrieved. Try again later.</p>";
 
-fn cimd_error_response(status: u16, body: &'static str) -> Response<String> {
+pub(crate) fn cimd_error_response(status: u16, body: &'static str) -> Response<String> {
     html(status, body)
 }
 
@@ -309,8 +309,10 @@ impl OwnerApp {
                 let query = req.uri().query().unwrap_or("");
                 if query.len() <= BODY_LIMIT {
                     if let Ok((request, broker_grant)) = parse_authorize_query(query) {
-                        if broker_grant.is_none() {
-                            if let Some(redirect) = self.standard_authorize(&request)? {
+                        if broker_grant.is_none()
+                            && cookie_value(&req, OWNER_COOKIE)?.is_none()
+                        {
+                            if let Some(redirect) = self.standard_mcp_authorize(&request).await? {
                                 return Ok(redirect);
                             }
                         }

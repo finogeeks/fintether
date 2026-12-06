@@ -6,16 +6,19 @@
 
 ## AI 代理身份
 
-- AI 代理是閘道器的 OAuth 2.1 公開客戶端（依 MCP 授權）。
-- AI 代理用 `POST /oauth/register` 登記（動態客戶端登記）。閘道器回傳一個穩定的 `client_id`，以 `agent_` 開頭。
-- 然後 AI 代理使用帶 PKCE `S256` 的授權碼。資源是 `{閘道器來源}/mcp`。範圍是 `fintether.device`。
+- AI 代理是閘道器的 OAuth 2.1 公開客戶端（依 MCP 授權），使用 PKCE `S256`。資源是 `{閘道器來源}/mcp`。範圍是 `fintether.device`。
+- **首選：客戶端 ID 中繼資料文件（CIMD）。** 若 AI 代理可提供穩定的公網 HTTPS 中繼資料文件，則以該文件 URL 作為 `client_id`。閘道器在授權時擷取文件（或短期 HTTP 快取），要求 `client_id` 與 URL 完全一致，且 `redirect_uri` 須列於文件中。CIMD 僅證明有人能在該 URL 提供 JSON。登入頁與裝置提示須顯示 URL（及其主機），並標示**未驗證、自述中繼資料、非第一方**。文件中的 `client_name` 不得看起來已驗證；自述的 `first_party` / `verified` 欄位忽略。擷取不得核發權杖。
+- **後備：動態客戶端登記（DCR）。** 若 AI 代理無法提供閘道器可擷取的公網 HTTPS URL（無公網文件或私網／回環／同機位址），則以 `POST /oauth/register` 登記。閘道器回傳以 `agent_` 開頭的穩定 `client_id`。登記不核發權杖。登入與裝置提示須標示**自行登記**，並顯示 `agent_*` id 與登記的 `redirect_uri`；不得看起來已驗證。自行登記的 `client_name` 不是信任信號。
+- 同時支援兩者的客戶端應優先使用 CIMD。閘道器同時公布 `client_id_metadata_document_supported: true` 與 `registration_endpoint`。
 - 只知道 `client_id` 拿不到權杖。每次登入都由裝置主人在裝置上核准（見[登入核准](#登入核准)）。
-- 登記時不要求裝置主人打開閘道器頁面去填寫工具名稱。沒有有效存取權杖的呼叫者會被拒絕（`401`，以及指向受保護資源元資料的 `WWW-Authenticate`）。
+- 沒有有效存取權杖的呼叫者會被拒絕（`401`，以及指向受保護資源元資料的 `WWW-Authenticate`）。
 - 存取權杖有效期 **1 小時**。重新整理權杖會輪換。重複使用已用過的重新整理權杖會丟掉該客戶端的權杖。
 
 ## 登入核准
 
-- `GET /oauth/authorize` 不會立即重新導向。它顯示一個頁面，上面有 AI 代理的名稱、`client_id` 和一次性的**登入碼**（格式與綁定碼相同）。頁面每隔幾秒自動重新整理，同一個請求始終顯示同一個登入碼。
+- Standard 的 `GET /oauth/authorize`（`resource` = `{閘道器來源}/mcp`）不要求閘道器上擁有者登入，亦不得重新導向至 `/owner`。不會立刻重新導向至 AI 代理。頁面顯示 AI 代理名稱、`client_id`、上述登記標籤與一次性的**登入碼**（格式與綁定碼相同）。頁面每隔幾秒自動重新整理，同一請求始終顯示同一登入碼。
+- 若 `client_id` 為 CIMD URL，閘道器須先驗證文件再顯示頁面。無效或不匹配中繼資料在本地拒絕（HTTP 400）。暫時擷取失敗為 HTTP 503。不得重新導向至聲稱的 `redirect_uri`。私網、回環與鏈路本地位址的元資料 URL 拒絕（應改用 DCR）。
+- 若 `client_id` 未知且不是有效 CIMD URL，在本地拒絕（HTTP 400）；不得要求擁有者登入 `/owner` 完成 Standard 授權。
 - 登入碼只能使用一次，**10 分鐘**內有效。每個 AI 代理同時最多開啟 32 個登入頁面，超出回傳 `429`。
 - **還沒有裝置的 AI 代理：**主人把登入碼輸入 `fintetherd install`。裝置會提示該 AI 代理正在登入，並要求確認。確認後，這台裝置完成綁定，登入也隨之獲准。
 - **已經有裝置的 AI 代理：**在新電腦上，`fintetherd install` 會拒絕這個登入碼（`409`，`agent_has_devices`）。主人在已經綁定該 AI 代理的電腦上執行 `fintetherd approve-signin` 並輸入登入碼。裝置會顯示該 AI 代理能存取多少台裝置，並要求確認：獲准的登入可以存取其中每一台。

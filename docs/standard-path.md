@@ -10,7 +10,11 @@ Bring up `fintether-gateway` with HTTPS. Create the operator password once on th
 
 ## 2. Agent
 
-The agent registers, then signs in with OAuth 2.1 and PKCE (`S256`). Resource: `https://<gateway>/mcp`. Scope: `fintether.device`.
+Sign in with OAuth 2.1 and PKCE (`S256`). Resource: `https://<gateway>/mcp`. Scope: `fintether.device`.
+
+**When the agent can publish a public HTTPS metadata document (preferred):** use that document URL as `client_id`. The gateway fetches it during `/oauth/authorize`. No `POST /oauth/register` is required.
+
+**Otherwise (fallback):** register with dynamic client registration:
 
 ```http
 POST /oauth/register
@@ -19,7 +23,7 @@ Content-Type: application/json
 {"client_name":"my-agent","redirect_uris":["http://127.0.0.1:9/callback"],"token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token"],"response_types":["code"]}
 ```
 
-Discover the endpoints from `GET /.well-known/oauth-authorization-server`. A request with no valid access token is refused.
+Discover both `client_id_metadata_document_supported` and `registration_endpoint` from `GET /.well-known/oauth-authorization-server`. A request with no valid access token is refused.
 
 Open the authorization URL (`/oauth/authorize` with `client_id`, `redirect_uri`, `resource`, `scope`, `code_challenge`, `code_challenge_method=S256`, `state`) in a browser. The gateway does not hand out a code yet. The page shows a sign-in code like `XXXX-XXXX-XXXX-XXXX` and waits. The device owner approves the sign-in on a device (step 3). The page then continues to your `redirect_uri` with `code`, and you redeem it at `POST /oauth/token` with your PKCE verifier. If the owner says no, or the code expires after 10 minutes, the redirect carries `error=access_denied`.
 

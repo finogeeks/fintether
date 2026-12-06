@@ -15,11 +15,11 @@ use tokio::{
     sync::{oneshot, OwnedSemaphorePermit},
 };
 #[derive(Clone)]
-struct Reply {
+pub(super) struct Reply {
     status: u16,
     headers: Vec<(String, String)>,
-    body: Vec<u8>,
-    delay: bool,
+    pub(super) body: Vec<u8>,
+    pub(super) delay: bool,
     chunked: bool,
 }
 fn document(id: &str) -> Vec<u8> {
@@ -62,7 +62,7 @@ impl CimdNetwork for Net {
 pub(super) struct Fixture {
     net: Arc<Net>,
     tls: Arc<rustls::ClientConfig>,
-    reply: Arc<Mutex<Reply>>,
+    pub(super) reply: Arc<Mutex<Reply>>,
     requests: Arc<Mutex<Vec<String>>>,
     stop: oneshot::Sender<()>,
     task: tokio::task::JoinHandle<()>,
@@ -161,9 +161,17 @@ impl Fixture {
             Arc::new(move || base + Duration::from_secs(clock.load(Ordering::SeqCst) as u64)),
         )
     }
-    async fn close(self) {
+    pub(super) async fn close(self) {
         let _ = self.stop.send(());
         self.task.await.unwrap();
+    }
+
+    pub(super) fn set_body(&self, body: Vec<u8>) {
+        self.reply.lock().body = body;
+    }
+
+    pub(super) fn set_delay(&self, delay: bool) {
+        self.reply.lock().delay = delay;
     }
 }
 fn sorted_headers(response: &Response<String>) -> Vec<(String, String)> {

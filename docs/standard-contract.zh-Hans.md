@@ -6,16 +6,19 @@
 
 ## 智能体身份
 
-- 智能体是网关的 OAuth 2.1 公开客户端（按 MCP 授权）。
-- 智能体用 `POST /oauth/register` 登记（动态客户端登记）。网关返回一个稳定的 `client_id`，以 `agent_` 开头。
-- 然后智能体使用带 PKCE `S256` 的授权码。资源是 `{网关来源}/mcp`。范围是 `fintether.device`。
+- 智能体是网关的 OAuth 2.1 公开客户端（按 MCP 授权），使用 PKCE `S256`。资源是 `{网关来源}/mcp`。范围是 `fintether.device`。
+- **首选：客户端 ID 元数据文档（CIMD）。** 若智能体可提供稳定的公网 HTTPS 元数据文档，则以该文档 URL 作为 `client_id`。网关在授权时拉取文档（或短期 HTTP 缓存），要求 `client_id` 与 URL 完全一致，且 `redirect_uri` 须在文档中列出。CIMD 仅证明有人能在该 URL 提供 JSON。登录页与设备提示须显示 URL（及其主机），并标注**未验证、自述元数据、非第一方**。文档中的 `client_name` 不得显得已验证；自述的 `first_party` / `verified` 字段忽略。拉取不得签发令牌。
+- **回退：动态客户端登记（DCR）。** 若智能体无法提供网关可拉取的公网 HTTPS URL（无私网文档或私网/回环/同机地址），则用 `POST /oauth/register` 登记。网关返回以 `agent_` 开头的稳定 `client_id`。登记不签发令牌。登录与设备提示须标注**自行登记**，并显示 `agent_*` id 与登记的 `redirect_uri`；不得显得已验证。自行登记的 `client_name` 不是信任信号。
+- 同时支持两者的客户端应优先使用 CIMD。网关同时公布 `client_id_metadata_document_supported: true` 与 `registration_endpoint`，以便无法使用 CIMD 的客户端仍可登记。
 - 只知道 `client_id` 拿不到令牌。每次登录都由设备主人在设备上批准（见[登录批准](#登录批准)）。
-- 登记时不要求设备主人打开网关页面去填写工具名。没有有效访问令牌的调用者会被拒绝（`401`，以及指向受保护资源元数据的 `WWW-Authenticate`）。
+- 无有效访问令牌的调用者会被拒绝（`401`，以及指向受保护资源元数据的 `WWW-Authenticate`）。
 - 访问令牌有效期 **1 小时**。刷新令牌会轮换。重复使用已用过的刷新令牌会丢掉该客户端的令牌。
 
 ## 登录批准
 
-- `GET /oauth/authorize` 不会立即重定向。它显示一个页面，上面有智能体的名称、`client_id` 和一次性的**登录码**（格式与绑定码相同）。页面每隔几秒自动刷新，同一个请求始终显示同一个登录码。
+- Standard 的 `GET /oauth/authorize`（`resource` = `{网关来源}/mcp`）不要求网关上所有者登录，也不得重定向到 `/owner`。不会立刻重定向到智能体。页面显示智能体名称、`client_id`、上述登记标签与一次性**登录码**（格式与绑定码相同）。页面每隔几秒自动刷新，同一请求始终显示同一登录码。
+- 若 `client_id` 为 CIMD URL，网关须先验证文档再显示页面。无效或不匹配元数据在本地拒绝（HTTP 400）。暂时拉取失败为 HTTP 503。上述情况不得重定向到声称的 `redirect_uri`。私网、回环与链路本地元数据 URL 拒绝（应改用 DCR）。
+- 若 `client_id` 未知且不是有效 CIMD URL，在本地拒绝（HTTP 400）；不得要求所有者登录 `/owner` 完成 Standard 授权。
 - 登录码只能使用一次，**10 分钟**内有效。每个智能体同时最多打开 32 个登录页面，超出返回 `429`。
 - **还没有设备的智能体：**主人把登录码输入 `fintetherd install`。设备会提示该智能体正在登录，并要求确认。确认后，这台设备完成绑定，登录也随之获批。
 - **已经有设备的智能体：**在新电脑上，`fintetherd install` 会拒绝这个登录码（`409`，`agent_has_devices`）。主人在已经绑定该智能体的电脑上运行 `fintetherd approve-signin` 并输入登录码。设备会显示该智能体能访问多少台设备，并要求确认：获批的登录可以访问其中每一台。

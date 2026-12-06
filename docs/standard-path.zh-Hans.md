@@ -10,7 +10,11 @@ Mac 和 Linux。逐项字段见 [standard-contract.zh-Hans.md](standard-contract
 
 ## 2. 智能体
 
-智能体先登记，再用带 PKCE（`S256`）的 OAuth 2.1 登录。资源：`https://<网关>/mcp`。范围：`fintether.device`。
+用带 PKCE（`S256`）的 OAuth 2.1 登录。资源：`https://<网关>/mcp`。范围：`fintether.device`。
+
+**能发布公网 HTTPS 元数据文档时（首选）：** 以该文档 URL 作为 `client_id`。网关在 `/oauth/authorize` 时拉取，无需 `POST /oauth/register`。
+
+**否则（回退）：** 动态客户端登记：
 
 ```http
 POST /oauth/register
@@ -19,7 +23,7 @@ Content-Type: application/json
 {"client_name":"my-agent","redirect_uris":["http://127.0.0.1:9/callback"],"token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token"],"response_types":["code"]}
 ```
 
-从 `GET /.well-known/oauth-authorization-server` 发现各个端点。没有有效访问令牌的请求会被拒绝。
+从 `GET /.well-known/oauth-authorization-server` 可看到 `client_id_metadata_document_supported` 与 `registration_endpoint`。没有有效访问令牌的请求会被拒绝。
 
 在浏览器里打开授权地址（`/oauth/authorize`，带 `client_id`、`redirect_uri`、`resource`、`scope`、`code_challenge`、`code_challenge_method=S256`、`state`）。网关此时还不会给出授权码。页面显示一个形如 `XXXX-XXXX-XXXX-XXXX` 的登录码并等待。设备主人在设备上批准这次登录（第 3 步）。之后页面会继续跳转到你的 `redirect_uri` 并带上 `code`，你再用 PKCE verifier 在 `POST /oauth/token` 兑换。如果主人拒绝，或登录码在 10 分钟后过期，重定向会带上 `error=access_denied`。
 
