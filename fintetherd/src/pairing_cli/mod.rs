@@ -12,11 +12,11 @@ pub(super) async fn bootstrap_proof(values: Vec<std::ffi::OsString>) -> anyhow::
 }
 mod approve_signin;
 mod connection;
-mod diagnostics;
 mod device_profile;
+mod diagnostics;
 mod install;
-mod rename;
 mod private_identity;
+mod rename;
 mod standard_session;
 pub(super) async fn diagnose(values: Vec<OsString>) -> anyhow::Result<()> {
     diagnostics::run(values).await

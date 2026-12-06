@@ -759,8 +759,7 @@ impl PairingStore {
         now_ms: i64,
     ) -> Result<()> {
         use fintether_protocol::device_name::validate_display_name;
-        let name =
-            validate_display_name(display_name).map_err(|_| PairingError::Invalid)?;
+        let name = validate_display_name(display_name).map_err(|_| PairingError::Invalid)?;
         let updated = self.connection.execute(
             "UPDATE standard_devices SET display_name=?1,last_seen_ms=?2 WHERE device_id=?3",
             params![name, now_ms, device_id],

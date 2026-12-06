@@ -52,7 +52,8 @@ pub fn write_display_name(dir: &Path, name: &str) -> Result<()> {
         version: 1,
         display_name: name,
     };
-    let bytes = serde_json::to_vec(&record).map_err(|_| anyhow::anyhow!("device profile invalid"))?;
+    let bytes =
+        serde_json::to_vec(&record).map_err(|_| anyhow::anyhow!("device profile invalid"))?;
     let temp = dir.join(format!(".device-profile-{}.tmp", ulid::Ulid::new()));
     std::fs::write(&temp, &bytes).map_err(|_| anyhow::anyhow!("device profile storage refused"))?;
     #[cfg(unix)]
@@ -101,7 +102,9 @@ pub fn parse_install_flags(values: &[std::ffi::OsString]) -> Result<(PathBuf, Op
         match values[i].to_string_lossy().as_ref() {
             "--data-dir" => {
                 i += 1;
-                let path = values.get(i).ok_or_else(|| anyhow::anyhow!("--data-dir requires PATH"))?;
+                let path = values
+                    .get(i)
+                    .ok_or_else(|| anyhow::anyhow!("--data-dir requires PATH"))?;
                 if path.is_empty() {
                     bail!("--data-dir requires PATH");
                 }
@@ -129,7 +132,9 @@ pub fn parse_rename_flags(values: &[std::ffi::OsString]) -> Result<(PathBuf, Str
         match values[i].to_string_lossy().as_ref() {
             "--data-dir" => {
                 i += 1;
-                let path = values.get(i).ok_or_else(|| anyhow::anyhow!("--data-dir requires PATH"))?;
+                let path = values
+                    .get(i)
+                    .ok_or_else(|| anyhow::anyhow!("--data-dir requires PATH"))?;
                 if path.is_empty() {
                     bail!("--data-dir requires PATH");
                 }
@@ -155,7 +160,8 @@ pub fn parse_rename_flags(values: &[std::ffi::OsString]) -> Result<(PathBuf, Str
 fn ensure_private_dir(dir: &Path) -> Result<()> {
     #[cfg(unix)]
     {
-        private_identity::prepare(dir).map_err(|_| anyhow::anyhow!("data directory unavailable"))?;
+        private_identity::prepare(dir)
+            .map_err(|_| anyhow::anyhow!("data directory unavailable"))?;
         Ok(())
     }
     #[cfg(not(unix))]
@@ -214,12 +220,10 @@ mod tests {
         if std::io::stdin().is_terminal() {
             return;
         }
-        assert!(
-            tokio::runtime::Runtime::new()
-                .unwrap()
-                .block_on(resolve_for_install(None, None))
-                .is_err()
-        );
+        assert!(tokio::runtime::Runtime::new()
+            .unwrap()
+            .block_on(resolve_for_install(None, None))
+            .is_err());
     }
 
     #[test]
@@ -228,7 +232,9 @@ mod tests {
         assert!(rt
             .block_on(resolve_for_install(Some("ok-name".into()), None))
             .is_ok());
-        assert!(rt.block_on(resolve_for_install(Some("".into()), None)).is_err());
+        assert!(rt
+            .block_on(resolve_for_install(Some("".into()), None))
+            .is_err());
         assert!(rt
             .block_on(resolve_for_install(Some("x".repeat(65)), None))
             .is_err());

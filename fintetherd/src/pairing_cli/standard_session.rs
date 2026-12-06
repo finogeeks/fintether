@@ -29,7 +29,10 @@ pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
         &hex::encode(key.signing.verifying_key().as_bytes()),
     )
     .map_err(|_| anyhow!("pairing identity does not match this device"))?;
-    if let Some(name) = super::device_profile::read_display_name(&dir).ok().flatten() {
+    if let Some(name) = super::device_profile::read_display_name(&dir)
+        .ok()
+        .flatten()
+    {
         warn_leftover_device_name(&name);
     }
     loop {
@@ -65,7 +68,11 @@ fn standard_hello_frame(device_token: &str, tools: &[Value], display_name: Optio
     hello
 }
 
-async fn connect_once(access: &std::path::Path, dir: &std::path::Path, pins: &PairingPins) -> Result<()> {
+async fn connect_once(
+    access: &std::path::Path,
+    dir: &std::path::Path,
+    pins: &PairingPins,
+) -> Result<()> {
     let file = access::load_path(access)?;
     let tools: Vec<Value> = file
         .entries
@@ -112,10 +119,8 @@ async fn connect_once(access: &std::path::Path, dir: &std::path::Path, pins: &Pa
         }
     });
     let display_name = super::device_profile::read_display_name(dir).ok().flatten();
-    tx.send(
-        standard_hello_frame(pins.device_token(), &tools, display_name.as_deref()).to_string(),
-    )
-    .map_err(|_| anyhow!("session closed"))?;
+    tx.send(standard_hello_frame(pins.device_token(), &tools, display_name.as_deref()).to_string())
+        .map_err(|_| anyhow!("session closed"))?;
     let ready = tokio::time::timeout(Duration::from_secs(5), read.next())
         .await?
         .ok_or_else(|| anyhow!("session closed"))??;

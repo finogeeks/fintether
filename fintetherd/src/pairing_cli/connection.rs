@@ -579,8 +579,7 @@ async fn connect_once(
     let _environment_connection =
         crate::environment_service::ConnectionGuard(environments.cloned());
     let (mut tx_seq, mut rx_seq) = (3u64, 3u64);
-    let mut last_published_display =
-        super::device_profile::read_display_name(dir).ok().flatten();
+    let mut last_published_display = super::device_profile::read_display_name(dir).ok().flatten();
     let mut ticker = tokio::time::interval(Duration::from_secs(interval.into()));
     ticker.tick().await;
     loop {
