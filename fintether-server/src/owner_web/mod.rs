@@ -516,7 +516,7 @@ impl OwnerApp {
                     PasswordWork::Provision(fields["password"].clone(), fields["confirm"].clone()),
                 )
                 .await?;
-            return Ok(html(201,&format!("<h1>Owner created</h1><p>This setup form is now closed.</p><a href=\"{}/owner\">Sign in over HTTPS</a>",escape(&self.origin))));
+            return Ok(html(201,"<h1>Gateway ready</h1><p>Setup is complete and this form is now closed.</p><p>Bind devices and agents on each machine with <code>fintetherd install</code>. See the getting-started guide in the project docs.</p>"));
         }
         if path == "/setup" {
             return Err(StatusCode::NOT_FOUND);
@@ -1345,6 +1345,10 @@ mod tests {
             .await;
         assert_eq!(result.status(), 201);
         assert!(result.headers().get("set-cookie").is_none());
+        let body = result.body();
+        assert!(body.contains("Gateway ready"));
+        assert!(!body.contains("/owner"));
+        assert!(!body.to_ascii_lowercase().contains("sign in"));
     }
     async fn login(app: &OwnerApp) -> (String, String) {
         let page = app

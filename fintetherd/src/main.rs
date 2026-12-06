@@ -47,7 +47,7 @@ enum CliApprovalMode {
 #[derive(Parser)]
 #[command(
     name = "fintetherd",
-    after_help = "Runtime preparation: fintetherd env --help; guided pairing: fintetherd pair [--data-dir PATH]; paired auth-only connection: fintetherd connect [--data-dir PATH] (Unix)"
+    after_help = "Standard device setup: fintetherd install [--data-dir PATH]; keep available: fintetherd connect [--data-dir PATH]. Runtime preparation: fintetherd env --help (Unix). See docs/getting-started.md."
 )]
 struct Args {
     #[arg(

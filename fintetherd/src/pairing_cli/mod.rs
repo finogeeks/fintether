@@ -77,7 +77,7 @@ pub fn subcommand_help(sub: &str, flag: &str) -> Option<&'static str> {
         "pair" => Some("Usage: fintetherd pair [--data-dir PATH] [--execution-backend builtin|finsafe] [--finsafe-bin PATH]\n\nGuided two-phase pairing with a Standard gateway. Prompts for the HTTPS gateway\naddress, the one-time pairing code (hidden) and explicit confirmation of the owner\naccount. Requires a real terminal. Never pass the code as an argument or env var.\nPATH must be a private 0700 directory (default ./fintetherd-data).\n--execution-backend finsafe probes the FinShield CLI only (preflight); it is not persisted.\nPrivate CA: set FINTETHER_TLS_CA_FILE to the CA's public certificate.\nSee docs/standard-quickstart.md."),
         "install" => Some("Usage: fintetherd install [--data-dir PATH]\n\nBind this device to an agent and write access.toml. Prompts for the HTTPS gateway,\nthe agent's binding or sign-in code (hidden), and workspace access, named commands, or both.\nRequires a real terminal. Never pass the code as an argument or env var.\nA workspace entry prints one warning: in is a starting directory, not a confinement wall.\nFinShield, a separate product, can confine commands.\nPrivate CA: set FINTETHER_TLS_CA_FILE to the CA's public certificate.\nSee docs/standard-contract.md."),
         "approve-signin" => Some("Usage: fintetherd approve-signin [--data-dir PATH]\n\nApprove a new sign-in for the agent this device is already bound to. Prompts for\nthe code on the agent's sign-in page (hidden) and shows how many devices that\nagent can reach. Approving gives the new session access to all of them.\nRequires a real terminal. See docs/standard-path.md."),
-        "connect" => Some("Usage: fintetherd connect [--data-dir PATH] [--execution-backend builtin|finsafe] [--finsafe-bin PATH] [--finsafe-policy-dir PATH] [--environment-policy FILE] [--read-root DIR --policy-file FILE [--write-root DIR]]\n\nConnect a paired device to its gateway over owner-pinned, signed WSS and stay connected.\n  --data-dir PATH      paired state from `fintetherd pair` (default ./fintetherd-data)\n  --execution-backend  builtin (default) or finsafe for this process\n  --finsafe-bin        FinShield CLI path (or FINSAFE_BIN)\n  --finsafe-policy-dir generated wrapper policies (default <data-dir>/finsafe-policies)\n  --environment-policy FILE  enable MCP-managed environments (use with --execution-backend finsafe for guarded isolation_mode)\n  --read-root DIR      expose fs_read/fs_list under DIR (requires --policy-file)\n  --policy-file FILE   JSON {\"default\":\"deny\",\"tiers\":{\"read\":\"allow\",\"write\":\"allow\"}}; tiers read|write|destructive = allow|prompt|deny\n  --write-root DIR     enable fs_write under DIR (requires --read-root and --policy-file); every write still needs owner approval\nPrivate CA: set FINTETHER_TLS_CA_FILE. See docs/standard-quickstart.md."),
+        "connect" => Some("Usage: fintetherd connect [--data-dir PATH]\n\nConnect this device to its gateway and stay available. Requires access.toml from `fintetherd install`.\n  --data-dir PATH  device data folder (default ./fintetherd-data)\nPrivate CA: set FINTETHER_TLS_CA_FILE to the CA's public certificate.\nSee docs/standard-path.md."),
         "bootstrap-proof" => Some("Usage: fintetherd bootstrap-proof [--data-dir PATH]\n\nUnbound key-proof for a signed-in first-party owner app. Prompts for the bootstrap\ncontext JSON and explicit confirmation. See docs/http-api.md."),
         "diagnose" => diagnostics::subcommand_help(flag),
         _ => None,
@@ -98,9 +98,12 @@ mod help_tests {
         assert!(subcommand_help("pair", "1234-ABCD-5678-EFGH").is_none());
         assert!(subcommand_help("legacy", "--help").is_none());
         let connect = subcommand_help("connect", "--help").unwrap();
-        for flag in ["--data-dir", "--read-root", "--write-root", "--policy-file"] {
-            assert!(connect.contains(flag));
-        }
+        assert!(connect.contains("--data-dir"));
+        assert!(!connect.contains("--read-root"));
+        assert!(!connect.contains("--write-root"));
+        assert!(!connect.contains("--policy-file"));
+        assert!(!connect.contains("fs_read"));
+        assert!(!connect.contains("fintetherd pair"));
     }
 }
 fn args(values: Vec<OsString>) -> Result<PathBuf> {
