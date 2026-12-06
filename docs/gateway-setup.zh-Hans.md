@@ -2,9 +2,13 @@
 
 # 部署网关
 
-网关是位于中间、属于你自己的一台小服务器。智能体调用它，你登录它，设备主动连到它。本指南把网关部署到一台 Linux 服务器或云主机上，并配置正式的 TLS 证书。*所有者源地址*、*http-bind* 等术语的解释见[概念与术语](concepts.zh-Hans.md)。
+网关由你自己运行。智能体调用它，你登录它，设备主动连到它。它可以运行在设备能够访问的任何一台机器上。网关使用自己的 TLS 证书（私有或自签名 CA 即可）。公有域名是可选的。
 
-**用时：**约 30 分钟。**你需要：**一台有公网 IP 且可 `sudo` 的 Linux 服务器、一个你能管理的域名，以及 `fintether-gateway` 程序（[获取方式](getting-started.zh-Hans.md#你需要准备)）。
+本指南是**公网 Linux 服务器**这一选项：一台有公网 IP 的 Linux 服务器或云主机、一个域名，以及一张公共 TLS 证书。下面的步骤只针对该选项。本地或私有 CA 的用法见 [standard-quickstart](standard-quickstart.md) 或[快速开始](getting-started.zh-Hans.md)。*所有者源地址*、*http-bind* 等术语的解释见[概念与术语](concepts.zh-Hans.md)。
+
+官方二进制适用于 Linux（x64 或 arm64）。没有原生的 macOS 网关程序；在 Mac 上用 Docker 运行网关（见 [packaging/gateway](../packaging/gateway/README.md) — 这不是主要的标准安装方式）。
+
+**用时：**约 30 分钟。**本选项需要：**一台有公网 IP 且可 `sudo` 的 Linux 服务器、一个你能管理的域名，以及 `fintether-gateway` 程序（[获取方式](getting-started.zh-Hans.md#你需要准备)）。
 
 ## 1. 把域名指向服务器
 

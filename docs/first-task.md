@@ -21,11 +21,11 @@ Windows and Intel Mac have no part in this journey. There is no macOS gateway bi
 
 ## Prerequisites
 
-- A Linux gateway host and a device you can open a terminal on.
-- For a real gateway: a DNS name you control (Cloudflare set to DNS only), a TLS certificate for that name, and TCP 8788 open to the gateway. [gateway-setup.md](gateway-setup.md).
-- For a loopback trial, `scripts/gen-test-tls.sh` from the **v0.1.2** tag (or this tree) and `FINTETHER_TLS_CA_FILE` pointing at `ca.pem`. Do not install that CA system-wide.
+- A machine that can run the gateway and that the device can reach, plus a device you can open a terminal on. The official gateway binary is Linux (x64 or arm64); on a Mac, run the gateway in Docker (there is no native macOS binary).
+- A public Linux server is one option: a DNS name you control (Cloudflare set to DNS only), a public TLS certificate for that name, and TCP 8788 open to the gateway. [gateway-setup.md](gateway-setup.md).
+- For a private or self-signed CA (including a loopback trial), `scripts/gen-test-tls.sh` from the **v0.1.2** tag (or this tree) and `FINTETHER_TLS_CA_FILE` pointing at `ca.pem`. Do not install that CA system-wide.
 - `curl`. The registration script also needs `python3` and `jq` on a machine that can reach the gateway. A full git clone is not required if you download `scripts/register-oauth-client.sh` from tag **v0.1.2**.
-- No Rust, no `cargo`, and no Docker image for this path.
+- No Rust and no `cargo` for this path. Docker is not the primary Standard install; use it when the gateway runs on a Mac (there is no native macOS binary).
 
 **Binaries, installers, and skills are on tag `v0.1.2`.** `skills/fintether-gateway-setup/SKILL.md` and `skills/fintetherd-setup/SKILL.md` are in that tag.
 
@@ -35,11 +35,11 @@ export FINTETHER_VERSION=0.1.2
 
 Device install (on the Mac or Linux PC): download `install.sh` from `https://raw.githubusercontent.com/finogeeks/fintether/v0.1.2/install.sh`, read it, then `env FINTETHER_VERSION=0.1.2 sh install.sh`.
 
-Gateway install (on the Linux server, as root): download `install-gateway.sh` from the same tag, read it, then `sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh`. Do not pipe `curl` into a shell.
+Gateway install (on a Linux machine, as root): download `install-gateway.sh` from the same tag, read it, then `sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh`. Do not pipe `curl` into a shell. On a Mac, run the gateway in Docker instead ([packaging/gateway](../packaging/gateway/README.md)).
 
 ## Order
 
-1. **Gateway.** Install the v0.1.2 gateway. Set `FINTETHER_OWNER_ORIGIN` to the exact `https://host:port` everyone will use. Start it (systemd on a real host, or the foreground command in [getting-started.md](getting-started.md) for a trial).
+1. **Gateway.** Install the v0.1.2 gateway. Set `FINTETHER_OWNER_ORIGIN` to the exact `https://host:port` everyone will use. Start it (systemd on a Linux host, the foreground command in [getting-started.md](getting-started.md) for a trial, or Docker on a Mac).
 2. **Owner password.** You choose it. Open `http://127.0.0.1:8790/setup` (through an SSH tunnel if the gateway is remote). Type at least 15 characters and confirm. FinTether does not generate a password, email it, or show it later. The page then closes (HTTP 410). Until an owner exists, public HTTPS answers **Request refused** (`owner_not_provisioned`). That is not a pairing failure. The browser setup page does not write a password file. `$FT/owner-password.txt` exists only if you used the optional terminal generator in [standard-quickstart.md](standard-quickstart.md).
 3. **Device folders.** On the device, create a private data directory, a read directory, and a write directory. Put the fixture only in the read directory:
 

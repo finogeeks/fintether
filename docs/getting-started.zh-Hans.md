@@ -10,18 +10,18 @@ https://github.com/user-attachments/assets/10c760e0-1e1f-45a6-811d-98bb4be90afa
 
 ## 最终你会得到
 
-- 一台服务器上的**网关**，地址形如 `https://gw.example.com:8788`。
+- 运行在设备能够访问的机器上的**网关**，地址形如 `https://localhost:8788` 或 `https://gw.example.com:8788`。
 - 一台**设备**（你的 Mac 或 Linux 电脑），已与网关配对并保持连接，共享一个只读文件夹和一个可写文件夹。
 - 一个**智能体**（Cursor、Codex 或你自己的），可以读取该文件夹中的文件，写入前会征求你的同意。
 
 ## 你需要准备
 
-| | 本地试用 | 正式部署 |
+| | 本地或私有 CA | 公网 Linux 服务器（可选） |
 |---|---|---|
-| 网关机器 | 你的 Linux 或 Mac 电脑 | 一台有公网 IP 的 Linux 服务器或云主机 |
-| 域名 | 不需要（用 `localhost`） | 一个你能管理的域名，例如 `gw.example.com` |
-| TLS 证书 | 仓库脚本为你生成的测试证书 | 正式证书，例如 Let's Encrypt 的免费证书（[方法](gateway-setup.zh-Hans.md#2-获取-tls-证书)） |
-| 设备 | 同一台电脑 | 任意 Mac（Apple 芯片）或 Linux 电脑。暂不支持 Windows。 |
+| 网关机器 | 设备能够访问的任何一台机器。官方二进制适用于 Linux x64 或 arm64。在 Mac 上用 Docker 运行网关（没有原生的 macOS 网关程序）。纯二进制单机试用仅限 Linux x64。 | 一台有公网 IP 的 Linux 服务器或云主机 |
+| 域名 | 可选（用 `localhost` 即可） | 一个你能管理的域名，例如 `gw.example.com` |
+| TLS 证书 | 网关使用自己的证书。私有或自签名 CA 即可（仓库脚本可以生成测试证书）。 | 公共证书，例如 Let's Encrypt 的免费证书（[方法](gateway-setup.zh-Hans.md#2-获取-tls-证书)） |
+| 设备 | 同一台电脑，或另一台能够访问网关的机器 | 任意 Mac（Apple 芯片）或 Linux 电脑。暂不支持 Windows。 |
 | 智能体 | Cursor、Codex 或 `curl` | 同左 |
 | 程序 | `fintether-gateway`、`fintetherd`，以及本仓库的一份副本（用其中两个辅助脚本） | 同左 |
 
@@ -114,11 +114,11 @@ fintetherd connect --data-dir "$FT/device" \
 
 用 Ctrl-C 停止两个程序，删除 `$FT`。
 
-## 正式部署
+## 下一步：两台机器，或一台公网服务器
 
 | 步骤 | 指南 |
 |---|---|
-| 1. 准备域名和 TLS 证书，开放一个端口，把网关作为服务运行 | [部署网关](gateway-setup.zh-Hans.md) |
+| 1. 在设备能够访问的机器上运行网关。公网 Linux 服务器加域名和证书是其中一个选项（[部署网关](gateway-setup.zh-Hans.md)）；私有或自签名 CA 也可以（[standard-quickstart](standard-quickstart.md)） | [部署网关](gateway-setup.zh-Hans.md) · [standard-quickstart](standard-quickstart.md) |
 | 2. 通过 SSH 隧道创建所有者账号 | [部署网关 § 5](gateway-setup.zh-Hans.md#5-创建所有者账号) |
 | 3. 在设备上安装 `fintetherd`、配对、后台运行 | [fintetherd 使用指南](fintetherd.zh-Hans.md) |
 | 4. 在设备上加上 FinShield（推荐） | [使用 FinShield](finshield.zh-Hans.md) |
