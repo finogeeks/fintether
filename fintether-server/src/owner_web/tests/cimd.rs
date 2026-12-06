@@ -14,6 +14,82 @@ use tokio::{
     net::{TcpListener, TcpStream},
     sync::{oneshot, OwnedSemaphorePermit},
 };
+
+async fn owner_cimd_pending(
+    app: &OwnerApp,
+    f: &Fixture,
+    auth: &str,
+    client_id: &str,
+    state: &str,
+    challenge: &str,
+) -> String {
+    use crate::pairing_store::AuthorizeRequest;
+    let owner = app.state.lock().owner.clone().unwrap();
+    let session_id = auth
+        .strip_prefix(&format!("{OWNER_COOKIE}="))
+        .expect("owner cookie")
+        .to_string();
+    let request = AuthorizeRequest {
+        response_type: "code".into(),
+        client_id: client_id.into(),
+        redirect_uri: "http://127.0.0.1:1/callback".into(),
+        resource: format!("{ORIGIN}/mcp"),
+        scope: "fintether.device".into(),
+        code_challenge: challenge.into(),
+        code_challenge_method: "S256".into(),
+        state: state.into(),
+    };
+    let validated = f.resolver().resolve(client_id).await.unwrap();
+    let now = app.clock.now_ms();
+    app.pairing_store
+        .lock()
+        .begin_cimd_oauth(&owner, &session_id, request, now, validated)
+        .unwrap()
+        .request_id
+}
+
+async fn owner_cimd_consent_code(
+    app: &OwnerApp,
+    f: &Fixture,
+    auth: &str,
+    csrf: &str,
+    client_id: &str,
+    state: &str,
+    challenge: &str,
+    device_id: &str,
+) -> String {
+    let request_id = owner_cimd_pending(app, f, auth, client_id, state, challenge).await;
+    let consent = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            req(
+                "POST",
+                "/oauth/consent",
+                ORIGIN,
+                auth,
+                &[
+                    ("csrf", csrf),
+                    ("request_id", &request_id),
+                    ("device_id", device_id),
+                    ("scope", "fs_read"),
+                    ("decision", "approve"),
+                ],
+            ),
+        )
+        .await;
+    assert_eq!(consent.status(), 303);
+    let callback = url::Url::parse(consent.headers()["location"].to_str().unwrap()).unwrap();
+    assert!(callback
+        .query_pairs()
+        .any(|(k, v)| k == "state" && v == state));
+    callback
+        .query_pairs()
+        .find(|(k, _)| k == "code")
+        .unwrap()
+        .1
+        .to_string()
+}
 #[derive(Clone)]
 pub(super) struct Reply {
     status: u16,
@@ -373,12 +449,13 @@ async fn cimd_fetch_unknown_client_real_https_owner_consent_pkce_token_and_prote
     ));
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode(sha2::Sha256::digest("v".repeat(64)));
+    let resource = format!("{ORIGIN}/mcp");
     let mut query = url::form_urlencoded::Serializer::new(String::new());
     for (k, v) in [
         ("response_type", "code"),
         ("client_id", id),
-        ("redirect_uri", "http://127.0.0.1:23456/callback"),
-        ("resource", "https://owner.example:8844/mcp"),
+        ("redirect_uri", "http://127.0.0.1:1/callback"),
+        ("resource", resource.as_str()),
         ("scope", "fintether.device"),
         ("code_challenge", challenge.as_str()),
         ("code_challenge_method", "S256"),
@@ -387,53 +464,23 @@ async fn cimd_fetch_unknown_client_real_https_owner_consent_pkce_token_and_prote
         query.append_pair(k, v);
     }
     let authorize_uri = format!("/oauth/authorize?{}", query.finish());
-    let response = tls_call(
-        config.clone(),
-        address,
-        req("GET", &authorize_uri, ORIGIN, &auth, &[]),
+    let code = owner_cimd_consent_code(
+        &app,
+        &f,
+        &auth,
+        &csrf,
+        id,
+        "native-cimd-state",
+        &challenge,
+        &device.device.device_id,
     )
     .await;
-    assert_eq!(response.status(), 200);
-    assert!(
-        response.body().contains("Unverified")
-            && response.body().contains("client.example")
-            && response
-                .body()
-                .contains("&lt;script&gt;self claimed&lt;/script&gt;")
-            && !response.body().contains("<script>")
-    );
-    assert!(response.headers().get("location").is_none());
-    let request_id = hidden(response.body(), "request_id");
-    let fields = [
-        ("csrf", csrf.as_str()),
-        ("request_id", request_id.as_str()),
-        ("device_id", device.device.device_id.as_str()),
-        ("scope", "fs_read"),
-        ("decision", "approve"),
-    ];
-    let response = tls_call(
-        config.clone(),
-        address,
-        req("POST", "/oauth/consent", ORIGIN, &auth, &fields),
-    )
-    .await;
-    assert_eq!(response.status(), 303);
-    let callback = url::Url::parse(response.headers()["location"].to_str().unwrap()).unwrap();
-    assert!(callback
-        .query_pairs()
-        .any(|(k, v)| k == "state" && v == "native-cimd-state"));
-    let code = callback
-        .query_pairs()
-        .find(|(k, _)| k == "code")
-        .unwrap()
-        .1
-        .to_string();
     let verifier = "v".repeat(64);
     let fields = [
         ("grant_type", "authorization_code"),
         ("client_id", id),
-        ("resource", "https://owner.example:8844/mcp"),
-        ("redirect_uri", "http://127.0.0.1:23456/callback"),
+        ("resource", resource.as_str()),
+        ("redirect_uri", "http://127.0.0.1:1/callback"),
         ("code", code.as_str()),
         ("code_verifier", verifier.as_str()),
     ];
@@ -566,10 +613,9 @@ async fn cimd_fetch_unknown_client_real_https_owner_consent_pkce_token_and_prote
         .iter()
         .filter(|e| e["kind"] == "cimd_fetch_result")
         .collect();
-    assert_eq!(events.len(), 6);
-    assert_eq!(events[0]["kind"], "cimd_fetch_result");
-    assert_eq!(events[0]["payload"]["result"], "accepted");
-    for event in &events[1..] {
+    assert_eq!(events.len(), 5);
+    for event in &events {
+        assert_eq!(event["kind"], "cimd_fetch_result");
         assert!(
             matches!(
                 event["payload"]["result"].as_str(),
@@ -578,12 +624,11 @@ async fn cimd_fetch_unknown_client_real_https_owner_consent_pkce_token_and_prote
             "unexpected CIMD audit result {:?}",
             event["payload"]["result"]
         );
+        assert!(event["payload"]["client_id"]
+            .as_str()
+            .is_some_and(|c| c.starts_with("https://client.example/metadata.json")));
+        assert!(event["payload"]["owner"].is_object());
     }
-    assert_eq!(
-        events[0]["payload"]["client_id"],
-        "https://client.example/metadata.json"
-    );
-    assert!(events[0]["payload"]["owner"].is_object());
     assert_ne!(
         events[0]["payload"]["request_id"],
         events[1]["payload"]["request_id"]
@@ -645,12 +690,13 @@ async fn o5_cimd_private_link_local_redirect_oversize_and_client_id_mismatch_are
     let (auth, _) = login(&app).await;
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode(sha2::Sha256::digest("v".repeat(64)));
+    let mcp_resource = format!("{ORIGIN}/mcp");
     let mut query = url::form_urlencoded::Serializer::new(String::new());
     for (k, v) in [
         ("response_type", "code"),
         ("client_id", id),
         ("redirect_uri", "http://127.0.0.1:23456/callback"),
-        ("resource", "https://owner.example:8844/mcp"),
+        ("resource", mcp_resource.as_str()),
         ("scope", "fintether.device"),
         ("code_challenge", challenge.as_str()),
         ("code_challenge_method", "S256"),
@@ -917,12 +963,13 @@ async fn cimd_client_id_mismatch_revokes_only_requested_client() {
     let (auth, csrf) = login(&app).await;
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode(sha2::Sha256::digest("v".repeat(64).as_bytes()));
+    let mcp_resource = format!("{ORIGIN}/mcp");
     let mut query = url::form_urlencoded::Serializer::new(String::new());
     for (k, v) in [
         ("response_type", "code"),
         ("client_id", id),
-        ("redirect_uri", "http://127.0.0.1:23456/callback"),
-        ("resource", "https://owner.example:8844/mcp"),
+        ("redirect_uri", "http://127.0.0.1:1/callback"),
+        ("resource", mcp_resource.as_str()),
         ("scope", "fintether.device"),
         ("code_challenge", challenge.as_str()),
         ("code_challenge_method", "S256"),
@@ -931,49 +978,24 @@ async fn cimd_client_id_mismatch_revokes_only_requested_client() {
         query.append_pair(k, v);
     }
     let uri = format!("/oauth/authorize?{}", query.finish());
-    let page = app
-        .route(
-            Context::PublicTls,
-            peer(),
-            req("GET", &uri, ORIGIN, &auth, &[]),
-        )
-        .await;
-    assert_eq!(page.status(), 200);
-    let request_id = hidden(page.body(), "request_id");
-    let consent = app
-        .route(
-            Context::PublicTls,
-            peer(),
-            req(
-                "POST",
-                "/oauth/consent",
-                ORIGIN,
-                &auth,
-                &[
-                    ("csrf", csrf.as_str()),
-                    ("request_id", request_id.as_str()),
-                    ("device_id", device.device.device_id.as_str()),
-                    ("scope", "fs_read"),
-                    ("decision", "approve"),
-                ],
-            ),
-        )
-        .await;
-    assert_eq!(consent.status(), 303);
-    let callback = url::Url::parse(consent.headers()["location"].to_str().unwrap()).unwrap();
-    let unredeemed_code = callback
-        .query_pairs()
-        .find(|(k, _)| k == "code")
-        .unwrap()
-        .1
-        .to_string();
+    let code = owner_cimd_consent_code(
+        &app,
+        &f,
+        &auth,
+        &csrf,
+        id,
+        "mismatch",
+        &challenge,
+        &device.device.device_id,
+    )
+    .await;
     let verifier = "v".repeat(64);
     let token_fields = [
         ("grant_type", "authorization_code"),
         ("client_id", id),
-        ("resource", "https://owner.example:8844/mcp"),
-        ("redirect_uri", "http://127.0.0.1:23456/callback"),
-        ("code", unredeemed_code.as_str()),
+        ("resource", mcp_resource.as_str()),
+        ("redirect_uri", "http://127.0.0.1:1/callback"),
+        ("code", code.as_str()),
         ("code_verifier", verifier.as_str()),
     ];
     let token = app
@@ -995,42 +1017,17 @@ async fn cimd_client_id_mismatch_revokes_only_requested_client() {
         .iter()
         .any(|g| g.client_id == id && g.revoked_at.is_none()));
 
-    let page2 = app
-        .route(
-            Context::PublicTls,
-            peer(),
-            req("GET", &uri, ORIGIN, &auth, &[]),
-        )
-        .await;
-    assert_eq!(page2.status(), 200);
-    let request_id2 = hidden(page2.body(), "request_id");
-    let consent2 = app
-        .route(
-            Context::PublicTls,
-            peer(),
-            req(
-                "POST",
-                "/oauth/consent",
-                ORIGIN,
-                &auth,
-                &[
-                    ("csrf", csrf.as_str()),
-                    ("request_id", request_id2.as_str()),
-                    ("device_id", device.device.device_id.as_str()),
-                    ("scope", "fs_read"),
-                    ("decision", "approve"),
-                ],
-            ),
-        )
-        .await;
-    assert_eq!(consent2.status(), 303);
-    let unredeemed_code2 = url::Url::parse(consent2.headers()["location"].to_str().unwrap())
-        .unwrap()
-        .query_pairs()
-        .find(|(k, _)| k == "code")
-        .unwrap()
-        .1
-        .to_string();
+    let unredeemed_code2 = owner_cimd_consent_code(
+        &app,
+        &f,
+        &auth,
+        &csrf,
+        id,
+        "mismatch",
+        &challenge,
+        &device.device.device_id,
+    )
+    .await;
 
     let mut mcp = req("GET", "/mcp", ORIGIN, "", &[]);
     mcp.headers_mut()
@@ -1080,8 +1077,8 @@ async fn cimd_client_id_mismatch_revokes_only_requested_client() {
     let bad_code_fields = [
         ("grant_type", "authorization_code"),
         ("client_id", id),
-        ("resource", "https://owner.example:8844/mcp"),
-        ("redirect_uri", "http://127.0.0.1:23456/callback"),
+        ("resource", mcp_resource.as_str()),
+        ("redirect_uri", "http://127.0.0.1:1/callback"),
         ("code", unredeemed_code2.as_str()),
         ("code_verifier", verifier.as_str()),
     ];
@@ -1099,7 +1096,7 @@ async fn cimd_client_id_mismatch_revokes_only_requested_client() {
     let refresh_fields = [
         ("grant_type", "refresh_token"),
         ("client_id", id),
-        ("resource", "https://owner.example:8844/mcp"),
+        ("resource", mcp_resource.as_str()),
         ("refresh_token", refresh.as_str()),
     ];
     assert_eq!(
@@ -1139,12 +1136,13 @@ async fn cimd_client_id_mismatch_stale_pending_consent_cannot_approve() {
     let (auth, csrf) = login(&app).await;
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode(sha2::Sha256::digest("v".repeat(64).as_bytes()));
+    let mcp_resource = format!("{ORIGIN}/mcp");
     let mut query = url::form_urlencoded::Serializer::new(String::new());
     for (k, v) in [
         ("response_type", "code"),
         ("client_id", id),
-        ("redirect_uri", "http://127.0.0.1:23456/callback"),
-        ("resource", "https://owner.example:8844/mcp"),
+        ("redirect_uri", "http://127.0.0.1:1/callback"),
+        ("resource", mcp_resource.as_str()),
         ("scope", "fintether.device"),
         ("code_challenge", challenge.as_str()),
         ("code_challenge_method", "S256"),
@@ -1153,15 +1151,7 @@ async fn cimd_client_id_mismatch_stale_pending_consent_cannot_approve() {
         query.append_pair(k, v);
     }
     let uri = format!("/oauth/authorize?{}", query.finish());
-    let page = app
-        .route(
-            Context::PublicTls,
-            peer(),
-            req("GET", &uri, ORIGIN, &auth, &[]),
-        )
-        .await;
-    assert_eq!(page.status(), 200);
-    let request_id = hidden(page.body(), "request_id");
+    let request_id = owner_cimd_pending(&app, &f, &auth, id, "stale-consent", &challenge).await;
     f.reply.lock().body = document("https://foreign.example/doc");
     assert_eq!(
         app.route(
@@ -1214,12 +1204,13 @@ async fn cimd_non_mismatch_failures_do_not_revoke_grants() {
     let (auth, csrf) = login(&app).await;
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode(sha2::Sha256::digest("v".repeat(64).as_bytes()));
+    let mcp_resource = format!("{ORIGIN}/mcp");
     let mut query = url::form_urlencoded::Serializer::new(String::new());
     for (k, v) in [
         ("response_type", "code"),
         ("client_id", id),
-        ("redirect_uri", "http://127.0.0.1:23456/callback"),
-        ("resource", "https://owner.example:8844/mcp"),
+        ("redirect_uri", "http://127.0.0.1:1/callback"),
+        ("resource", mcp_resource.as_str()),
         ("scope", "fintether.device"),
         ("code_challenge", challenge.as_str()),
         ("code_challenge_method", "S256"),
@@ -1228,31 +1219,15 @@ async fn cimd_non_mismatch_failures_do_not_revoke_grants() {
         query.append_pair(k, v);
     }
     let uri = format!("/oauth/authorize?{}", query.finish());
-    let page = app
-        .route(
-            Context::PublicTls,
-            peer(),
-            req("GET", &uri, ORIGIN, &auth, &[]),
-        )
-        .await;
-    assert_eq!(page.status(), 200);
-    let request_id = hidden(page.body(), "request_id");
-    app.route(
-        Context::PublicTls,
-        peer(),
-        req(
-            "POST",
-            "/oauth/consent",
-            ORIGIN,
-            &auth,
-            &[
-                ("csrf", csrf.as_str()),
-                ("request_id", request_id.as_str()),
-                ("device_id", device.device.device_id.as_str()),
-                ("scope", "fs_read"),
-                ("decision", "approve"),
-            ],
-        ),
+    owner_cimd_consent_code(
+        &app,
+        &f,
+        &auth,
+        &csrf,
+        id,
+        "no-revoke",
+        &challenge,
+        &device.device.device_id,
     )
     .await;
     let grant_id = app
@@ -1352,14 +1327,14 @@ async fn token_exchange_never_refetches_cimd_metadata() {
     Arc::get_mut(&mut app).unwrap().cimd = Arc::new(f.resolver());
     provision(&app).await;
     super::pairing::grant_device(&app, 204);
-    let (auth, _) = login(&app).await;
+    let (_auth, _) = login(&app).await;
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .encode(sha2::Sha256::digest("v".repeat(64).as_bytes()));
     let mut query = url::form_urlencoded::Serializer::new(String::new());
     for (k, v) in [
         ("response_type", "code"),
         ("client_id", id),
-        ("redirect_uri", "http://127.0.0.1:23456/callback"),
+        ("redirect_uri", "http://127.0.0.1:1/callback"),
         ("resource", "https://owner.example:8844/mcp"),
         ("scope", "fintether.device"),
         ("code_challenge", challenge.as_str()),
@@ -1373,7 +1348,7 @@ async fn token_exchange_never_refetches_cimd_metadata() {
         .route(
             Context::PublicTls,
             peer(),
-            req("GET", &authorize_uri, ORIGIN, &auth, &[]),
+            req("GET", &authorize_uri, ORIGIN, "", &[]),
         )
         .await;
     assert_eq!(authorize.status(), 200);
@@ -1383,7 +1358,7 @@ async fn token_exchange_never_refetches_cimd_metadata() {
         ("grant_type", "authorization_code"),
         ("client_id", id),
         ("resource", "https://owner.example:8844/mcp"),
-        ("redirect_uri", "http://127.0.0.1:23456/callback"),
+        ("redirect_uri", "http://127.0.0.1:1/callback"),
         ("code", "deadbeef"),
         ("code_verifier", verifier.as_str()),
     ];
@@ -1450,6 +1425,10 @@ async fn codex_default_cimd_authorize_query_is_accepted() {
         )
         .await;
     assert_eq!(response.status(), 200, "Codex-derived authorize query");
-    assert!(response.body().contains("Authorize this client"));
+    assert!(response.body().contains("Approve this agent on a device"));
+    assert!(
+        !response.body().contains("Authorize this client?"),
+        "Standard /mcp must not use leftover owner consent"
+    );
     f.close().await;
 }

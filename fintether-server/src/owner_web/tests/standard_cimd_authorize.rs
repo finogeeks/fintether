@@ -31,7 +31,12 @@ fn cimd_doc(id: &str, redirect: &str, name: &str) -> Vec<u8> {
     .unwrap()
 }
 
-async fn authorize_query(app: &OwnerApp, client_id: &str, state: &str) -> hyper::Response<String> {
+async fn authorize_query(
+    app: &OwnerApp,
+    client_id: &str,
+    state: &str,
+    owner_cookie: Option<&str>,
+) -> hyper::Response<String> {
     let query = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("response_type", "code")
         .append_pair("client_id", client_id)
@@ -42,12 +47,14 @@ async fn authorize_query(app: &OwnerApp, client_id: &str, state: &str) -> hyper:
         .append_pair("code_challenge_method", "S256")
         .append_pair("state", state)
         .finish();
-    let req = hyper::Request::builder()
+    let mut builder = hyper::Request::builder()
         .method("GET")
         .uri(format!("/oauth/authorize?{query}"))
-        .header("host", "owner.example:8844")
-        .body(String::new())
-        .unwrap();
+        .header("host", "owner.example:8844");
+    if let Some(cookie) = owner_cookie {
+        builder = builder.header("cookie", cookie);
+    }
+    let req = builder.body(String::new()).unwrap();
     app.route(Context::PublicTls, peer(), req).await
 }
 
@@ -143,7 +150,7 @@ async fn cimd_authorize_without_owner_cookie_shows_unverified_signin_page() {
     provision(&app).await;
     Arc::get_mut(&mut app).unwrap().cimd = Arc::new(f.resolver());
 
-    let page = authorize_query(&app, id, "cimd-a").await;
+    let page = authorize_query(&app, id, "cimd-a", None).await;
     assert_eq!(page.status(), 200, "{}", page.body());
     assert!(page.body().contains("Unverified, self-asserted metadata"));
     assert!(page.body().contains("client.example"));
@@ -161,13 +168,18 @@ async fn cimd_signin_token_and_mcp_after_device_approval() {
     let f = Fixture::new(id, "client.example").await;
     f.set_body(cimd_doc(id, REDIRECT, "agent"));
     Arc::get_mut(&mut app).unwrap().cimd = Arc::new(f.resolver());
-    let page = authorize_query(&app, id, "cimd-b").await;
+    let page = authorize_query(&app, id, "cimd-b", None).await;
     let code = page_code(&page);
     bind_signin(&app, &code, "desk", id).await;
-    let redirected = authorize_query(&app, id, "cimd-b").await;
+    let redirected = authorize_query(&app, id, "cimd-b", None).await;
     f.close().await;
     assert_eq!(redirected.status(), 302);
-    let loc = redirected.headers().get("location").unwrap().to_str().unwrap();
+    let loc = redirected
+        .headers()
+        .get("location")
+        .unwrap()
+        .to_str()
+        .unwrap();
     let auth_code = url::Url::parse(loc)
         .unwrap()
         .query_pairs()
@@ -222,7 +234,7 @@ async fn cimd_invalid_metadata_is_refused_without_redirect() {
     provision(&app).await;
     Arc::get_mut(&mut app).unwrap().cimd = Arc::new(f.resolver());
 
-    let page = authorize_query(&app, id, "bad").await;
+    let page = authorize_query(&app, id, "bad", None).await;
     assert_eq!(page.status(), 400);
     assert!(page.body().contains("Authorization refused"));
     assert!(page.headers().get("location").is_none());
@@ -239,7 +251,7 @@ async fn cimd_fetch_timeout_returns_503_without_redirect() {
     provision(&app).await;
     Arc::get_mut(&mut app).unwrap().cimd = Arc::new(f.resolver());
 
-    let page = authorize_query(&app, id, "slow").await;
+    let page = authorize_query(&app, id, "slow", None).await;
     assert_eq!(page.status(), 503);
     assert!(page.body().contains("temporarily unavailable"));
     assert!(page.headers().get("location").is_none());
@@ -250,7 +262,7 @@ async fn cimd_fetch_timeout_returns_503_without_redirect() {
 async fn unknown_non_cimd_standard_authorize_is_400_without_owner() {
     let (_dir, app, _) = make();
     provision(&app).await;
-    let page = authorize_query(&app, "not-an-agent-id", "x").await;
+    let page = authorize_query(&app, "not-an-agent-id", "x", None).await;
     assert_eq!(page.status(), 400);
     assert!(page.headers().get("location").is_none());
 }
@@ -277,15 +289,72 @@ async fn dcr_register_authorize_shows_self_registered_label() {
         )
         .await;
     assert_eq!(registered.status(), 201);
-    let client_id = serde_json::from_str::<serde_json::Value>(registered.body()).unwrap()["client_id"]
+    let client_id = serde_json::from_str::<serde_json::Value>(registered.body()).unwrap()
+        ["client_id"]
         .as_str()
         .unwrap()
         .to_string();
     assert!(client_id.starts_with("agent_"));
-    let page = authorize_query(&app, &client_id, "dcr").await;
+    let page = authorize_query(&app, &client_id, "dcr", None).await;
     assert!(page.body().contains("Self-registered"));
     assert!(page.body().contains(&client_id));
     assert!(page.body().contains(REDIRECT));
     assert!(page.body().contains("FinDesk"));
     assert!(!page.body().contains("verified client"));
+}
+
+#[tokio::test]
+async fn standard_mcp_authorize_with_owner_cookie_still_shows_device_signin() {
+    let (_dir, app, _) = make();
+    provision(&app).await;
+    let (auth, _) = login(&app).await;
+
+    let body = serde_json::json!({
+        "client_name": "desk",
+        "redirect_uris": [REDIRECT],
+    });
+    let registered = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            hyper::Request::builder()
+                .method("POST")
+                .uri("/oauth/register")
+                .header("host", "owner.example:8844")
+                .header("content-type", "application/json")
+                .body(body.to_string())
+                .unwrap(),
+        )
+        .await;
+    let client_id = serde_json::from_str::<serde_json::Value>(registered.body()).unwrap()
+        ["client_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let dcr_page = authorize_query(&app, &client_id, "dcr-cookie", Some(&auth)).await;
+    assert_eq!(dcr_page.status(), 200, "{}", dcr_page.body());
+    assert!(dcr_page.body().contains("Approve this agent on a device"));
+    assert!(dcr_page.body().contains("Self-registered"));
+    assert!(
+        !dcr_page.body().contains("Authorize this client?"),
+        "must not fall through to owner consent"
+    );
+
+    let id = "https://client.example/metadata.json";
+    let f = Fixture::new(id, "client.example").await;
+    f.set_body(cimd_doc(id, REDIRECT, "via-cookie"));
+    let (_dir2, mut app2, _) = make();
+    provision(&app2).await;
+    let (auth2, _) = login(&app2).await;
+    Arc::get_mut(&mut app2).unwrap().cimd = Arc::new(f.resolver());
+    let cimd_page = authorize_query(&app2, id, "cimd-cookie", Some(&auth2)).await;
+    assert_eq!(cimd_page.status(), 200, "{}", cimd_page.body());
+    assert!(cimd_page
+        .body()
+        .contains("Unverified, self-asserted metadata"));
+    assert!(
+        !cimd_page.body().contains("Authorize this client?"),
+        "must not fall through to owner consent"
+    );
+    f.close().await;
 }

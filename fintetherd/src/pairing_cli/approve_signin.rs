@@ -92,7 +92,7 @@ pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
     .map_err(|_| {
         anyhow!("sign-in code refused: it may be wrong, expired, used, or for a different agent")
     })?;
-    if claim.claim_id.len() > 128 || claim.agent.client_id.len() > 128 {
+    if claim.claim_id.len() > 128 || !super::gateway_agent_client_id_valid(&claim.agent.client_id) {
         bail!("invalid sign-in reply");
     }
     println!("{}", registration_label(&claim.agent));

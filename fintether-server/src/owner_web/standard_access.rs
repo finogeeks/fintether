@@ -1,10 +1,13 @@
 //! Agent registration, device binding, and MCP relay.
 //! Allow-list decisions are made on the device.
 
+use super::oauth::{cimd_error_response, CIMD_HTML_INVALID, CIMD_HTML_UNAVAILABLE};
+use super::pairing::OwnerGuard;
 use super::{one_header, response, OwnerApp};
 use crate::oauth_cimd::{looks_like_cimd_client_id, CimdError};
-use crate::pairing_store::{AuthorizeRequest, PairingError, SigninState, StandardClient, StandardClientKind};
-use super::oauth::{cimd_error_response, CIMD_HTML_INVALID, CIMD_HTML_UNAVAILABLE};
+use crate::pairing_store::{
+    AuthorizeRequest, PairingError, SigninState, StandardClient, StandardClientKind,
+};
 use base64::Engine;
 use fintether_protocol::pairing::{
     normalize_pairing_code, pairing_code_hash, verify_key_proof, KeyProofPurpose,
@@ -270,13 +273,106 @@ impl OwnerApp {
         }
     }
 
+    async fn standard_cimd_audit_fetch(
+        &self,
+        owner_session_id: &str,
+        client_id: &str,
+        resolved: &Result<crate::oauth_cimd::ValidatedCimd, CimdError>,
+    ) -> Result<(), StatusCode> {
+        let (outcome, source) = match resolved {
+            Ok(c) => ("accepted", if c.cache_hit() { "cache" } else { "https" }),
+            Err(CimdError::Invalid) => ("invalid_metadata", "attempt"),
+            Err(CimdError::ClientIdMismatch) => ("client_id_mismatch", "attempt"),
+            Err(CimdError::Network) => ("network_error", "attempt"),
+            Err(CimdError::Limited) => ("limited", "attempt"),
+            Err(CimdError::Timeout) => ("timeout", "attempt"),
+        };
+        let audit = self.owner_audit.clone();
+        let audit_client = client_id.to_string();
+        self.pairing_work(
+            Some(OwnerGuard {
+                id: owner_session_id.to_string(),
+                csrf: None,
+                fresh: false,
+            }),
+            move |_, owner, _| {
+                audit
+                    .cimd(&owner, &audit_client, outcome, source)
+                    .map_err(|_| PairingError::Storage)
+            },
+        )
+        .await
+    }
+
+    async fn standard_cimd_mismatch_owner_cleanup(
+        &self,
+        owner_session_id: &str,
+        client_id: &str,
+    ) -> Result<(), StatusCode> {
+        let session_owner = owner_session_id.to_string();
+        let lookup = client_id.to_string();
+        let counts = self
+            .pairing_work(
+                Some(OwnerGuard {
+                    id: session_owner.clone(),
+                    csrf: None,
+                    fresh: false,
+                }),
+                move |store, owner, now| store.revoke_cimd_client_mismatch(&owner, &lookup, now),
+            )
+            .await?;
+        let mismatch_audit = self.owner_audit.clone();
+        let audit_client = client_id.to_string();
+        self.pairing_work(
+            Some(OwnerGuard {
+                id: session_owner,
+                csrf: None,
+                fresh: false,
+            }),
+            move |_, owner, _| {
+                mismatch_audit
+                    .cimd_client_id_mismatch(
+                        &owner,
+                        &audit_client,
+                        counts.0,
+                        counts.1,
+                        counts.2,
+                        counts.3,
+                        counts.4,
+                    )
+                    .map_err(|_| PairingError::Storage)
+            },
+        )
+        .await?;
+        Ok(())
+    }
+
     async fn standard_cimd_client(
         &self,
         client_id: &str,
         redirect_uri: &str,
+        owner_session_id: Option<&str>,
     ) -> Result<StandardClient, Response<String>> {
-        let resolved = match self.cimd.resolve(client_id).await {
+        let resolved = self.cimd.resolve(client_id).await;
+        if let Some(session_id) = owner_session_id {
+            if self
+                .standard_cimd_audit_fetch(session_id, client_id, &resolved)
+                .await
+                .is_err()
+            {
+                return Err(cimd_error_response(503, CIMD_HTML_UNAVAILABLE));
+            }
+        }
+        let resolved = match resolved {
             Ok(c) => c,
+            Err(CimdError::ClientIdMismatch) => {
+                if let Some(session_id) = owner_session_id {
+                    let _ = self
+                        .standard_cimd_mismatch_owner_cleanup(session_id, client_id)
+                        .await;
+                }
+                return Err(cimd_error_response(400, CIMD_HTML_INVALID));
+            }
             Err(CimdError::Network | CimdError::Timeout | CimdError::Limited) => {
                 return Err(cimd_error_response(503, CIMD_HTML_UNAVAILABLE));
             }
@@ -301,6 +397,7 @@ impl OwnerApp {
     pub(super) async fn standard_mcp_authorize(
         &self,
         request: &AuthorizeRequest,
+        owner_session_id: Option<&str>,
     ) -> Result<Option<Response<String>>, StatusCode> {
         if !self.standard_mcp_request_ok(request) {
             return Ok(None);
@@ -313,7 +410,11 @@ impl OwnerApp {
         let client = if let Some(client) = known {
             if client.kind == StandardClientKind::Cimd {
                 match self
-                    .standard_cimd_client(&request.client_id, &request.redirect_uri)
+                    .standard_cimd_client(
+                        &request.client_id,
+                        &request.redirect_uri,
+                        owner_session_id,
+                    )
                     .await
                 {
                     Ok(c) => c,
@@ -326,7 +427,7 @@ impl OwnerApp {
             }
         } else if looks_like_cimd_client_id(&request.client_id) {
             match self
-                .standard_cimd_client(&request.client_id, &request.redirect_uri)
+                .standard_cimd_client(&request.client_id, &request.redirect_uri, owner_session_id)
                 .await
             {
                 Ok(c) => c,
@@ -716,12 +817,7 @@ impl OwnerApp {
         }
         let name = enroll_display_name(body.display_name.as_deref())?;
         let mut store = self.pairing_store.lock();
-        match store.standard_begin_bind(
-            &code,
-            &body.public_key_hex,
-            &name,
-            self.clock.now_ms(),
-        ) {
+        match store.standard_begin_bind(&code, &body.public_key_hex, &name, self.clock.now_ms()) {
             Ok(begun) => {
                 let agent = store
                     .standard_client(&begun.client_id)

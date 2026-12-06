@@ -174,7 +174,9 @@ pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
         &[(409, AGENT_HAS_DEVICES)],
     )
     .await?;
-    if pending.confirm_by <= now_ms()? || pending.agent.client_id.len() > 128 {
+    if pending.confirm_by <= now_ms()?
+        || !super::gateway_agent_client_id_valid(&pending.agent.client_id)
+    {
         bail!("invalid binding reply");
     }
     println!("{}", describe(&pending));
