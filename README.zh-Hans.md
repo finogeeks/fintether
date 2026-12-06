@@ -74,8 +74,8 @@ FinTether 面向的是另一种情况：智能体运行在别处（云端智能�
 
 1. **网关：**在设备能够访问的机器上运行 `fintether-gateway`。网关使用自己的 TLS 证书（私有或自签名 CA 即可）。公有域名是可选的。→ [standard-quickstart](docs/standard-quickstart.md)（本地试用）· [部署网关](docs/gateway-setup.zh-Hans.md)（公网 Linux 服务器）
 2. **所有者：**打开网关的一次性设置页面，设置你的所有者密码。→ [部署网关 § 创建所有者账号](docs/gateway-setup.zh-Hans.md#5-创建所有者账号)
-3. **智能体：**向网关登记（OAuth 2.1）并签发绑定码。→ [Standard 路径](docs/standard-path.zh-Hans.md)
-4. **设备：**在 Mac 或 Linux 电脑上运行 `fintetherd install`，输入网关地址和绑定码，并选择工作区、命名命令或两者都要。然后让 `fintetherd connect` 持续运行。→ [Standard 契约](docs/standard-contract.zh-Hans.md)
+3. **智能体：**向网关登记（OAuth 2.1）并打开登录页面。页面会显示一次性登录码。→ [Standard 路径](docs/standard-path.zh-Hans.md)
+4. **设备：**在 Mac 或 Linux 电脑上运行 `fintetherd install`，输入网关地址和登录码，并选择工作区、命名命令或两者都要。这会绑定设备并批准智能体的登录。然后让 `fintetherd connect` 持续运行。之后的电脑使用智能体签发的绑定码；之后的登录在已绑定的电脑上用 `fintetherd approve-signin` 批准。→ [Standard 契约](docs/standard-contract.zh-Hans.md)
 5. **开始工作：**让智能体使用一台、几台或每一台设备。它先调用 `list_devices`，再对一台设备调用 `call_device_tool`。
 
 请从发布 tag 安装，不要用 `main`，并在运行前先读一遍脚本：
@@ -133,8 +133,8 @@ sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh
 | 控制 | 效果 |
 |---|---|
 | 加密 | 智能体、浏览器和设备都通过 HTTPS/TLS 连接网关。设备在配对时还会记住（“固定”）你网关的身份。 |
-| 设备只能凭绑定码加入 | 智能体签发绑定码，10 分钟内有效，只能使用一次。你在设备上确认智能体 id |
-| 智能体访问 | OAuth 2.1 + PKCE。没有有效令牌的调用者会被拒绝 |
+| 设备只能凭一次性码加入 | 智能体登录页上的登录码，或智能体签发的绑定码。10 分钟内有效，只能使用一次。你在设备上确认智能体 |
+| 智能体访问 | OAuth 2.1 + PKCE。每次登录都要在设备上批准，仅凭 `client_id` 拿不到令牌。没有有效令牌的调用者会被拒绝 |
 | 设备上 | `access.toml`。列出的条目在被调用时运行。`in` 是起始目录。可选的 FinShield 可以限制命令 |
 | 记录 | 网关和设备上都有哈希链审计日志；用 `fintether-cli audit-verify` 校验 |
 

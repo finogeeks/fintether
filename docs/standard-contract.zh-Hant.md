@@ -9,15 +9,33 @@
 - 智能體是閘道器的 OAuth 2.1 公開客戶端（依 MCP 授權）。
 - 智能體用 `POST /oauth/register` 登記（動態客戶端登記）。閘道器回傳一個穩定的 `client_id`，以 `agent_` 開頭。
 - 然後智能體使用帶 PKCE `S256` 的授權碼。資源是 `{閘道器來源}/mcp`。範圍是 `fintether.device`。
+- 只知道 `client_id` 拿不到權杖。每次登入都由裝置主人在裝置上核准（見[登入核准](#登入核准)）。
 - 登記時不要求裝置主人打開閘道器頁面去填寫工具名稱。沒有有效存取權杖的呼叫者會被拒絕（`401`，以及指向受保護資源元資料的 `WWW-Authenticate`）。
 - 存取權杖有效期 **1 小時**。重新整理權杖會輪換。重複使用已用過的重新整理權杖會丟掉該客戶端的權杖。
+
+## 登入核准
+
+- `GET /oauth/authorize` 不會立即重新導向。它顯示一個頁面，上面有智能體的名稱、`client_id` 和一次性的**登入碼**（格式與綁定碼相同）。頁面每隔幾秒自動重新整理，同一個請求始終顯示同一個登入碼。
+- 登入碼只能使用一次，**10 分鐘**內有效。每個智能體同時最多開啟 32 個登入頁面，超出回傳 `429`。
+- **還沒有裝置的智能體：**主人把登入碼輸入 `fintetherd install`。裝置會提示該智能體正在登入，並要求確認。確認後，這台裝置完成綁定，登入也隨之獲准。
+- **已經有裝置的智能體：**在新電腦上，`fintetherd install` 會拒絕這個登入碼（`409`，`agent_has_devices`）。主人在已經綁定該智能體的電腦上執行 `fintetherd approve-signin` 並輸入登入碼。裝置會顯示該智能體能存取多少台裝置，並要求確認：獲准的登入可以存取其中每一台。
+- 確認後，頁面帶著 `code` 和 `state` 重新導向到智能體的 `redirect_uri`。智能體用 PKCE verifier 在 `POST /oauth/token` 兌換授權碼。拒絕，或登入碼過期時，重新導向帶上 `error=access_denied`。
+- 綁定到其他智能體的裝置不能核准這次登入。
+
+`approve-signin` 使用的裝置端點（JSON，不帶 bearer 權杖；裝置用自己的裝置權杖證明身分）：
+
+| 端點 | 請求本文 | 回傳 |
+|---|---|---|
+| `POST /v1/agent-signins` | `device_token`、`code` | `claim_id`、`agent`（`client_id`、`client_name`）、`devices` |
+| `POST /v1/agent-signins/confirm` | `device_token`、`claim_id` | `approved: true` |
+| `POST /v1/agent-signins/cancel` | `device_token`、`claim_id` | `approved: false` |
 
 ## 裝置綁定碼
 
 - 已認證的智能體用 `POST /v1/device-binding-codes` 簽發綁定碼。
 - 綁定碼是 Crockford 字母表中的 16 個字元，顯示為 `XXXX-XXXX-XXXX-XXXX`。
 - 它 **只能使用一次**，從簽發起 **10 分鐘**（`600` 秒）內有效。
-- 裝置主人在那台電腦上把它輸入 `fintetherd install`。裝置會顯示智能體的 `client_id`，並在儲存綁定之前要求確認。
+- 裝置主人在那台電腦上把它輸入 `fintetherd install`。裝置會顯示智能體的名稱和 `client_id`，並在儲存綁定之前要求確認。
 - 閘道器記下 `client_id` ↔ `device_id`，以便轉送。這份目錄不是允許清單。
 - 第二台裝置使用同一智能體簽發的新綁定碼。擴大智能體可以執行的內容，或改綁另一個智能體，都要再次在這台裝置上操作。
 - 智能體可以刪除自己的目錄紀錄（`POST /v1/device-binds/revoke`）。這會停止呼叫，不會增加命令。
@@ -85,8 +103,11 @@ timeout = "30m"
 ### 時限、輸出、結束碼
 
 - 每次執行在自己的 `timeout` 到達時停止。結果是 `error_code: "timed_out"`、`timed_out: true`，以及停止前已經擷取的輸出。
+- 每次執行都在自己的行程群組裡啟動。執行結束、逾時或達到輸出上限時，裝置會停止整個行程群組，包括命令啟動的背景工作。命令不能靠留下背景行程讓呼叫一直不結束。
 - 行程仍在執行時，stdout 和 stderr 就會發給智能體（工具呼叫回應串流上的 MCP `notifications/message`）。最終結果會再次帶上已擷取的輸出，並在行程結束時帶上 `exit_code`。逾時沒有結束碼。
-- 每路輸出最多 1 MiB。超過後執行停止，`error_code` 為 `output_limit`。
+- 輸出是 UTF-8 文字。跨兩次讀取被拆開的字元會保持完整；不是有效 UTF-8 的位元組變成 `U+FFFD`。
+- 每路輸出最多 1 MiB。超過後執行停止，`error_code` 為 `output_limit`。截斷點落在字元邊界上。
+- 在裝置和閘道器之間，輸出只透過串流訊框傳送，每個訊框最多 4 KiB 文字；裝置的最後一個訊框只帶狀態，不帶輸出。閘道器用這些訊框拼出最終結果。序列化後超過 48,000 位元組的 `args` 會被拒絕，回傳 `invalid_args`。
 
 ## MCP
 
@@ -106,5 +127,7 @@ timeout = "30m"
 | 名稱不在 `access.toml` 裡 | `not_allowed` |
 | 執行到達時限 | `timed_out` |
 | 參數與條目不符 | `invalid_args` |
+| 某一路輸出超過 1 MiB | `output_limit` |
+| 裝置上的 `access.toml` 缺失或無法解析 | `access_file_invalid` |
 
 `call_device_tool` 不會一次發給多台裝置。要用多台裝置時，智能體按每個 `device_id` 分別呼叫。

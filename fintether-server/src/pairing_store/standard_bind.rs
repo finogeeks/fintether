@@ -14,6 +14,9 @@ pub const REFRESH_TTL_MS: i64 = 30 * 24 * 3_600_000;
 pub const CODE_TTL_MS: i64 = 120_000;
 pub const PENDING_TTL_MS: i64 = 120_000;
 
+/// Stale sign-in rows are kept this long past expiry, then purged.
+const SIGNIN_KEEP_MS: i64 = 3_600_000;
+const MAX_PENDING_SIGNINS: i64 = 32;
 const ALPHABET: &[u8] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
 #[derive(Clone)]
@@ -33,6 +36,50 @@ pub struct StandardDevice {
     pub enrolled_ms: i64,
     pub last_seen_ms: i64,
     pub tools_json: String,
+}
+
+/// What the authorization page shows for one agent sign-in request.
+pub enum SigninState {
+    /// Waiting for an owner to enter `code` on a device.
+    Pending { code: String },
+    /// Approved on a device; redirect the agent with this authorization code.
+    Approved { auth_code: String },
+    /// Cancelled on the device, or expired.
+    Denied,
+    /// The authorization code was already issued.
+    Done,
+}
+
+/// Whether a code entered on a device was minted by a signed-in agent or
+/// shown on its sign-in page.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum BindKind {
+    Bind,
+    SignIn,
+}
+
+impl BindKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Bind => "bind",
+            Self::SignIn => "sign_in",
+        }
+    }
+}
+
+pub struct BeginBind {
+    pub enrollment_id: String,
+    pub client_id: String,
+    pub client_name: String,
+    pub kind: BindKind,
+    pub confirm_by: i64,
+}
+
+pub struct SigninClaim {
+    pub claim_id: String,
+    pub client_id: String,
+    pub client_name: String,
+    pub devices: usize,
 }
 
 #[derive(Clone)]
@@ -75,6 +122,16 @@ pub(super) fn initialize(tx: &Transaction<'_>) -> Result<()> {
             public_key TEXT NOT NULL,
             display_name TEXT NOT NULL,
             expires INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS standard_signins(
+            request_key TEXT PRIMARY KEY,
+            code_hash TEXT NOT NULL UNIQUE,
+            code TEXT,
+            client_id TEXT NOT NULL,
+            redirect_uri TEXT NOT NULL,
+            challenge TEXT NOT NULL,
+            expires INTEGER NOT NULL,
+            status TEXT NOT NULL,
+            claim_id TEXT);
          CREATE TABLE IF NOT EXISTS standard_devices(
             device_id TEXT PRIMARY KEY,
             client_id TEXT NOT NULL,
@@ -152,6 +209,178 @@ impl PairingStore {
                 redirects,
             })
         }))
+    }
+
+    /// Finds or opens the sign-in for one authorization request. No token is
+    /// issued until an owner approves the sign-in on a device.
+    pub(crate) fn standard_signin_page(
+        &mut self,
+        client_id: &str,
+        redirect_uri: &str,
+        challenge: &str,
+        state: &str,
+        now_ms: i64,
+    ) -> Result<SigninState> {
+        let key = hash_token(&format!(
+            "{client_id}\n{redirect_uri}\n{challenge}\n{state}"
+        ));
+        let row: Option<(Option<String>, i64, String)> = self
+            .connection
+            .query_row(
+                "SELECT code,expires,status FROM standard_signins WHERE request_key=?1",
+                [&key],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let Some((code, expires, status)) = row else {
+            self.connection.execute(
+                "DELETE FROM standard_signins WHERE expires<?1",
+                [now_ms.saturating_sub(SIGNIN_KEEP_MS)],
+            )?;
+            let live: i64 = self.connection.query_row(
+                "SELECT COUNT(*) FROM standard_signins WHERE client_id=?1 AND status='pending' AND expires>=?2",
+                params![client_id, now_ms],
+                |r| r.get(0),
+            )?;
+            if live >= MAX_PENDING_SIGNINS {
+                return Err(PairingError::Limited);
+            }
+            let code = binding_code();
+            let hashed = pairing_code_hash(&code).map_err(|_| PairingError::Invalid)?;
+            self.connection.execute(
+                "INSERT INTO standard_signins(request_key,code_hash,code,client_id,redirect_uri,challenge,expires,status)
+                 VALUES(?1,?2,?3,?4,?5,?6,?7,'pending')",
+                params![key, hashed, code, client_id, redirect_uri, challenge, now_ms.saturating_add(BINDING_TTL_MS)],
+            )?;
+            return Ok(SigninState::Pending { code });
+        };
+        match status.as_str() {
+            "approved" => {
+                let changed = self.connection.execute(
+                    "UPDATE standard_signins SET status='done' WHERE request_key=?1 AND status='approved'",
+                    [&key],
+                )?;
+                if changed != 1 {
+                    return Ok(SigninState::Done);
+                }
+                let auth_code =
+                    self.standard_issue_auth_code(client_id, redirect_uri, challenge, now_ms)?;
+                Ok(SigninState::Approved { auth_code })
+            }
+            "done" => Ok(SigninState::Done),
+            "denied" => Ok(SigninState::Denied),
+            _ if expires < now_ms => Ok(SigninState::Denied),
+            "pending" => Ok(SigninState::Pending {
+                code: code.unwrap_or_default(),
+            }),
+            _ => Ok(SigninState::Pending {
+                code: String::new(),
+            }),
+        }
+    }
+
+    fn standard_device_count(&mut self, client_id: &str) -> Result<usize> {
+        let n: i64 = self.connection.query_row(
+            "SELECT COUNT(*) FROM standard_devices WHERE client_id=?1",
+            [client_id],
+            |r| r.get(0),
+        )?;
+        Ok(usize::try_from(n).unwrap_or(0))
+    }
+
+    fn standard_client_name(&mut self, client_id: &str) -> Result<String> {
+        Ok(self
+            .standard_client(client_id)?
+            .map(|c| c.name)
+            .unwrap_or_default())
+    }
+
+    /// Claims a pending sign-in by its code. Returns `None` when the code is
+    /// not a live sign-in code.
+    fn standard_claim_signin(
+        &mut self,
+        code_hash: &str,
+        claim_id: &str,
+        now_ms: i64,
+    ) -> Result<Option<String>> {
+        let client: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT client_id FROM standard_signins WHERE code_hash=?1 AND status='pending' AND expires>=?2",
+                params![code_hash, now_ms],
+                |r| r.get(0),
+            )
+            .optional()?;
+        let Some(client_id) = client else {
+            return Ok(None);
+        };
+        let changed = self.connection.execute(
+            "UPDATE standard_signins SET status='claimed',claim_id=?1,code=NULL WHERE code_hash=?2 AND status='pending'",
+            params![claim_id, code_hash],
+        )?;
+        Ok((changed == 1).then_some(client_id))
+    }
+
+    /// Step one of approving a sign-in from a device already bound to that
+    /// agent. Gives a new session access to every device of the agent.
+    pub(crate) fn standard_signin_inspect(
+        &mut self,
+        device_token: &str,
+        code: &str,
+        now_ms: i64,
+    ) -> Result<SigninClaim> {
+        let device = self
+            .standard_device_for_token(device_token, now_ms)?
+            .ok_or(PairingError::Invalid)?;
+        let hashed = pairing_code_hash(code).map_err(|_| PairingError::Invalid)?;
+        let owner: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT client_id FROM standard_signins WHERE code_hash=?1",
+                [&hashed],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if owner.as_deref() != Some(device.client_id.as_str()) {
+            return Err(PairingError::Invalid);
+        }
+        let claim_id = random_token();
+        let Some(client_id) = self.standard_claim_signin(&hashed, &claim_id, now_ms)? else {
+            return Err(PairingError::Expired);
+        };
+        Ok(SigninClaim {
+            claim_id,
+            client_name: self.standard_client_name(&client_id)?,
+            devices: self.standard_device_count(&client_id)?,
+            client_id,
+        })
+    }
+
+    /// Step two: approve or deny a claimed sign-in from the same agent's device.
+    pub(crate) fn standard_signin_decide(
+        &mut self,
+        device_token: &str,
+        claim_id: &str,
+        approve: bool,
+        now_ms: i64,
+    ) -> Result<()> {
+        let device = self
+            .standard_device_for_token(device_token, now_ms)?
+            .ok_or(PairingError::Invalid)?;
+        let changed = self.connection.execute(
+            "UPDATE standard_signins SET status=?1,claim_id=NULL
+             WHERE claim_id=?2 AND client_id=?3 AND status='claimed' AND expires>=?4",
+            params![
+                if approve { "approved" } else { "denied" },
+                claim_id,
+                device.client_id,
+                now_ms
+            ],
+        )?;
+        if changed != 1 {
+            return Err(PairingError::Invalid);
+        }
+        Ok(())
     }
 
     pub(crate) fn standard_issue_auth_code(
@@ -295,15 +524,19 @@ impl PairingStore {
         Ok(code)
     }
 
-    /// Consumes the code. A second attempt fails.
+    /// Consumes the code. A second attempt fails. The code is either a
+    /// binding code from a signed-in agent or the code on an agent's sign-in
+    /// page. A sign-in code is refused here once the agent has a device:
+    /// that sign-in must be approved on one of its devices instead.
     pub(crate) fn standard_begin_bind(
         &mut self,
         code: &str,
         public_key: &str,
         display_name: &str,
         now_ms: i64,
-    ) -> Result<(String, String, i64)> {
+    ) -> Result<BeginBind> {
         let hashed = pairing_code_hash(code).map_err(|_| PairingError::Invalid)?;
+        let enrollment_id = random_token();
         let row: Option<(String, i64, i64)> = self
             .connection
             .query_row(
@@ -312,26 +545,55 @@ impl PairingStore {
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?;
-        let Some((client_id, expires, consumed)) = row else {
-            return Err(PairingError::Invalid);
+        let (client_id, kind) = match row {
+            Some((client_id, expires, consumed)) => {
+                if consumed != 0 || expires < now_ms {
+                    return Err(PairingError::Expired);
+                }
+                let changed = self.connection.execute(
+                    "UPDATE standard_binding_codes SET consumed=1 WHERE code_hash=?1 AND consumed=0",
+                    [&hashed],
+                )?;
+                if changed != 1 {
+                    return Err(PairingError::Invalid);
+                }
+                (client_id, BindKind::Bind)
+            }
+            None => {
+                let owner: Option<String> = self
+                    .connection
+                    .query_row(
+                        "SELECT client_id FROM standard_signins WHERE code_hash=?1",
+                        [&hashed],
+                        |r| r.get(0),
+                    )
+                    .optional()?;
+                let Some(owner) = owner else {
+                    return Err(PairingError::Invalid);
+                };
+                if self.standard_device_count(&owner)? > 0 {
+                    return Err(PairingError::Conflict);
+                }
+                let Some(client_id) =
+                    self.standard_claim_signin(&hashed, &enrollment_id, now_ms)?
+                else {
+                    return Err(PairingError::Expired);
+                };
+                (client_id, BindKind::SignIn)
+            }
         };
-        if consumed != 0 || expires < now_ms {
-            return Err(PairingError::Expired);
-        }
-        let changed = self.connection.execute(
-            "UPDATE standard_binding_codes SET consumed=1 WHERE code_hash=?1 AND consumed=0",
-            [&hashed],
-        )?;
-        if changed != 1 {
-            return Err(PairingError::Invalid);
-        }
-        let enrollment_id = random_token();
         let confirm_by = now_ms.saturating_add(PENDING_TTL_MS);
         self.connection.execute(
             "INSERT INTO standard_bind_pending(enrollment_id,client_id,public_key,display_name,expires) VALUES(?1,?2,?3,?4,?5)",
             params![enrollment_id, client_id, public_key, display_name, confirm_by],
         )?;
-        Ok((enrollment_id, client_id, confirm_by))
+        Ok(BeginBind {
+            enrollment_id,
+            client_name: self.standard_client_name(&client_id)?,
+            client_id,
+            kind,
+            confirm_by,
+        })
     }
 
     pub(crate) fn standard_pending_client(
@@ -370,22 +632,44 @@ impl PairingStore {
             [enrollment_id],
             |r| r.get(0),
         )?;
-        self.connection.execute(
+        let signin = self
+            .connection
+            .query_row(
+                "SELECT 1 FROM standard_signins WHERE claim_id=?1 AND status='claimed'",
+                [enrollment_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if signin && self.standard_device_count(&client_id)? > 0 {
+            return Err(PairingError::Conflict);
+        }
+        let tx = self.connection.transaction()?;
+        tx.execute(
             "DELETE FROM standard_bind_pending WHERE enrollment_id=?1",
             [enrollment_id],
         )?;
         let token = random_token();
-        self.connection.execute(
+        tx.execute(
             "INSERT INTO standard_devices(device_id,client_id,public_key,display_name,token_hash,enrolled_ms,last_seen_ms,tools_json)
              VALUES(?1,?2,?3,?4,?5,?6,?6,'[]')",
             params![device_id, client_id, public_key, display, hash_token(&token), now_ms],
         )?;
+        tx.execute(
+            "UPDATE standard_signins SET status='approved',claim_id=NULL WHERE claim_id=?1 AND status='claimed'",
+            [enrollment_id],
+        )?;
+        tx.commit()?;
         Ok((client_id, display, token))
     }
 
     pub(crate) fn standard_cancel_bind(&mut self, enrollment_id: &str) -> Result<()> {
         self.connection.execute(
             "DELETE FROM standard_bind_pending WHERE enrollment_id=?1",
+            [enrollment_id],
+        )?;
+        self.connection.execute(
+            "UPDATE standard_signins SET status='denied',claim_id=NULL WHERE claim_id=?1 AND status='claimed'",
             [enrollment_id],
         )?;
         Ok(())

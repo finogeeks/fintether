@@ -74,8 +74,8 @@ FinTether 面向的是另一種情況：AI 代理執行在別處（雲端 AI 代
 
 1. **閘道器：**在裝置能夠存取的機器上執行 `fintether-gateway`。閘道器使用自己的 TLS 憑證（私有或自簽 CA 即可）。公開網域名稱是可選的。→ [standard-quickstart](docs/standard-quickstart.md)（本地試用）· [部署閘道器](docs/gateway-setup.zh-Hans.md)（公網 Linux 伺服器）
 2. **所有者：**開啟閘道器的一次性設定頁面，設定你的所有者密碼。→ [部署閘道器 § 建立所有者帳號](docs/gateway-setup.zh-Hans.md#5-创建所有者账号)
-3. **AI 代理：**向閘道器登記（OAuth 2.1）並簽發綁定碼。→ [Standard 路徑](docs/standard-path.zh-Hant.md)
-4. **裝置：**在 Mac 或 Linux 電腦上執行 `fintetherd install`，輸入閘道器位址和綁定碼，並選擇工作區、命名命令或兩者都要。然後讓 `fintetherd connect` 持續執行。→ [Standard 契約](docs/standard-contract.zh-Hant.md)
+3. **AI 代理：**向閘道器登記（OAuth 2.1）並開啟登入頁面。頁面會顯示一次性登入碼。→ [Standard 路徑](docs/standard-path.zh-Hant.md)
+4. **裝置：**在 Mac 或 Linux 電腦上執行 `fintetherd install`，輸入閘道器位址和登入碼，並選擇工作區、命名命令或兩者都要。這會綁定裝置並核准 AI 代理的登入。然後讓 `fintetherd connect` 持續執行。之後的電腦使用 AI 代理簽發的綁定碼；之後的登入在已綁定的電腦上用 `fintetherd approve-signin` 核准。→ [Standard 契約](docs/standard-contract.zh-Hant.md)
 5. **開始工作：**讓 AI 代理使用一台、幾台或每一台裝置。它先呼叫 `list_devices`，再對一台裝置呼叫 `call_device_tool`。
 
 請從發布 tag 安裝，不要用 `main`，並在執行前先讀一遍腳本：
@@ -133,8 +133,8 @@ sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh
 | 控制 | 效果 |
 |---|---|
 | 加密 | AI 代理、瀏覽器和裝置都透過 HTTPS/TLS 連線閘道器。裝置在配對時還會記住（「釘選」）你閘道器的身分。 |
-| 裝置只能憑綁定碼加入 | AI 代理簽發綁定碼，10 分鐘內有效，只能使用一次。你在裝置上確認 AI 代理 id |
-| AI 代理存取 | OAuth 2.1 + PKCE。沒有有效權杖的呼叫者會被拒絕 |
+| 裝置只能憑一次性碼加入 | AI 代理登入頁上的登入碼，或 AI 代理簽發的綁定碼。10 分鐘內有效，只能使用一次。你在裝置上確認 AI 代理 |
+| AI 代理存取 | OAuth 2.1 + PKCE。每次登入都要在裝置上核准，僅憑 `client_id` 拿不到權杖。沒有有效權杖的呼叫者會被拒絕 |
 | 裝置上 | `access.toml`。列出的條目在被呼叫時執行。`in` 是起始目錄。可選的 FinShield 可以限制命令 |
 | 記錄 | 閘道器和裝置上都有雜湊鏈稽核日誌；用 `fintether-cli audit-verify` 校驗 |
 

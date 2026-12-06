@@ -64,7 +64,7 @@ async fn connect_once(access: &std::path::Path, pins: &PairingPins) -> Result<()
     .await??;
     let config = WebSocketConfig {
         write_buffer_size: 8192,
-        max_write_buffer_size: 32768,
+        max_write_buffer_size: 131072,
         max_message_size: Some(65536),
         max_frame_size: Some(65536),
         ..Default::default()
@@ -121,48 +121,81 @@ async fn connect_once(access: &std::path::Path, pins: &PairingPins) -> Result<()
         let args = frame.get("args").cloned().unwrap_or(json!({}));
         let tx_chunks = tx.clone();
         let call_for_chunks = call_id.clone();
-        let output = access::execute(access, &tool, &args, move |stream, chunk| {
-            let name = match stream {
-                Stream::Stdout => "stdout",
-                Stream::Stderr => "stderr",
-            };
-            for piece in chunk.as_bytes().chunks(4096) {
-                let Ok(piece) = std::str::from_utf8(piece) else {
-                    continue;
+        let output = if access::load_path(access).is_err() {
+            Err("access_file_invalid")
+        } else {
+            access::execute(access, &tool, &args, move |stream, chunk| {
+                let name = match stream {
+                    Stream::Stdout => "stdout",
+                    Stream::Stderr => "stderr",
                 };
-                if piece.is_empty() {
-                    continue;
+                for piece in pieces(chunk, CHUNK_BYTES) {
+                    let _ = tx_chunks.send(
+                        json!({
+                            "type": "output",
+                            "call_id": call_for_chunks,
+                            "stream": name,
+                            "chunk": piece,
+                        })
+                        .to_string(),
+                    );
                 }
-                let _ = tx_chunks.send(
-                    json!({
-                        "type": "output",
-                        "call_id": call_for_chunks,
-                        "stream": name,
-                        "chunk": piece,
-                    })
-                    .to_string(),
-                );
-            }
-        })
-        .await?;
-        let mut result = json!({
-            "type": "result",
-            "call_id": call_id,
-            "exit_code": output.exit_code,
-            "timed_out": output.timed_out,
-            "stdout": output.stdout,
-            "stderr": output.stderr,
-            "timeout": output.timeout_label,
-        });
-        if let Some(code) = output.error_code {
-            result["error_code"] = json!(code);
-        }
-        tx.send(result.to_string())
+            })
+            .await
+            .map_err(|_| "invalid_args")
+        };
+        tx.send(result_frame(&call_id, output).to_string())
             .map_err(|_| anyhow!("session closed"))?;
     }
     drop(tx);
     let _ = writer.await;
     Ok(())
+}
+
+/// Raw bytes per `output` frame. JSON escaping can grow a chunk about six
+/// times, which still fits the gateway's 64 KiB message limit.
+const CHUNK_BYTES: usize = 4096;
+
+/// Splits `text` into pieces of at most `max` bytes without breaking a character.
+fn pieces(text: &str, max: usize) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let mut cut = rest.len().min(max);
+        while !rest.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        out.push(&rest[..cut]);
+        rest = &rest[cut..];
+    }
+    out
+}
+
+/// The final frame for a call. Output was already sent in `output` frames,
+/// so it is not repeated here.
+fn result_frame(call_id: &str, output: Result<access::RunOutput, &str>) -> Value {
+    match output {
+        Ok(output) => {
+            let mut result = json!({
+                "type": "result",
+                "call_id": call_id,
+                "exit_code": output.exit_code,
+                "timed_out": output.timed_out,
+                "timeout": output.timeout_label,
+            });
+            if let Some(code) = output.error_code {
+                result["error_code"] = json!(code);
+            }
+            result
+        }
+        Err(code) => json!({
+            "type": "result",
+            "call_id": call_id,
+            "exit_code": null,
+            "timed_out": false,
+            "error_code": code,
+        }),
+    }
 }
 
 fn tls_connector() -> Result<Option<Connector>> {
@@ -184,4 +217,36 @@ fn tls_connector() -> Result<Option<Connector>> {
     .with_root_certificates(roots)
     .with_no_client_auth();
     Ok(Some(Connector::Rustls(Arc::new(config))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pieces_never_split_a_character_or_drop_bytes() {
+        let text = "é".repeat(5000);
+        let parts = pieces(&text, CHUNK_BYTES);
+        assert!(parts
+            .iter()
+            .all(|p| !p.is_empty() && p.len() <= CHUNK_BYTES));
+        assert_eq!(parts.concat(), text);
+    }
+
+    #[test]
+    fn result_frame_stays_small_and_carries_no_output() {
+        let output = access::RunOutput {
+            exit_code: Some(0),
+            timed_out: false,
+            error_code: None,
+            stdout: "x".repeat(1_000_000),
+            stderr: "y".repeat(1_000_000),
+            timeout_label: "30m".into(),
+        };
+        let frame = result_frame("c1", Ok(output)).to_string();
+        assert!(frame.len() < 512, "{frame}");
+        assert!(frame.contains("\"exit_code\":0"));
+        let refused = result_frame("c2", Err("invalid_args"));
+        assert_eq!(refused["error_code"], "invalid_args");
+    }
 }

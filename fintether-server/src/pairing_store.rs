@@ -5,6 +5,7 @@ mod approvals;
 mod mcp_requests;
 mod standard_bind;
 pub(crate) use mcp_requests::McpRequestClaim;
+pub(crate) use standard_bind::SigninState;
 mod defaults;
 mod direct;
 mod grants;

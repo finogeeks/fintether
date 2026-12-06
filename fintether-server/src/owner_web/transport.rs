@@ -309,17 +309,10 @@ pub(super) async fn serve_io<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>
     }
     if let Ok((standard, upgrade)) = upgrade_rx.await {
         if let Ok(Ok(stream)) = tokio::time::timeout(Duration::from_secs(5), upgrade).await {
-            let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
-                write_buffer_size: 8192,
-                max_write_buffer_size: 32768,
-                max_message_size: Some(16384),
-                max_frame_size: Some(16384),
-                ..Default::default()
-            };
             let ws = tokio_tungstenite::WebSocketStream::from_raw_socket(
                 TokioIo::new(stream),
                 tokio_tungstenite::tungstenite::protocol::Role::Server,
-                Some(config),
+                Some(ws_config(standard)),
             )
             .await;
             if standard {
@@ -328,6 +321,25 @@ pub(super) async fn serve_io<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>
                 super::device_ws::session(session_app, ws).await;
             }
         }
+    }
+}
+
+/// Device sessions on the Standard path carry streamed output frames, so
+/// they get a larger message limit than the legacy device socket.
+pub(super) fn ws_config(
+    standard: bool,
+) -> tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
+    let limit = if standard {
+        super::standard_access::WS_MESSAGE_LIMIT
+    } else {
+        16384
+    };
+    tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
+        write_buffer_size: 8192,
+        max_write_buffer_size: limit * 2,
+        max_message_size: Some(limit),
+        max_frame_size: Some(limit),
+        ..Default::default()
     }
 }
 

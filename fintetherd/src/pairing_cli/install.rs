@@ -1,5 +1,5 @@
 //! Install-time bind: gateway, agent binding code, and access.toml.
-use super::{inert, now_ms, origin, proof, response, yes};
+use super::{inert, now_ms, origin, proof, response, response_with, yes};
 use crate::pairing_cli::private_identity;
 use crate::pairing_cli::terminal::Cancellation;
 use anyhow::{bail, Result};
@@ -21,12 +21,20 @@ use std::time::Duration;
 struct Pending {
     enrollment_id: String,
     agent: AgentHint,
+    #[serde(default)]
+    kind: Option<String>,
     confirm_by: i64,
 }
 #[derive(Deserialize)]
 struct AgentHint {
     client_id: String,
+    #[serde(default)]
+    client_name: Option<String>,
 }
+
+const AGENT_HAS_DEVICES: &str = "this agent already uses another device; run \
+`fintetherd approve-signin` on that device to approve the sign-in, or ask the agent \
+for a binding code to add this device";
 #[derive(Deserialize)]
 struct Confirmed {
     device_id: String,
@@ -34,6 +42,23 @@ struct Confirmed {
     gateway_public_key: String,
     owner: fintether_protocol::Principal,
     enrolled_at: i64,
+}
+
+fn describe(pending: &Pending) -> String {
+    let agent = match &pending.agent.client_name {
+        Some(name) if !name.is_empty() => {
+            format!("{} ({})", inert(name), inert(&pending.agent.client_id))
+        }
+        _ => inert(&pending.agent.client_id),
+    };
+    if pending.kind.as_deref() == Some("sign_in") {
+        format!(
+            "Agent {agent} is signing in. Binding this device lets that agent run the \
+commands in this device's access.toml. Only continue if you started this sign-in."
+        )
+    } else {
+        format!("This device will be bound to agent {agent}")
+    }
 }
 
 pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
@@ -49,7 +74,7 @@ pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
     }
     let cancel = Cancellation::new()?;
     let gateway = origin(&cancel.prompt("Gateway address: ", false, 2048).await?)?;
-    let code = cancel.prompt("Binding code: ", true, 64).await?;
+    let code = cancel.prompt("Binding or sign-in code: ", true, 64).await?;
     let choice = cancel
         .prompt("Access: 1 workspace, 2 named commands, 3 both: ", false, 8)
         .await?;
@@ -97,20 +122,18 @@ pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
             )]),
         )?,
     };
-    let pending: Pending = response(
+    let pending: Pending = response_with(
         client
             .post(format!("{gateway}/v1/device-binds"))
             .json(&body),
         &cancel,
+        &[(409, AGENT_HAS_DEVICES)],
     )
     .await?;
     if pending.confirm_by <= now_ms()? || pending.agent.client_id.len() > 128 {
         bail!("invalid binding reply");
     }
-    println!(
-        "This device will be bound to agent {}",
-        inert(&pending.agent.client_id)
-    );
+    println!("{}", describe(&pending));
     let confirmed = yes(&cancel
         .prompt("Bind this device to that agent? [y/N]: ", false, 8)
         .await?);
@@ -268,7 +291,7 @@ fn arg_map(raw: &str) -> BTreeMap<String, String> {
     out
 }
 
-fn http_client() -> Result<reqwest::Client> {
+pub(super) fn http_client() -> Result<reqwest::Client> {
     let mut builder = reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())

@@ -9,15 +9,33 @@
 - 智能体是网关的 OAuth 2.1 公开客户端（按 MCP 授权）。
 - 智能体用 `POST /oauth/register` 登记（动态客户端登记）。网关返回一个稳定的 `client_id`，以 `agent_` 开头。
 - 然后智能体使用带 PKCE `S256` 的授权码。资源是 `{网关来源}/mcp`。范围是 `fintether.device`。
+- 只知道 `client_id` 拿不到令牌。每次登录都由设备主人在设备上批准（见[登录批准](#登录批准)）。
 - 登记时不要求设备主人打开网关页面去填写工具名。没有有效访问令牌的调用者会被拒绝（`401`，以及指向受保护资源元数据的 `WWW-Authenticate`）。
 - 访问令牌有效期 **1 小时**。刷新令牌会轮换。重复使用已用过的刷新令牌会丢掉该客户端的令牌。
+
+## 登录批准
+
+- `GET /oauth/authorize` 不会立即重定向。它显示一个页面，上面有智能体的名称、`client_id` 和一次性的**登录码**（格式与绑定码相同）。页面每隔几秒自动刷新，同一个请求始终显示同一个登录码。
+- 登录码只能使用一次，**10 分钟**内有效。每个智能体同时最多打开 32 个登录页面，超出返回 `429`。
+- **还没有设备的智能体：**主人把登录码输入 `fintetherd install`。设备会提示该智能体正在登录，并要求确认。确认后，这台设备完成绑定，登录也随之获批。
+- **已经有设备的智能体：**在新电脑上，`fintetherd install` 会拒绝这个登录码（`409`，`agent_has_devices`）。主人在已经绑定该智能体的电脑上运行 `fintetherd approve-signin` 并输入登录码。设备会显示该智能体能访问多少台设备，并要求确认：获批的登录可以访问其中每一台。
+- 确认后，页面带着 `code` 和 `state` 重定向到智能体的 `redirect_uri`。智能体用 PKCE verifier 在 `POST /oauth/token` 兑换授权码。拒绝，或登录码过期时，重定向带上 `error=access_denied`。
+- 绑定到其他智能体的设备不能批准这次登录。
+
+`approve-signin` 使用的设备端点（JSON，不带 bearer 令牌；设备用自己的设备令牌证明身份）：
+
+| 端点 | 请求体 | 返回 |
+|---|---|---|
+| `POST /v1/agent-signins` | `device_token`、`code` | `claim_id`、`agent`（`client_id`、`client_name`）、`devices` |
+| `POST /v1/agent-signins/confirm` | `device_token`、`claim_id` | `approved: true` |
+| `POST /v1/agent-signins/cancel` | `device_token`、`claim_id` | `approved: false` |
 
 ## 设备绑定码
 
 - 已认证的智能体用 `POST /v1/device-binding-codes` 签发绑定码。
 - 绑定码是 Crockford 字母表中的 16 个字符，显示为 `XXXX-XXXX-XXXX-XXXX`。
 - 它 **只能使用一次**，从签发起 **10 分钟**（`600` 秒）内有效。
-- 设备主人在那台电脑上把它输入 `fintetherd install`。设备会显示智能体的 `client_id`，并在保存绑定之前要求确认。
+- 设备主人在那台电脑上把它输入 `fintetherd install`。设备会显示智能体的名称和 `client_id`，并在保存绑定之前要求确认。
 - 网关记下 `client_id` ↔ `device_id`，以便转发。这份目录不是允许清单。
 - 第二台设备使用同一智能体签发的新绑定码。扩大智能体可以运行的内容，或改绑另一个智能体，都要再次在这台设备上操作。
 - 智能体可以删除自己的目录记录（`POST /v1/device-binds/revoke`）。这会停止调用，不会增加命令。
@@ -85,8 +103,11 @@ timeout = "30m"
 ### 时限、输出、退出码
 
 - 每次运行在自己的 `timeout` 到达时停止。结果是 `error_code: "timed_out"`、`timed_out: true`，以及停止前已经捕获的输出。
+- 每次运行都在自己的进程组里启动。运行退出、超时或达到输出上限时，设备会停止整个进程组，包括命令启动的后台任务。命令不能靠留下后台进程让调用一直不结束。
 - 进程仍在运行时，stdout 和 stderr 就会发给智能体（工具调用响应流上的 MCP `notifications/message`）。最终结果会再次带上已捕获的输出，并在进程退出时带上 `exit_code`。超时没有退出码。
-- 每路输出最多 1 MiB。超过后运行停止，`error_code` 为 `output_limit`。
+- 输出是 UTF-8 文本。跨两次读取被拆开的字符会保持完整；不是有效 UTF-8 的字节变成 `U+FFFD`。
+- 每路输出最多 1 MiB。超过后运行停止，`error_code` 为 `output_limit`。截断点落在字符边界上。
+- 在设备和网关之间，输出只通过流式帧传送，每帧最多 4 KiB 文本；设备的最后一帧只带状态，不带输出。网关用这些帧拼出最终结果。序列化后超过 48,000 字节的 `args` 会被拒绝，返回 `invalid_args`。
 
 ## MCP
 
@@ -106,5 +127,7 @@ timeout = "30m"
 | 名字不在 `access.toml` 里 | `not_allowed` |
 | 运行到达时限 | `timed_out` |
 | 参数与条目不符 | `invalid_args` |
+| 某一路输出超过 1 MiB | `output_limit` |
+| 设备上的 `access.toml` 缺失或无法解析 | `access_file_invalid` |
 
 `call_device_tool` 不会一次发给多台设备。要用多台设备时，智能体按每个 `device_id` 分别调用。
