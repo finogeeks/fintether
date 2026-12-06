@@ -4,18 +4,17 @@
 
 **AI 代理執行在雲端，你的檔案、程式碼倉庫和命令列工具在你自己的電腦上。FinTether 把兩者連起來，而且從不在你的家庭或辦公網路上開放連接埠。**
 
-可以把 FinTether 看作給你的 AI 代理的一個遙控器。透過它，AI 代理可以呼叫你某一臺電腦上的工具、在那裡執行命令，而這些工具和命令幾乎可以是任何東西。你來決定它可以呼叫哪些工具和命令、哪些操作要等你點頭才生效，每一次操作都會被記錄下來；你還可以在那臺電腦上加上 FinShield 來保護它。
+可以把 FinTether 看作給你的 AI 代理的一個遙控器。透過它，AI 代理可以呼叫你某一臺電腦上的工具、在那裡執行命令。你在安裝常駐程式時把允許清單寫進那臺電腦上的 `access.toml`。列出的條目在 AI 代理呼叫時執行。沒有列出的名稱會在裝置上被拒絕。你還可以在那臺電腦上加上 FinShield 來限制命令的活動範圍。
 
 | 你可以讓 AI 代理做的事 | 會發生什麼 |
 |---|---|
-| **讀取檔案**（`fs_read`），限於你共享的那個資料夾 | 如果你的策略允許讀取，立即執行 |
-| **執行你宣告過的命令**（例如 `pytest` 或 `make build`） | 如果你把它標記為無害的讀取操作，立即執行；否則等待你審批 |
-| **寫入檔案**（`fs_write`），限於你允許的那個資料夾 | 一律等待你在瀏覽器中點選**批准** |
-| 那臺電腦上的其他工具和命令 | 你可以把它宣告為命令，讓 AI 代理在同樣的審批規則下呼叫 |
+| **工作區**（`shell = true`），在你指定的資料夾裡 | AI 代理在那裡執行專案的建置和測試。輸出會串流返回，最後給出結束碼 |
+| **命名命令**（一條精確的 argv，例如 `make build`） | AI 代理呼叫這個名稱時執行 |
+| 不在 `access.toml` 裡的任何東西 | 在裝置上被拒絕 |
 
 每一次操作都會記錄在閘道器和裝置兩邊的防篡改日誌裡。
 
-**舉個例子。**一個雲端程式設計 AI 代理修好了一個 bug，但整合測試只能在你辦公室的工作站上執行。它透過 FinTether 呼叫你宣告的 `run_tests` 命令，把審批連結交給你，你點選**批准**，測試輸出隨後回傳給 AI 代理。AI 代理自始至終沒有拿到 shell，工作站上的其他東西它也碰不到。
+**舉個例子。**一個雲端程式設計 AI 代理修好了一個 bug，但測試只能在你辦公室的 Mac 上執行。安裝時你為 `~/code/app` 選擇了工作區。AI 代理讓那台裝置同步分支並執行建置。命令執行期間 stdout 和 stderr 會串流返回，結束時帶上結束碼。
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Works with FinShield](https://img.shields.io/badge/works%20with-FinShield-0a7)](https://finaios.ai/zh-hant/products/finshield/)
@@ -38,9 +37,9 @@ FinTether 面向的是另一種情況：AI 代理執行在別處（雲端 AI 代
 
 | | 給 AI 代理一把 SSH 金鑰 | VPN 或通道 + 你自己的 MCP 伺服器 | FinTether |
 |---|---|---|---|
-| AI 代理能接觸到什麼 | 以該使用者身分拿到完整 shell | 你的伺服器暴露的一切 | 只有你列出的工具，且限於你選定的資料夾 |
-| 寫入前是否徵求你同意 | 否 | 除非你自己實作 | 一律需要，在瀏覽器中點選**批准** |
-| 按 AI 代理、按裝置授權，可撤銷 | 按金鑰 | 除非你自己實作 | 每個 AI 代理對每臺裝置一個 OAuth 授權；在所有者頁面撤銷 |
+| AI 代理能接觸到什麼 | 以該使用者身分拿到完整 shell | 你的伺服器暴露的一切 | 只有那台裝置 `access.toml` 裡的條目 |
+| 命令何時執行 | 金鑰可用時就會執行 | 除非你自己實作 | 列出的條目在被呼叫時執行。未列出的名稱在裝置上被拒絕 |
+| 每個 AI 代理的裝置 | 按金鑰 | 除非你自己實作 | 一個 AI 代理，多台裝置。AI 代理能看到每一台已登記的裝置，包括離線的 |
 | 每次呼叫都有記錄 | shell 歷史（如果有保留） | 除非你自己實作 | 閘道器和裝置上的雜湊鏈稽核日誌 |
 | 裝置所在網路是否需要入站連接埠 | 通常需要，或者用 VPN | 取決於工具 | 不需要：裝置主動向外連線 |
 
@@ -56,18 +55,18 @@ FinTether 面向的是另一種情況：AI 代理執行在別處（雲端 AI 代
 | **裝置守護程序**（`fintetherd`） | 在存放檔案和工具的電腦上背景執行的程式。它主動**向外**連線你的閘道器，所以這臺電腦的網路上不需要開放任何連接埠。 | 你希望 AI 代理存取的 Mac（Apple 晶片）或 Linux x86_64 電腦。Windows 情況見[平臺支援](#發布狀態與平臺)。 |
 | **你的 AI 代理** | 任何透過 HTTPS 使用 [MCP](https://modelcontextprotocol.io/) 的 AI 代理：Cursor、Codex、你自己的執行框架。FinTether 不包含聊天應用，也不包含大模型。 | 任何地方：雲端、你的筆電、另一臺伺服器 |
 
-還有一個人：**你，所有者**。你在閘道器上設定一個密碼，為每臺裝置配對，決定哪個 AI 代理可以使用哪些工具，並且在裝置上寫入任何內容之前點選**批准**。
+還有一個人：**你，所有者**。你在啟動閘道器時設定一次密碼，然後在每台裝置上綁定 AI 代理，並寫明它可以執行什麼。之後你只和 AI 代理交談。
 
-![FinTether 架構：AI 代理和操作者呼叫閘道器；已註冊的裝置主動外連；策略、審批和允許列表中的工具在裝置上執行；可選的 FinShield 執行防護；稽核日誌分別留在閘道器和裝置本地。](docs/architecture.png)
+![FinTether 架構：AI 代理呼叫閘道器；裝置主動外連；允許清單在裝置上執行；可選的 FinShield；稽核日誌留在閘道器和裝置上。](docs/architecture.png)
 
-一次請求的路徑：AI 代理呼叫你閘道器的 MCP 位址 → 閘道器檢查 AI 代理的權限，並透過裝置主動建立的連線轉發請求 → `fintetherd` 檢查你本地的策略，在你選定的資料夾內執行允許的工具（可選在 FinShield 中執行），只把結果傳回。你允許的讀取會立即執行；寫入會等待你在瀏覽器中點選。閘道器和裝置各自在本地磁碟上儲存防篡改的稽核日誌。
+一次請求的路徑：AI 代理呼叫你閘道器的 MCP 位址 → 閘道器確認 AI 代理身份，並透過裝置主動建立的連線轉送呼叫 → `fintetherd` 只在名稱位於 `access.toml` 時執行該條目，串流返回 stdout 和 stderr，並報告結束碼。`in` 是起始目錄，不是隔離牆。FinShield 是另一個產品，它可以限制命令的活動範圍。閘道器和裝置各自在本地磁碟上儲存防篡改的稽核日誌。
 
 ## 開始前需要準備
 
 - **一臺能執行閘道器、且裝置能夠存取的機器。**官方二進位適用於 Linux（x64 或 arm64）；在 Mac 上用 Docker 執行閘道器。閘道器使用自己的 TLS 憑證（私有或自簽 CA 即可，見 [standard-quickstart](docs/standard-quickstart.md)）。公開網域名稱是可選的。開源版不提供託管閘道器。
 - **裝置：**一臺 Apple 晶片的 Mac 或一臺 Linux x86_64 電腦，AI 代理工作期間必須在線。如果裝置休眠或 `fintetherd connect` 沒在執行，這次工具呼叫會立即失敗，沒有離線佇列。
 - **自備 AI 代理和模型。**FinTether 不帶聊天介面，也不帶大模型。
-- **規劃好限制。**資料夾、策略、審批和 FinShield 是你收緊 AI 代理能力範圍的手段。把兩臺電腦連起來，本身並不提供任何保護。
+- **規劃好限制。**每台裝置上的允許清單，以及可選的 FinShield，是你收緊 AI 代理能力範圍的手段。把兩臺電腦連起來，本身並不提供任何保護。
 
 ## 開始使用
 
@@ -75,9 +74,9 @@ FinTether 面向的是另一種情況：AI 代理執行在別處（雲端 AI 代
 
 1. **閘道器：**在裝置能夠存取的機器上執行 `fintether-gateway`。閘道器使用自己的 TLS 憑證（私有或自簽 CA 即可）。公開網域名稱是可選的。→ [standard-quickstart](docs/standard-quickstart.md)（本地試用）· [部署閘道器](docs/gateway-setup.zh-Hans.md)（公網 Linux 伺服器）
 2. **所有者：**開啟閘道器的一次性設定頁面，設定你的所有者密碼。→ [部署閘道器 § 建立所有者帳號](docs/gateway-setup.zh-Hans.md#5-创建所有者账号)
-3. **裝置：**在你的 Mac 或 Linux 電腦上執行 `fintetherd pair`，輸入閘道器位址和所有者頁面上產生的配對碼，然後讓 `fintetherd connect` 帶著你想共享的資料夾持續執行。→ [fintetherd](docs/fintetherd.zh-Hans.md)
-4. **AI 代理：**在閘道器上為 AI 代理登記一次，然後從 AI 代理發起登入，並選擇它可以使用的工具。→ [接入 AI 代理](docs/connect-an-agent.zh-Hans.md)
-5. **開始工作：**AI 代理讀取你允許的檔案，寫入前先徵求你的同意。→ [配對與審批](docs/pairing-and-approvals.zh-Hans.md)
+3. **AI 代理：**向閘道器登記（OAuth 2.1）並簽發綁定碼。→ [Standard 路徑](docs/standard-path.zh-Hant.md)
+4. **裝置：**在 Mac 或 Linux 電腦上執行 `fintetherd install`，輸入閘道器位址和綁定碼，並選擇工作區、命名命令或兩者都要。然後讓 `fintetherd connect` 持續執行。→ [Standard 契約](docs/standard-contract.zh-Hant.md)
+5. **開始工作：**讓 AI 代理使用一台、幾台或每一台裝置。它先呼叫 `list_devices`，再對一台裝置呼叫 `call_device_tool`。
 
 請從發布 tag 安裝，不要用 `main`，並在執行前先讀一遍腳本：
 
@@ -107,7 +106,7 @@ sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh
 | 在公網 Linux 伺服器上部署閘道器，並設定網域名稱和 TLS 憑證 | [部署閘道器](docs/gateway-setup.zh-Hans.md) |
 | 可選：用 Docker 執行標準模式閘道器（從本倉庫建置；不是主要安裝方式） | [packaging/gateway/README.md](packaging/gateway/README.md) |
 | 在裝置上安裝並執行 `fintetherd`，弄懂每個參數 | [fintetherd 使用指南](docs/fintetherd.zh-Hans.md) |
-| 允許裝置連線我的閘道器，審批 AI 代理的操作 | [配對與審批](docs/pairing-and-approvals.zh-Hans.md) |
+| 把裝置綁定到 AI 代理，並寫明它可以執行什麼 | [Standard 路徑](docs/standard-path.zh-Hant.md) |
 
 ### 接入 AI 代理
 
@@ -134,10 +133,9 @@ sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh
 | 控制 | 效果 |
 |---|---|
 | 加密 | AI 代理、瀏覽器和裝置都透過 HTTPS/TLS 連線閘道器。裝置在配對時還會記住（「釘選」）你閘道器的身分。 |
-| 裝置只能憑你的配對碼加入 | 所有者頁面產生的一次性配對碼，15 分鐘內有效，並需在裝置上確認 |
-| AI 代理存取 | OAuth 2.1 + PKCE。每個 AI 代理只獲得你在授權頁面上填寫的那些工具，且只針對一臺裝置。隨時可撤銷。 |
-| 寫入 | 一律等待你在瀏覽器中點選**批准** |
-| 裝置上 | 你的 `policy.json`、你指定的資料夾、可選的 FinShield |
+| 裝置只能憑綁定碼加入 | AI 代理簽發綁定碼，10 分鐘內有效，只能使用一次。你在裝置上確認 AI 代理 id |
+| AI 代理存取 | OAuth 2.1 + PKCE。沒有有效權杖的呼叫者會被拒絕 |
+| 裝置上 | `access.toml`。列出的條目在被呼叫時執行。`in` 是起始目錄。可選的 FinShield 可以限制命令 |
 | 記錄 | 閘道器和裝置上都有雜湊鏈稽核日誌；用 `fintether-cli audit-verify` 校驗 |
 
 詳情：[安全檢查清單](docs/gateway-setup.zh-Hans.md#安全检查清单)、[SECURITY.md](SECURITY.md)。
@@ -150,7 +148,7 @@ FinTether 讓 AI 代理使用你電腦上的工具和命令；FinShield 用作�
 
 | | 內建後端（預設） | 使用 FinShield |
 |---|---|---|
-| 工具如何執行 | 只能在你選定的資料夾內；寫入需要你批准。不是加固的沙箱。 | 每次工具執行都包在 FinShield 的系統級隔離裡 |
+| 工具如何執行 | `in` 只是起始目錄。不是加固的沙箱。 | 每次工具執行都包在 FinShield 的系統級隔離裡 |
 | 防護缺失時 | 不適用 | 失敗即關閉：工具不會執行 |
 | 安裝 | 無需額外安裝 | 安裝 FinShield，然後在 `fintetherd connect` 加上 `--execution-backend finsafe` |
 
@@ -196,6 +194,7 @@ FinTether 尚處於 1.0 之前。最新發布是 **v0.1.2**，在 [Releases 頁�
 
 | 文件 | 內容 |
 |---|---|
+| [standard-path.zh-Hant.md](docs/standard-path.zh-Hant.md) | 安裝、綁定並呼叫一台裝置 |
 | [standard-contract.zh-Hant.md](docs/standard-contract.zh-Hant.md) | 裝置允許清單、綁定碼和 MCP 行為 |
 | [http-api.md](docs/http-api.md) | 所有 HTTP 和 MCP 路由及其鑑權方式（英文） |
 | [developer-guide.md](docs/developer-guide.md) | crate、協定、`tools.toml`、嵌入、測試環境（英文） |
