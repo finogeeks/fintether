@@ -279,22 +279,27 @@ pub(super) async fn serve_io<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>
         .keep_alive(true)
         .serve_connection(TokioIo::new(stream), service)
         .with_upgrades();
-    let started = Instant::now();
-    tokio::pin!(http);
-    let finished = loop {
-        let slice = if long.load(Ordering::Relaxed) {
-            Duration::from_secs(30)
-        } else {
-            CONNECTION_DEADLINE
-        };
-        tokio::select! {
-            biased;
-            res = &mut http => break Some(res),
-            _ = tokio::time::sleep(slice) => {
-                let extend = long.load(Ordering::Relaxed)
-                    && started.elapsed() < Duration::from_secs(24 * 3600 + 60);
-                if !extend {
-                    break None;
+    // Drop the connection future before waiting on an upgrade. A normal
+    // request never sends one; leaving the future alive would hold the sender
+    // and the connection permit forever. An upgrade is already in the oneshot.
+    let finished = {
+        tokio::pin!(http);
+        let started = Instant::now();
+        loop {
+            let slice = if long.load(Ordering::Relaxed) {
+                Duration::from_secs(30)
+            } else {
+                CONNECTION_DEADLINE
+            };
+            tokio::select! {
+                biased;
+                res = &mut http => break Some(res),
+                _ = tokio::time::sleep(slice) => {
+                    let extend = long.load(Ordering::Relaxed)
+                        && started.elapsed() < Duration::from_secs(24 * 3600 + 60);
+                    if !extend {
+                        break None;
+                    }
                 }
             }
         }
@@ -427,6 +432,16 @@ mod tests {
         .await;
         assert!(reply.starts_with("HTTP/1.1 404"));
         assert!(reply.contains("strict-transport-security:"));
+        // More requests than the accept slot count. A finished response must
+        // release its slot or later handshakes are dropped.
+        for _ in 0..40 {
+            let reply = exchange(
+                TcpStream::connect(setup_addr).await.unwrap(),
+                &format!("GET /setup HTTP/1.1\r\nHost: {setup_addr}\r\nConnection: close\r\n\r\n"),
+            )
+            .await;
+            assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        }
         let wildcard = TcpListener::bind("0.0.0.0:0").await.unwrap();
         assert!(validate_setup_listener(&wildcard).is_err());
         stop.send(true).unwrap();
