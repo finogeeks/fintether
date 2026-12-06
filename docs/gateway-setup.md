@@ -2,45 +2,61 @@
 
 # Set up the gateway
 
-You run the gateway yourself. Agents call it, you sign in to it, and devices connect out to it. It can run on any machine the device can reach. The gateway presents its own TLS certificate (a private or self-signed CA is fine). A public domain is optional.
+You run the gateway yourself. Agents sign in to it and call it, and devices connect out to it. It checks who the agent is and relays calls. It does not decide what a device may run; each device does that in its own `access.toml`.
 
-This guide is the **public Linux server** option: a Linux server or cloud VM with a public IP, a domain name, and a public TLS certificate. Keep the steps below for that option. For a local or private-CA setup, see [standard-quickstart](standard-quickstart.md) or [Getting started](getting-started.md). Words like *owner origin* or *http-bind* are explained in [Concepts](concepts.md).
+The gateway can run on any machine the device can reach: a Linux machine on your network, a cloud VM, or a Mac running Docker. It presents its own TLS certificate. A private or self-signed CA is fine, and a public domain is optional. Words like *origin* or *http-bind* are explained in [Concepts](concepts.md).
 
-The official binary is Linux (x64 or arm64). There is no native macOS gateway binary; on a Mac, run the gateway in Docker ([packaging/gateway](../packaging/gateway/README.md) — not the primary Standard install).
+The official gateway binary is Linux (x64 or arm64). There is no native macOS gateway binary; on a Mac, [run the gateway in Docker](#run-the-gateway-in-docker-mac). The Linux binary is the main path for a long-running gateway.
 
-**Time:** about 30 minutes. **For this option you need:** a Linux server with a public IP address and `sudo`, a domain name you control, and the `fintether-gateway` program ([get it](getting-started.md#what-you-need)).
+**A Standard release has not been published yet.** Build `fintether-gateway` from current `main` ([build from source](build-from-source.md)). The gateway installer and archives on the Releases page do not follow this setup.
 
-## 1. Point a domain name at your server
+## 1. Choose the address
 
-In your DNS provider, create an **A** record (IPv4) or **AAAA** record (IPv6) such as `gw.example.com` → your server's IP address.
+Everyone uses one exact address for the gateway, its **origin**: `https://` + host + `:port`. Pick a host name or IP that the device and the agent can both reach, and that your certificate will name:
+
+| Where | Example origin |
+|---|---|
+| Same computer as the device | `https://localhost:8788` |
+| A machine on your network | `https://192.168.1.20:8788` or `https://gw.lan:8788` |
+| A server with a domain | `https://gw.example.com:8788` |
+
+Open the gateway port (this guide uses **8788**) to the devices and agents that need it. If you use a cloud firewall or `ufw`, allow `8788/tcp` there.
 
 **Using Cloudflare DNS?** Set the record to **DNS only (grey cloud)**. The orange-cloud proxy puts Cloudflare in the middle, and the gateway rejects proxied requests.
 
-Open the firewall for the gateway port (this guide uses **8788**) and, if you use the simplest certificate method below, port **80**:
-
-```sh
-sudo ufw allow 22/tcp     # SSH
-sudo ufw allow 8788/tcp   # FinTether gateway (owner pages, OAuth, /mcp, devices)
-sudo ufw allow 80/tcp     # only for Let's Encrypt HTTP validation
-sudo ufw enable
-```
-
-Also allow these ports in your cloud provider's security group if it has one.
-
 ## 2. Get a TLS certificate
 
-The gateway must hold its own certificate and private key as two PEM files. It cannot sit behind nginx, Caddy, or a Cloudflare proxy. Choose one option:
+The gateway must hold its own certificate and private key as two PEM files. It cannot sit behind nginx, Caddy, Traefik, or a Cloudflare proxy. Choose one:
 
-| Option | Good for | Cost |
+| Option | Good for | Every device and agent must trust a CA file? |
 |---|---|---|
-| **A. Let's Encrypt, HTTP validation** (recommended) | A server where port 80 can be opened | Free, renews every ~60 days |
-| **B. Let's Encrypt, DNS validation** | Port 80 cannot be opened | Free; automatic renewal needs your DNS provider's certbot plugin and API token |
-| **C. A certificate you already have** | Company certificate or one bought from a commercial certificate authority | Depends on provider |
-| **D. Private CA** | Internal networks only | Free, but every device and agent must be told to trust your CA |
+| **A. Private CA** (recommended for a home or office network) | Any address, including a LAN IP | Yes |
+| **B. Let's Encrypt** | A public domain name | No |
+| **C. A certificate you already have** | Company PKI or a commercial CA | Only if it is private |
 
-Not supported: an HTTP reverse proxy in front of the gateway (nginx, Caddy, Traefik, Cloudflare orange cloud), and Cloudflare "Origin CA" certificates (only Cloudflare's own proxy trusts them).
+### Option A: private CA
 
-### Option A: Let's Encrypt with certbot (HTTP validation)
+For a quick test on one computer, `bash scripts/gen-test-tls.sh <folder>` makes a 30-day test CA and a certificate for `localhost` and `127.0.0.1`.
+
+For another name or IP, make your own CA and certificate. Set `NAME` to the host in your origin. For an IP address, change `DNS:` to `IP:` in the `subjectAltName` line:
+
+```sh
+NAME=gw.lan
+mkdir -p -m 700 tls && cd tls
+openssl req -x509 -new -nodes -newkey rsa:2048 -keyout ca.key -out ca.pem -days 365 \
+  -subj "/CN=My FinTether CA" \
+  -addext "basicConstraints=critical,CA:TRUE,pathlen:0" -addext "keyUsage=critical,keyCertSign,cRLSign"
+openssl req -new -nodes -newkey rsa:2048 -keyout privkey.pem -out server.csr -subj "/CN=$NAME"
+printf 'basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:%s\n' "$NAME" > server.ext
+openssl x509 -req -in server.csr -CA ca.pem -CAkey ca.key -CAcreateserial -out fullchain.pem -days 365 -sha256 -extfile server.ext
+chmod 600 ca.key privkey.pem
+```
+
+The gateway uses `fullchain.pem` and `privkey.pem`. Copy only `ca.pem` (public) to each device and agent. On a device, set `FINTETHER_TLS_CA_FILE=/path/to/ca.pem` for `fintetherd install`, `approve-signin` and `connect`. Each agent must trust the CA too ([Connect an agent](connect-an-agent.md)). Keep `ca.key` private and never turn certificate checking off.
+
+### Option B: Let's Encrypt (public domain)
+
+Point an **A** or **AAAA** record such as `gw.example.com` at the server, open port 80 briefly, and run:
 
 ```sh
 sudo apt-get update && sudo apt-get install -y certbot
@@ -48,85 +64,49 @@ sudo certbot certonly --standalone -d gw.example.com \
   --agree-tos -m you@example.com --non-interactive
 ```
 
-Certbot briefly listens on port 80 to prove you own the domain, then saves:
-
-- `/etc/letsencrypt/live/gw.example.com/fullchain.pem`: the certificate (public)
-- `/etc/letsencrypt/live/gw.example.com/privkey.pem`: the private key (secret)
-
-### Option B: Let's Encrypt with DNS validation
-
-Use a certbot DNS plugin for your provider, for example `certbot-dns-cloudflare` with a scoped API token saved in a `0600` credentials file. Plain `certbot --manual --preferred-challenges dns` works once but does **not** renew by itself.
+Certbot saves `/etc/letsencrypt/live/gw.example.com/fullchain.pem` (certificate) and `privkey.pem` (private key). If port 80 cannot be opened, use a certbot DNS plugin for your provider. Cloudflare "Origin CA" certificates do not work (only Cloudflare's own proxy trusts them).
 
 ### Option C: your own certificate
 
-You need the full chain (your certificate followed by the intermediate certificates) in one PEM file, and the matching private key in another. The name in the certificate must match your domain.
+You need the full chain (your certificate, then the intermediates) in one PEM file and the matching private key in another. The name in the certificate must match the host in your origin.
 
-### Option D: private CA
+## 3. Install the gateway on Linux
 
-Create your CA with your usual tools (the repo's `scripts/gen-test-tls.sh` makes a 30-day test CA for `localhost` only, which is for trials). On every device, set `FINTETHER_TLS_CA_FILE=/path/to/ca.pem` for `fintetherd pair` and `connect`. Each agent must trust the CA too (see [Connect an agent](connect-an-agent.md)). Never turn certificate checking off.
-
-## 3. Install the gateway and give it a private place for its files
-
-Linux gateway release tarballs contain **`fintether-gateway`** and **`fintether-cli`** (musl-linked).
-
-### Automated install (recommended)
-
-Download and read the script (do **not** pipe curl into sh for production gateways):
-
-```sh
-VER=0.1.0
-curl -fsSL -o install-gateway.sh \
-  "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install-gateway.sh"
-less install-gateway.sh
-sudo FINTETHER_VERSION="${VER}" sh install-gateway.sh
-```
-
-The script requires **root**, verifies checksums like `install.sh`, installs binaries to `/usr/local/bin` (override with `FINTETHER_PREFIX`, not `FINTETHER_INSTALL_DIR`), creates the `fintether` user, `gateway-data` and `tls` directories (mode `0700`), writes `/etc/fintether/gateway.env` and the systemd unit **only if missing**, and does **not** copy TLS certificates. Re-running upgrades binaries only. Use `sudo sh install-gateway.sh --enable` to `daemon-reload`, enable, and start after you have TLS and `gateway.env` ready.
-
-### Manual install
+Copy the `fintether-gateway` you built (and `fintether-cli`, optional) to the server, then give it its own user and private folders:
 
 ```sh
 sudo install -m 755 fintether-gateway fintether-cli /usr/local/bin/
 sudo useradd --system --home-dir /var/lib/fintether --shell /usr/sbin/nologin fintether || true
 sudo install -d -m 700 -o fintether -g fintether /var/lib/fintether/gateway-data
 sudo install -d -m 700 -o fintether -g fintether /etc/fintether/tls
-sudo cp /etc/letsencrypt/live/gw.example.com/fullchain.pem \
-        /etc/letsencrypt/live/gw.example.com/privkey.pem /etc/fintether/tls/
+sudo cp fullchain.pem privkey.pem /etc/fintether/tls/
 sudo chown fintether:fintether /etc/fintether/tls/*.pem
 sudo chmod 600 /etc/fintether/tls/*.pem
 ```
 
-The gateway runs as its own unprivileged `fintether` user. It refuses data folders that other users can read.
+Build on the same kind of machine you run on, or build inside a Linux container for that architecture. The gateway refuses data folders that other users can read.
 
 ## 4. Run the gateway
 
 ### What each option means
 
-| Option (environment variable) | What it means | Use |
+| Option (environment variable) | What it means | Example |
 |---|---|---|
-| `--owner-origin` (`FINTETHER_OWNER_ORIGIN`) | The exact public address of your gateway: `https://` + host + `:port`, nothing after it. Browsers, devices and agents must all use exactly this. Setting it turns on the secure **Standard mode**. | `https://gw.example.com:8788` |
-| `--http-bind` (`FINTETHER_HTTP_BIND`) | Address and port of the main **HTTPS** listener (the name is historical). Owner pages, OAuth, `/mcp` and device connections all use it. Default `127.0.0.1:8788`, reachable only from the server itself. | `0.0.0.0:8788` |
-| `--owner-setup-bind` (`FINTETHER_OWNER_SETUP_BIND`) | Address of the one-time owner setup page (plain HTTP). On a **native/binary** install, must be loopback (`127.0.0.1`); the gateway refuses other addresses. In the **production Docker image** (`FINTETHER_GATEWAY_IN_CONTAINER=1`), the entrypoint sets `0.0.0.0:8790` inside the container so `docker -p` works; you still reach setup at **`http://127.0.0.1:8790/setup` on the Docker host** by publishing **`127.0.0.1:8790:8790` only**. Default `127.0.0.1:8790`. | `127.0.0.1:8790` (binary); Docker: host `127.0.0.1:8790:8790` |
-| `--data-dir` (`FINTETHER_DATA_DIR`) | Where the gateway keeps its database (`owner.sqlite3`), signing key (`gateway-signing.key`) and audit log (`owner-audit.jsonl`). Required. Use an absolute path. | `/var/lib/fintether/gateway-data` |
+| `--owner-origin` (`FINTETHER_OWNER_ORIGIN`) | The gateway's origin from step 1: `https://` + host + `:port`, nothing after it. Devices and agents must use exactly this. Setting it turns on Standard mode. | `https://gw.example.com:8788` |
+| `--http-bind` (`FINTETHER_HTTP_BIND`) | Address and port of the HTTPS listener (the name is historical). OAuth, `/mcp` and device connections all use it. Default `127.0.0.1:8788`, reachable only from this machine. | `0.0.0.0:8788` |
+| `--owner-setup-bind` (`FINTETHER_OWNER_SETUP_BIND`) | The one-time setup page (plain HTTP). Must be loopback on a binary install. Default `127.0.0.1:8790`. | `127.0.0.1:8790` |
+| `--data-dir` (`FINTETHER_DATA_DIR`) | Where the gateway keeps its database and signing key. Required. Use an absolute path. | `/var/lib/fintether/gateway-data` |
 | `--tls-cert` (`FINTETHER_TLS_CERT`) | Your certificate file (full chain). Required. | `/etc/fintether/tls/fullchain.pem` |
 | `--tls-key` (`FINTETHER_TLS_KEY`) | Your private key file. Required. | `/etc/fintether/tls/privkey.pem` |
 
-Recovery options, used only with the gateway stopped:
+Options you can ignore: `--bind`, `--mcp-bind`, `--audit-log` and `--insecure-http` belong to an old developer-only token mode and do nothing in Standard mode.
 
-| Option | When |
-|---|---|
-| `--owner-reset` | You lost the owner password. Asks you to type `RESET` and a new password. Revokes all agent grants. |
-| `--gateway-key-revoke`, `--gateway-key-recover` | Emergency handling of the gateway's signing key. See [http-api.md](http-api.md). |
-
-Options you can ignore: `--bind`, `--mcp-bind`, `--audit-log` and `--insecure-http` belong to the old developer-only **legacy token mode** and do nothing in Standard mode. There is no `--version` option yet.
-
-**Port 443?** You may use `https://gw.example.com` on port 443 if the process is allowed to bind it (root or `CAP_NET_BIND_SERVICE`), but 8788 is the tested default.
+**Port 443?** You may use `https://gw.example.com` on port 443 if the process may bind it (root or `CAP_NET_BIND_SERVICE`), but 8788 is the tested default.
 
 ### Try it in the foreground first
 
 ```sh
-sudo -u fintether env RUST_LOG=warn,fintether_owner_web_refusal=info \
-  /usr/local/bin/fintether-gateway \
+sudo -u fintether /usr/local/bin/fintether-gateway \
   --owner-origin https://gw.example.com:8788 \
   --http-bind 0.0.0.0:8788 \
   --owner-setup-bind 127.0.0.1:8790 \
@@ -135,10 +115,10 @@ sudo -u fintether env RUST_LOG=warn,fintether_owner_web_refusal=info \
   --tls-key /etc/fintether/tls/privkey.pem
 ```
 
-Until the owner account exists, the public port answers every request with **"Request refused"** (log reason `owner_not_provisioned`). That is expected. Do step 5 now, then check from your laptop:
+Until setup is done (step 5), the HTTPS port answers every request with **Request refused** (log reason `owner_not_provisioned`). That is expected. Do step 5 now, then check from another machine:
 
 ```sh
-curl -sS https://gw.example.com:8788/.well-known/oauth-protected-resource
+curl -sS https://gw.example.com:8788/.well-known/oauth-protected-resource   # add --cacert ca.pem for a private CA
 # → JSON containing "resource":"https://gw.example.com:8788/mcp"
 ```
 
@@ -149,7 +129,6 @@ Once that works, stop the foreground gateway (Ctrl-C) and install the service.
 `/etc/fintether/gateway.env`:
 
 ```sh
-RUST_LOG=warn,fintether_owner_web_refusal=info
 FINTETHER_OWNER_ORIGIN=https://gw.example.com:8788
 FINTETHER_HTTP_BIND=0.0.0.0:8788
 FINTETHER_OWNER_SETUP_BIND=127.0.0.1:8790
@@ -199,34 +178,25 @@ sudo systemctl enable --now fintether-gateway
 journalctl -u fintether-gateway -f      # logs use UTC timestamps
 ```
 
-## 5. Create the owner account
+## 5. One-time setup password
 
-Do this **immediately** after the first start. Until an owner exists, anyone who can reach port 8790 *on the server itself* could create it.
+Do this right after the first start. Until it is done, anyone who can reach port 8790 *on the gateway machine itself* could do it.
 
-On your laptop, open an SSH tunnel to the setup page:
+If the gateway is remote, open an SSH tunnel from your laptop:
 
 ```sh
 ssh -L 127.0.0.1:8790:127.0.0.1:8790 you@gw.example.com
 ```
 
-Open **http://127.0.0.1:8790/setup** in your laptop's browser. You choose a password of at least 15 characters and confirm it. FinTether does not generate a password, email it, or show it again. The setup page then closes forever (HTTP 410). It does not write a password file.
+Open **http://127.0.0.1:8790/setup** and choose a password of at least 15 characters. The page then closes for good (HTTP 410).
 
-Sign in at **https://gw.example.com:8788/owner** with that same password. You will use this page to create pairing codes, approve agents and writes, and revoke access. Keep it bookmarked. When an agent later asks for a password in the browser, it is this password. **Verify password again** on this page is the same password. It does not create another account and it does not change the password. It refreshes about 15 minutes of freshness for pairing and approvals.
+This password only lets the gateway process start serving. It is not how you grant devices, agents or commands, and nothing in the setup uses it again. After setup, the page offers an owner sign-in link; you do not need it. Devices and agents are bound on each device with `fintetherd install` ([Getting started](getting-started.md#4-install-fintetherd-on-the-device)).
 
-**Lost the password?** This is not a lookup. Reset sets a new password and revokes every agent grant. Stop the gateway, then on the server:
+## 6. Keep the certificate valid
 
-```sh
-sudo systemctl stop fintether-gateway
-sudo -u fintether /usr/local/bin/fintether-gateway --owner-reset \
-  --data-dir /var/lib/fintether/gateway-data --owner-origin https://gw.example.com:8788
-sudo systemctl start fintether-gateway
-```
+The gateway loads the certificate when it starts, so **restart** it after you replace or renew the certificate. A restart drops device connections for a moment; `fintetherd connect` reconnects by itself.
 
-All agent grants are revoked; agents must sign in again.
-
-## 6. Keep the certificate renewed
-
-The gateway loads the certificate when it starts, so it must be **restarted** after renewal. With option A, add a certbot hook that copies the new files and restarts the gateway:
+With Let's Encrypt, add a certbot deploy hook that copies the new files and restarts the gateway:
 
 ```sh
 sudo install -d /etc/letsencrypt/renewal-hooks/deploy
@@ -246,50 +216,63 @@ sudo chmod 755 /etc/letsencrypt/renewal-hooks/deploy/fintether.sh
 sudo certbot renew --dry-run
 ```
 
-A restart drops device connections for a moment; `fintetherd connect` reconnects by itself without a new pairing code.
-
 ## 7. Back up
 
-Back up `/var/lib/fintether/gateway-data` (especially `gateway-signing.key`) and your TLS key, privately. Devices remember the gateway's signing key; if you lose it, devices have to be paired again.
+Back up the gateway data folder (`/var/lib/fintether/gateway-data`, including `gateway-signing.key`) and your TLS key, privately. Bound devices remember this gateway; if you lose the data folder, devices have to be installed again.
+
+## Run the gateway in Docker (Mac)
+
+On a Mac, Docker is the intended way to run the gateway. The image is built from this repository ([packaging/gateway](../packaging/gateway/README.md)); no published image is needed. Put your certificate in a folder as `cert.pem` and `key.pem` (for a `gen-test-tls.sh` folder, copy `fullchain.pem` to `cert.pem` and `privkey.pem` to `key.pem`).
+
+**Device on the same Mac.** From the repository root:
+
+```sh
+export FINTETHER_TLS_DIR=/path/to/tls
+export FINTETHER_OWNER_ORIGIN=https://localhost:8788
+docker compose -f packaging/gateway/docker-compose.yml up -d --build
+```
+
+The compose file publishes `127.0.0.1:8788` and `127.0.0.1:8790` on the Mac only.
+
+**Devices on other machines.** Publish the HTTPS port on the Mac's network address, keep the setup port on loopback, and use an origin and certificate for the Mac's LAN name or IP:
+
+```sh
+docker build -f packaging/gateway/Dockerfile -t fintether-gateway:local .
+docker run -d --name fintether-gateway \
+  -p 8788:8788 -p 127.0.0.1:8790:8790 \
+  -v fintether-gateway-data:/var/lib/fintether \
+  -v /path/to/tls:/tls:ro \
+  -e FINTETHER_OWNER_ORIGIN=https://mac.lan:8788 \
+  -e FINTETHER_TLS_CERT=/tls/cert.pem -e FINTETHER_TLS_KEY=/tls/key.pem \
+  fintether-gateway:local
+```
+
+Then do the one-time setup at **http://127.0.0.1:8790/setup** on the Mac (step 5).
+
+- Never publish the setup port on all interfaces (`-p 8790:8790` or `0.0.0.0:8790`). Until setup is done, anyone who reaches it could complete setup.
+- The host port and `FINTETHER_OWNER_ORIGIN` must match. If 8788 is taken, publish another host port (for example `38788:8788`) and set the origin to `https://…:38788`.
+- The named volume keeps the gateway's data across restarts. The entrypoint sets it to mode `0700` on start.
+- The root `docker-compose.yml` is a developer test harness, not this gateway.
 
 ## Security checklist
 
-- Keep `--owner-setup-bind` on `127.0.0.1` on bare metal; never expose 8790 on a LAN interface. In Docker, publish **`127.0.0.1:8790:8790`** on the host only (not `0.0.0.0:8790:8790`).
-- Only the gateway port (8788) needs to be public. The owner sign-in page shares that port with `/mcp`; if you want fewer eyes on it, restrict the port by source IP or reach it over a VPN.
-- Run the gateway as the unprivileged `fintether` user; keep data folders `0700` and keys `0600`.
+- Keep `--owner-setup-bind` on `127.0.0.1` on a binary install; in Docker, publish `127.0.0.1:8790:8790` only.
+- Only the HTTPS port (8788) needs to be reachable. Restrict it by source IP or reach it over a VPN if you want fewer eyes on it.
+- Run the gateway as an unprivileged user; keep data folders `0700` and keys `0600`.
 - Never set `FINTETHER_INSECURE_*` variables on a network.
-- Give each agent the fewest tools it needs (`fs_read` unless it really must write).
-- Check the audit log now and then: `fintether-cli audit-verify --audit-log /var/lib/fintether/gateway-data/owner-audit.jsonl`.
+- Keep each device's `access.toml` short. A workspace entry can reach anything the device user can; FinShield, a separate product, can confine commands ([FinShield](finshield.md)).
 
 ## Troubleshooting
 
 | Symptom or log `reason=` | Cause | Fix |
 |---|---|---|
-| `FINTETHER_ADMIN_TOKEN must be set` | No `--owner-origin`, so legacy mode started | Set `--owner-origin` / `FINTETHER_OWNER_ORIGIN` |
+| `FINTETHER_ADMIN_TOKEN must be set` | No `--owner-origin`, so the old developer mode started | Set `--owner-origin` / `FINTETHER_OWNER_ORIGIN` |
 | `owner mode requires direct TLS certificate and key` | Missing `--tls-cert` or `--tls-key` | Pass both PEM files |
-| `owner setup must bind an explicit loopback address` | Binary: `--owner-setup-bind` is not loopback; or Docker: LAN IP / wildcard without container entrypoint | Binary: `127.0.0.1:8790`. Docker: use the production image entrypoint; publish `127.0.0.1:8790:8790` on the host |
+| `owner setup must bind an explicit loopback address` | `--owner-setup-bind` is not loopback on a binary install | Use `127.0.0.1:8790`. In Docker, use the image entrypoint and publish `127.0.0.1:8790:8790` |
+| Every request says **Request refused**; log shows `owner_not_provisioned` | Setup not done yet | Do step 5 |
+| `/setup` returns 410 | Setup is already done | Nothing else needs that password |
 | `forwarded_header_forbidden` (403) | A reverse proxy or Cloudflare orange cloud | Connect directly; grey-cloud DNS |
-| `host_mismatch` / `post_origin_missing_or_mismatch` | URL used ≠ `--owner-origin` | Same scheme, host and port everywhere |
-| `/setup` returns 410 | Owner already exists. The password is the one you chose then. It is not shown again | Sign in at `/owner`. Use `--owner-reset` only if that password is lost. Reset revokes every agent grant |
-| Every page says "Request refused" and the log shows `owner_not_provisioned` | No owner yet | Create the owner (step 5) |
+| `host_mismatch` / `post_origin_missing_or_mismatch` | The address used is not exactly `--owner-origin` | Same scheme, host and port everywhere |
+| Devices or agents fail TLS | Private CA not trusted, or the certificate name does not match the origin | Give them `ca.pem`; make the certificate's `subjectAltName` match the host |
 | Clients fail TLS right after renewal | Gateway not restarted | `systemctl restart fintether-gateway` |
 | Data appears "lost" after a restart | A relative `--data-dir` | Use an absolute path |
-
-## Docker?
-
-The `packaging/gateway` image can start **Standard owner mode** when you set `FINTETHER_OWNER_ORIGIN` (or pass `--owner-origin`) plus mounted `FINTETHER_TLS_CERT` / `FINTETHER_TLS_KEY` — see [packaging/gateway/README.md](../packaging/gateway/README.md). The entrypoint does **not** require legacy `FINTETHER_ADMIN_TOKEN` / MCP bearer tokens in that case.
-
-On the **Docker host** (Mac or Linux), complete first-time owner setup at **http://127.0.0.1:8790/setup**, the same URL as the binary path. Publish loopback only:
-
-```sh
-docker run --rm \
-  -p 127.0.0.1:8788:8788 \
-  -p 127.0.0.1:8790:8790 \
-  … # TLS mounts and FINTETHER_OWNER_ORIGIN — see packaging/gateway/README.md
-```
-
-Never use `-p 8790:8790` or `-p 0.0.0.0:8790:8790`. If **8790** is published on all host interfaces, a non-browser client that sends `Host: 127.0.0.1:8790` and the loopback `Origin` on POST could complete setup until an owner exists (then HTTP 410); host loopback publish is the security boundary. After setup, use HTTPS at your `--owner-origin` (the **8788** mapping) for `/owner` and agent traffic. Remote Linux Docker host: `ssh -L 127.0.0.1:8790:127.0.0.1:8790 …` as in step 5 above. For compose, use [`packaging/gateway/docker-compose.yml`](../packaging/gateway/docker-compose.yml) (not the repo-root harness); see [packaging/gateway/README.md](../packaging/gateway/README.md). The production image entrypoint sets **`0700`** on `FINTETHER_DATA_DIR` before start so named volumes pass owner-only storage checks on first `up`.
-
-If **host port 8788** is already in use on the Docker host (Mac or Linux), do not publish a different host port without updating the owner origin. Use a compose override with `ports: !override`, map loopback to another host port (for example `127.0.0.1:38788:8788`), keep `127.0.0.1:8790:8790`, and set `FINTETHER_OWNER_ORIGIN` to that same host port (for example `https://localhost:38788`). Browsers, devices, and agents must use exactly that origin.
-
-Docker is still **not** the primary supported production install (musl tarball / `install-gateway.sh`). It is a documented packaging option once TLS and host loopback publishes are in place.

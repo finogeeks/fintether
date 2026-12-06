@@ -1,15 +1,13 @@
 **English** · [简体中文](build-from-source.zh-Hans.md)
 
-# Build from source (advanced)
+# Build from source
 
-**For developers and contributors only.** First-time operators and AI agents should use [agent-setup.md](agent-setup.md) with release binaries and `install.sh` / `install-gateway.sh` from [GitHub Releases](https://github.com/finogeeks/fintether/releases) — not this page.
-
-Use this path if you want to change FinTether, or to run the scripted [standard-quickstart.md](standard-quickstart.md) contract test from a clone.
+A Standard release has not been published yet, so building from current `main` is how you get `fintether-gateway` and `fintetherd` today. The binaries and installers on the Releases page do not follow the Standard setup.
 
 ## Linux (Debian/Ubuntu)
 
 ```sh
-sudo apt-get install -y build-essential pkg-config libssl-dev git curl python3 jq
+sudo apt-get install -y build-essential pkg-config libssl-dev git curl
 curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
 source "$HOME/.cargo/env"
 git clone https://github.com/finogeeks/fintether.git
@@ -17,13 +15,9 @@ cd fintether
 cargo build --release --locked -p fintether-server -p fintetherd -p fintether-cli --bins
 ```
 
-## macOS (Apple silicon)
+## macOS
 
-Install the Xcode command-line tools (`xcode-select --install`) and [rustup](https://rustup.rs/), then run the same `git clone` and `cargo build` commands.
-
-## Windows
-
-Install [rustup](https://rustup.rs/) and the MSVC toolchain, then clone and build `fintetherd` (release CI uses `x86_64-pc-windows-msvc`). The gateway and CLI remain **Linux-focused** for production; there is no Windows gateway release artifact yet. GitHub Actions runs fmt/clippy/tests on Linux, macOS, and Windows.
+Install the Xcode command-line tools (`xcode-select --install`) and [rustup](https://rustup.rs/), then run the same `git clone` and `cargo build` commands. On a Mac, use the `fintetherd` you build here. The gateway runs in Docker on a Mac ([gateway-setup § Docker](gateway-setup.md#run-the-gateway-in-docker-mac)); that image builds the gateway from this repository.
 
 ## Result
 
@@ -31,9 +25,9 @@ The programs are in `target/release/`:
 
 | File | Put it on |
 |---|---|
-| `fintether-gateway` | The gateway server |
-| `fintetherd` | Each device |
-| `fintether-cli` | Wherever you check audit logs (operator/developer tool; not needed on devices) |
+| `fintether-gateway` | The gateway machine (Linux) |
+| `fintetherd` | Each device (Mac or Linux) |
+| `fintether-cli` | Optional developer tools; not needed on devices |
 
 Copy them to `/usr/local/bin` (server) or `~/.local/bin` (device). Build on the same kind of machine you will run on (for example, build `fintetherd` for a Mac on a Mac).
 
@@ -42,5 +36,6 @@ Notes:
 - `rust-toolchain.toml` selects the Rust version automatically.
 - Keep `--locked` so you build exactly the dependency versions in `Cargo.lock`.
 - Build all three packages in one command as shown; do not combine several `-p` with `--bin`.
+- To build only one program: `-p fintetherd --bins` on a device, `-p fintether-server --bins` on a gateway.
 
-Building, testing and the Docker test harness for contributors: [developer-guide.md](developer-guide.md), [developing.md](developing.md).
+Next: [Getting started](getting-started.md). Building, testing and the test harness for contributors: [developer-guide.md](developer-guide.md), [developing.md](developing.md).

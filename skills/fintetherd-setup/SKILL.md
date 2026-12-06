@@ -1,128 +1,86 @@
 ---
 name: fintetherd-setup
-description: Install and verify fintetherd on macOS arm64 or Linux x64 using install.sh and release binaries. Gateway is usually on another machine. TTY pairing pause, explicit data dir, no Rust.
-version: 0.1.2
+description: Build fintetherd from current main on macOS or Linux, have the human run the interactive `fintetherd install` (gateway address, code, workspace and/or named commands), then keep `fintetherd connect` running.
 platforms:
-  - macos-arm64
-  - linux-x64
+  - macos
+  - linux
 ---
 
 # FinTether device setup (`fintetherd`)
 
-You are on the **device machine** (Mac or Linux PC with files/tools). The **gateway** almost always runs on **another computer** (Linux server). Ask the human for the gateway **owner origin** if you do not have it (example: `https://gw.example.com:8788`).
+You are on the **device**: the Mac or Linux computer whose files and tools the human's agent will use. The gateway may be this machine or another one. Ask the human for the gateway **origin** (for example `https://gw.example.com:8788`) and, for a private CA, the path to its `ca.pem`.
 
 Human overview: [docs/agent-setup.md](../../docs/agent-setup.md). Detail: [docs/fintetherd.md](../../docs/fintetherd.md).
 
-## Pin version
-
-```sh
-export FINTETHER_VERSION=0.1.2
-export REPO=finogeeks/fintether
-```
-
-Release assets: `fintetherd-v${FINTETHER_VERSION}-macos-arm64.tar.gz` or `…-linux-x64.tar.gz` plus `SHA256SUMS` from [GitHub Releases](https://github.com/finogeeks/fintether/releases). Installer: `https://raw.githubusercontent.com/${REPO}/v${FINTETHER_VERSION}/install.sh`.
-
-## Platform stop conditions
-
-| Platform | `fintetherd` release? | Action if missing |
-|---|---|---|
-| macOS Apple silicon | Yes | Continue |
-| Linux x86_64 | Yes | Continue |
-| Linux arm64 | **No** at v0.1.2 | **Stop** — no cargo fallback |
-| Intel Mac, Windows | No | **Stop** |
-
-There is **no** macOS gateway binary — do not try to host the gateway on this Mac for a binary-only setup.
+A Standard release has not been published yet. Build from current `main`. Do not use the installers or archives on the Releases page.
 
 ## Forbidden
 
-- `FINTETHER_INSECURE_SKIP_CHECKSUM` or any `FINTETHER_INSECURE_*` / `FINTETHER_ALLOW_UNPINNED_GATEWAY`.
-- Pairing code in argv or env (e.g. `FINTETHER_PAIRING_CODE`) — `fintetherd pair` is **TTY-only**.
-- Silent `xattr -c` on macOS — follow [Gatekeeper steps](../../docs/fintetherd.md#macos-allow-an-unsigned-download); pause for human.
-- Editing shell rc or installing into system paths without human consent.
-- Reusing a data dir that already has `pairing.json` unless human asked to reuse.
+- Typing, pasting, or passing a sign-in or binding code. `fintetherd install` and `approve-signin` read the code only from a real terminal and refuse it in argv or the environment.
+- Answering the install prompts for the human, including the workspace warning and the bind confirmation.
+- Any `FINTETHER_INSECURE_*` variable, or turning off certificate checks.
+- Reusing a data folder that already has `pairing.json`, unless the human asked.
+- Editing shell rc files, LaunchAgents, or system paths without the human's consent.
+- Windows: not part of Standard. Stop and say so.
 
-## Data directory (required)
-
-Always set an explicit private data dir — **never** rely on default `./fintetherd-data` in cwd:
-
-```sh
-export FINTETHER_DATA_DIR="${FINTETHER_DATA_DIR:-$HOME/fintether-agent/device}"
-mkdir -p -m 700 "$FINTETHER_DATA_DIR" "$FINTETHER_DATA_DIR/read" "$FINTETHER_DATA_DIR/write"
-```
-
-Optional: `export FINTETHER_INSTALL_DIR="$FINTETHER_DATA_DIR/bin"` before `install.sh` for an isolated trial install.
-
-## Install
+## 1. Build
 
 ```sh
-curl -fsSL -o install.sh "https://raw.githubusercontent.com/${REPO}/v${FINTETHER_VERSION}/install.sh"
-# Human may read install.sh
-env FINTETHER_VERSION="${FINTETHER_VERSION}" sh install.sh
+git clone https://github.com/finogeeks/fintether.git && cd fintether
+cargo build --release --locked -p fintetherd --bins
 ```
 
-Installer verifies the archive line in `SHA256SUMS`. Ensure `fintetherd` is on `PATH` (installer prints export if needed).
+If Rust is missing, ask the human before installing it ([docs/build-from-source.md](../../docs/build-from-source.md)). Put the binary on `PATH` only with consent, for example `~/.local/bin/fintetherd`.
 
-### macOS Gatekeeper (pause)
-
-If `fintetherd --help` is blocked: human uses **Open Anyway** in System Settings — see [fintetherd guide](../../docs/fintetherd.md#macos-allow-an-unsigned-download). Do not clear quarantine silently.
-
-## Policy
-
-Write `$FINTETHER_DATA_DIR/policy.json` mode `600`, for example:
-
-```json
-{"default":"deny","tools":{"fs_read":"allow","fs_write":"allow"}}
-```
-
-Add a read fixture: `echo 'hello from my device' > "$FINTETHER_DATA_DIR/read/hello.txt"`
-
-For private/test CA gateways, set `FINTETHER_TLS_CA_FILE` to the CA PEM the human provides (not system-wide trust bypass).
-
-## Pairing (must pause — real terminal)
-
-Human must run in a **TTY** (SSH OK):
-
-1. Human signs in to `https://<gateway>/owner` → **Devices → Create pairing code**.
-2. Human runs: `fintetherd pair --data-dir "$FINTETHER_DATA_DIR"`
-   - Gateway address: exact owner origin
-   - Pairing code: typed by human (not pasted by agent into command line)
-   - Confirm with `yes`
-3. Expect output: `Paired.`
-
-Agent: prepare dirs and policy; **stop and instruct** the human to complete pairing; resume only after `pairing.json` exists.
-
-## Connect
+## 2. Data folder
 
 ```sh
-fintetherd connect --data-dir "$FINTETHER_DATA_DIR" \
-  --read-root "$FINTETHER_DATA_DIR/read" \
-  --write-root "$FINTETHER_DATA_DIR/write" \
-  --policy-file "$FINTETHER_DATA_DIR/policy.json" \
-  2>&1 | tee "$FINTETHER_DATA_DIR/connect.log"
+export FINTETHER_DATA_DIR="${FINTETHER_DATA_DIR:-$HOME/.fintether}"
+mkdir -p -m 700 "$FINTETHER_DATA_DIR"
 ```
 
-Run in background only if human agrees (`&` and save PID). Expect log line: `Owner-authenticated WSS connected`.
+Always pass `--data-dir "$FINTETHER_DATA_DIR"`.
 
-Optional `--service` writes unit files but does not enable them until after pairing ([fintetherd.md](../../docs/fintetherd.md)).
+## 3. Help the human decide what the agent may run
 
-## Verify (required)
+Before install, ask the human which of these they want, and which folders or commands:
+
+- **Workspace** (`1`): any command line, starting in folders they name (for example `~/code/app`). Good for builds and tests. Tell them plainly: `in` is a starting directory, not a confinement wall; a command can reach anything their user account can. FinShield, a separate product, can confine commands.
+- **Named commands** (`2`): one exact argv each, for example `make,build`.
+- **Both** (`3`).
+
+## 4. Install (must pause: the human runs it)
+
+The human needs the code: the **sign-in code** shown on their agent's sign-in page (agent's first device), or a **binding code** the agent minted (a later device). Tell the human to run, in a real terminal (SSH is fine):
 
 ```sh
-export FINTETHER_DATA_DIR
-export FINTETHER_CONNECT_LOG="$FINTETHER_DATA_DIR/connect.log"
-export FINTETHER_OWNER_ORIGIN=https://gw.example.com:8788   # same as pair
-# Optional: FINTETHER_TLS_CA_FILE=…
-bash /path/to/fintether/scripts/fintether-device-verify.sh
+fintetherd install --data-dir "$FINTETHER_DATA_DIR"
+# private CA: FINTETHER_TLS_CA_FILE=/path/to/ca.pem fintetherd install --data-dir "$FINTETHER_DATA_DIR"
 ```
 
-On Linux device hosts with `fintether-cli` available (unusual — normally CLI is on gateway), device audit: `owner-wss-audit/events.jsonl` under data dir.
+It asks for the gateway address, the code (hidden), the access choice and its details, the workspace warning (if any), and `Bind this device to that agent? [y/N]`. The human says yes only for their own agent and a sign-in they started. Resume after it prints `Bound. Allow-list written.` and `access.toml` exists.
+
+If install says the agent already uses another device, the human needs a binding code from the agent, or should run `fintetherd approve-signin` on the bound device instead.
+
+## 5. Connect
+
+```sh
+fintetherd connect --data-dir "$FINTETHER_DATA_DIR"
+# private CA: prefix FINTETHER_TLS_CA_FILE=/path/to/ca.pem
+```
+
+Keep it running. For a background service, print the systemd user unit or launchd plist from [fintetherd § 5](../../docs/fintetherd.md#5-run-it-in-the-background) and wait for the human to install it.
+
+## 6. Verify
+
+- `access.toml` and `pairing.json` exist in the data folder (mode `0600`). Do not print `pairing.json`; it holds the device token.
+- The human's agent calls `list_devices` and sees this device with `status: online`, then calls one entry ([docs/first-task.md](../../docs/first-task.md)).
+
+## Later
+
+- Change what the agent may run: edit `$FINTETHER_DATA_DIR/access.toml` (with the human). The next call reads it again.
+- Approve a new sign-in for the same agent: the human runs `fintetherd approve-signin --data-dir "$FINTETHER_DATA_DIR"` and types the code from the agent's sign-in page.
 
 ## Rollback
 
-- Stop `fintetherd connect` (Ctrl-C or kill saved PID).
-- `rm -rf "$FINTETHER_DATA_DIR"` **only** if this skill created that path and human confirms.
-- macOS: if installer used default Application Support, point human to `uninstall-macos.sh` beside the binary — do not delete unrelated enrollments.
-
-## Next step
-
-First read of `hello.txt`: [docs/first-task.md](../../docs/first-task.md). Then [docs/connect-an-agent.md](../../docs/connect-an-agent.md). Gateway skill (other machine): [skills/fintether-gateway-setup/SKILL.md](../fintether-gateway-setup/SKILL.md). Grant `fs_read` only for that first read. Do not pair again if `pairing.json` already exists.
+Stop `fintetherd connect`. Remove the data folder only if this skill created it and the human confirms.

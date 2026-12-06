@@ -2,25 +2,25 @@
 
 這是 FinTether Standard 裡裝置存取的契約。只涵蓋 Mac 和 Linux。Windows 上的裝置常駐程式不在這份契約裡。
 
-允許清單在裝置上。閘道器負責確認智能體身份並轉送呼叫。它不決定這台裝置上有哪些命令，也不能自行增加命令。
+允許清單在裝置上。閘道器負責確認 AI 代理身份並轉送呼叫。它不決定這台裝置上有哪些命令，也不能自行增加命令。
 
-## 智能體身份
+## AI 代理身份
 
-- 智能體是閘道器的 OAuth 2.1 公開客戶端（依 MCP 授權）。
-- 智能體用 `POST /oauth/register` 登記（動態客戶端登記）。閘道器回傳一個穩定的 `client_id`，以 `agent_` 開頭。
-- 然後智能體使用帶 PKCE `S256` 的授權碼。資源是 `{閘道器來源}/mcp`。範圍是 `fintether.device`。
+- AI 代理是閘道器的 OAuth 2.1 公開客戶端（依 MCP 授權）。
+- AI 代理用 `POST /oauth/register` 登記（動態客戶端登記）。閘道器回傳一個穩定的 `client_id`，以 `agent_` 開頭。
+- 然後 AI 代理使用帶 PKCE `S256` 的授權碼。資源是 `{閘道器來源}/mcp`。範圍是 `fintether.device`。
 - 只知道 `client_id` 拿不到權杖。每次登入都由裝置主人在裝置上核准（見[登入核准](#登入核准)）。
 - 登記時不要求裝置主人打開閘道器頁面去填寫工具名稱。沒有有效存取權杖的呼叫者會被拒絕（`401`，以及指向受保護資源元資料的 `WWW-Authenticate`）。
 - 存取權杖有效期 **1 小時**。重新整理權杖會輪換。重複使用已用過的重新整理權杖會丟掉該客戶端的權杖。
 
 ## 登入核准
 
-- `GET /oauth/authorize` 不會立即重新導向。它顯示一個頁面，上面有智能體的名稱、`client_id` 和一次性的**登入碼**（格式與綁定碼相同）。頁面每隔幾秒自動重新整理，同一個請求始終顯示同一個登入碼。
-- 登入碼只能使用一次，**10 分鐘**內有效。每個智能體同時最多開啟 32 個登入頁面，超出回傳 `429`。
-- **還沒有裝置的智能體：**主人把登入碼輸入 `fintetherd install`。裝置會提示該智能體正在登入，並要求確認。確認後，這台裝置完成綁定，登入也隨之獲准。
-- **已經有裝置的智能體：**在新電腦上，`fintetherd install` 會拒絕這個登入碼（`409`，`agent_has_devices`）。主人在已經綁定該智能體的電腦上執行 `fintetherd approve-signin` 並輸入登入碼。裝置會顯示該智能體能存取多少台裝置，並要求確認：獲准的登入可以存取其中每一台。
-- 確認後，頁面帶著 `code` 和 `state` 重新導向到智能體的 `redirect_uri`。智能體用 PKCE verifier 在 `POST /oauth/token` 兌換授權碼。拒絕，或登入碼過期時，重新導向帶上 `error=access_denied`。
-- 綁定到其他智能體的裝置不能核准這次登入。
+- `GET /oauth/authorize` 不會立即重新導向。它顯示一個頁面，上面有 AI 代理的名稱、`client_id` 和一次性的**登入碼**（格式與綁定碼相同）。頁面每隔幾秒自動重新整理，同一個請求始終顯示同一個登入碼。
+- 登入碼只能使用一次，**10 分鐘**內有效。每個 AI 代理同時最多開啟 32 個登入頁面，超出回傳 `429`。
+- **還沒有裝置的 AI 代理：**主人把登入碼輸入 `fintetherd install`。裝置會提示該 AI 代理正在登入，並要求確認。確認後，這台裝置完成綁定，登入也隨之獲准。
+- **已經有裝置的 AI 代理：**在新電腦上，`fintetherd install` 會拒絕這個登入碼（`409`，`agent_has_devices`）。主人在已經綁定該 AI 代理的電腦上執行 `fintetherd approve-signin` 並輸入登入碼。裝置會顯示該 AI 代理能存取多少台裝置，並要求確認：獲准的登入可以存取其中每一台。
+- 確認後，頁面帶著 `code` 和 `state` 重新導向到 AI 代理的 `redirect_uri`。AI 代理用 PKCE verifier 在 `POST /oauth/token` 兌換授權碼。拒絕，或登入碼過期時，重新導向帶上 `error=access_denied`。
+- 綁定到其他 AI 代理的裝置不能核准這次登入。
 
 `approve-signin` 使用的裝置端點（JSON，不帶 bearer 權杖；裝置用自己的裝置權杖證明身分）：
 
@@ -32,13 +32,13 @@
 
 ## 裝置綁定碼
 
-- 已認證的智能體用 `POST /v1/device-binding-codes` 簽發綁定碼。
+- 已認證的 AI 代理用 `POST /v1/device-binding-codes` 簽發綁定碼。
 - 綁定碼是 Crockford 字母表中的 16 個字元，顯示為 `XXXX-XXXX-XXXX-XXXX`。
 - 它 **只能使用一次**，從簽發起 **10 分鐘**（`600` 秒）內有效。
-- 裝置主人在那台電腦上把它輸入 `fintetherd install`。裝置會顯示智能體的名稱和 `client_id`，並在儲存綁定之前要求確認。
+- 裝置主人在那台電腦上把它輸入 `fintetherd install`。裝置會顯示 AI 代理的名稱和 `client_id`，並在儲存綁定之前要求確認。
 - 閘道器記下 `client_id` ↔ `device_id`，以便轉送。這份目錄不是允許清單。
-- 第二台裝置使用同一智能體簽發的新綁定碼。擴大智能體可以執行的內容，或改綁另一個智能體，都要再次在這台裝置上操作。
-- 智能體可以刪除自己的目錄紀錄（`POST /v1/device-binds/revoke`）。這會停止呼叫，不會增加命令。
+- 第二台裝置使用同一 AI 代理簽發的新綁定碼。擴大 AI 代理可以執行的內容，或改綁另一個 AI 代理，都要再次在這台裝置上操作。
+- AI 代理可以刪除自己的目錄紀錄（`POST /v1/device-binds/revoke`）。這會停止呼叫，不會增加命令。
 
 ## 允許清單檔案
 
@@ -53,8 +53,8 @@
 | 欄位 | 是否必要 | 意義 |
 |---|---|---|
 | `name` | 是 | 工具名稱。`[A-Za-z0-9_-]`，1–64 個字元，在檔案內唯一。 |
-| `description` | 是 | 顯示給智能體。1–512 個字元。 |
-| `run` | 命名命令 | 精確的 argv。1–32 個字串。用 `{arg}` 表示由智能體填寫的值。 |
+| `description` | 是 | 顯示給 AI 代理。1–512 個字元。 |
+| `run` | 命名命令 | 精確的 argv。1–32 個字串。用 `{arg}` 表示由 AI 代理填寫的值。 |
 | `shell` | 工作區 | `true` 表示工作區條目。不能和 `run` 同時出現。 |
 | `in` | 工作區：必要。命名命令：可選 | 起始目錄。一個字串；工作區也可以是 1–16 個字串的陣列。載入檔案時 `~/` 會展開為裝置使用者的主目錄。 |
 | `timeout` | 否 | 時長：`[1-9][0-9]{0,3}[smh]`，最長 `24h`。預設 **`30m`**。 |
@@ -78,7 +78,7 @@ in = "~/Notes"
 args = { query = "text to search for" }
 ```
 
-工作區（智能體提供命令列；主人不必逐個列出建置工具）：
+工作區（AI 代理提供命令列；主人不必逐個列出建置工具）：
 
 ```toml
 [[allow]]
@@ -104,25 +104,25 @@ timeout = "30m"
 
 - 每次執行在自己的 `timeout` 到達時停止。結果是 `error_code: "timed_out"`、`timed_out: true`，以及停止前已經擷取的輸出。
 - 每次執行都在自己的行程群組裡啟動。執行結束、逾時或達到輸出上限時，裝置會停止整個行程群組，包括命令啟動的背景工作。命令不能靠留下背景行程讓呼叫一直不結束。
-- 行程仍在執行時，stdout 和 stderr 就會發給智能體（工具呼叫回應串流上的 MCP `notifications/message`）。最終結果會再次帶上已擷取的輸出，並在行程結束時帶上 `exit_code`。逾時沒有結束碼。
+- 行程仍在執行時，stdout 和 stderr 就會發給 AI 代理（工具呼叫回應串流上的 MCP `notifications/message`）。最終結果會再次帶上已擷取的輸出，並在行程結束時帶上 `exit_code`。逾時沒有結束碼。
 - 輸出是 UTF-8 文字。跨兩次讀取被拆開的字元會保持完整；不是有效 UTF-8 的位元組變成 `U+FFFD`。
 - 每路輸出最多 1 MiB。超過後執行停止，`error_code` 為 `output_limit`。截斷點落在字元邊界上。
 - 在裝置和閘道器之間，輸出只透過串流訊框傳送，每個訊框最多 4 KiB 文字；裝置的最後一個訊框只帶狀態，不帶輸出。閘道器用這些訊框拼出最終結果。序列化後超過 48,000 位元組的 `args` 會被拒絕，回傳 `invalid_args`。
 
 ## MCP
 
-智能體帶著 bearer 權杖呼叫 `{閘道器來源}/mcp`。
+AI 代理帶著 bearer 權杖呼叫 `{閘道器來源}/mcp`。
 
 `tools/list` 公布兩個閘道器工具：
 
-- `list_devices` — 登記到這個智能體的每一台裝置，包括離線的。每條包含 `device_id`、`display_name`、`status`（`online` 或 `offline`）、`last_seen_unix_ms`，以及 `tools`（裝置上次連線時的名稱、說明和輸入模式）。
+- `list_devices` — 登記到這個 AI 代理的每一台裝置，包括離線的。每條包含 `device_id`、`display_name`、`status`（`online` 或 `offline`）、`last_seen_unix_ms`，以及 `tools`（裝置上次連線時的名稱、說明和輸入模式）。
 - `call_device_tool` — 一台裝置。參數：`device_id`、`tool`（允許清單裡的 `name`）、`args`（物件）。
 
 結果：
 
 | 情況 | `error_code` |
 |---|---|
-| 這個智能體沒有綁定那台裝置 | `unbound` |
+| 這個 AI 代理沒有綁定那台裝置 | `unbound` |
 | 裝置沒有活動工作階段 | `offline` |
 | 名稱不在 `access.toml` 裡 | `not_allowed` |
 | 執行到達時限 | `timed_out` |
@@ -130,4 +130,4 @@ timeout = "30m"
 | 某一路輸出超過 1 MiB | `output_limit` |
 | 裝置上的 `access.toml` 缺失或無法解析 | `access_file_invalid` |
 
-`call_device_tool` 不會一次發給多台裝置。要用多台裝置時，智能體按每個 `device_id` 分別呼叫。
+`call_device_tool` 不會一次發給多台裝置。要用多台裝置時，AI 代理按每個 `device_id` 分別呼叫。

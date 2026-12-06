@@ -28,6 +28,9 @@ To add another computer later, mint a binding code with the access token:
 ```http
 POST /v1/device-binding-codes
 Authorization: Bearer <access_token>
+Content-Type: application/json
+
+{}
 ```
 
 The code looks like `XXXX-XXXX-XXXX-XXXX`. It lasts 10 minutes and works once. Show it to the person at the device. Do not send it anywhere else.
@@ -81,6 +84,7 @@ To stop using a device from the agent side:
 ```http
 POST /v1/device-binds/revoke
 Authorization: Bearer <access_token>
+Content-Type: application/json
 
 {"device_id":"<id>"}
 ```

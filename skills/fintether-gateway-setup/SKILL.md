@@ -1,95 +1,101 @@
 ---
 name: fintether-gateway-setup
-description: Install and verify the FinTether gateway on a Linux server (x64 or arm64) using release binaries and install-gateway.sh. Pauses for human TLS, DNS, owner password, and privileged commands. No Rust.
-version: 0.1.2
+description: Build and start the FinTether Standard gateway from current main, on Linux (binary) or a Mac (Docker image built from this repository). Pauses for the human to choose the one-time setup password and to run privileged commands.
 platforms:
   - linux-x64
   - linux-arm64
+  - macos-docker
 ---
 
-# FinTether gateway setup (Linux)
+# FinTether gateway setup
 
-You are on the **gateway machine**. The **device** (`fintetherd`) usually runs on **another computer** — do not install `fintetherd` here unless the human explicitly asked for the optional Linux x64 same-machine trial.
+You are on the **gateway machine**. It may also be the device, or the device may be another computer. Ask the human for the gateway **origin** (`https://<host>:<port>`, for example `https://gw.example.com:8788`, `https://192.168.1.20:8788`, or `https://localhost:8788`) if you do not have it.
 
 Human overview: [docs/agent-setup.md](../../docs/agent-setup.md). Operator detail: [docs/gateway-setup.md](../../docs/gateway-setup.md).
 
-## Pin version
-
-```sh
-export FINTETHER_VERSION=0.1.2   # or a newer tag you mean; never use "latest" unpinned
-export REPO=finogeeks/fintether
-```
-
-Fetch binaries and `SHA256SUMS` from `https://github.com/${REPO}/releases/tag/v${FINTETHER_VERSION}`. Fetch `install-gateway.sh` from `https://raw.githubusercontent.com/${REPO}/v${FINTETHER_VERSION}/install-gateway.sh` (not `main` unless the human chose main).
-
-## Platform stop conditions
-
-- **Supported:** Linux x86_64 or aarch64 for **gateway** tarballs (`fintether-gateway-v…-linux-x64.tar.gz` or `…-linux-arm64.tar.gz`).
-- **Stop:** macOS, Windows, or missing release asset — report the gap; **do not** run `cargo`, `rustup`, or Docker-based gateway install in this skill (Docker Standard is optional and documented in [packaging/gateway/README.md](../../packaging/gateway/README.md); build from this tree, not `docker pull`).
-- **Stop:** If `/etc/fintether/gateway.env` or TLS files under `/etc/fintether/tls/` already exist from another install — do not overwrite. Ask the human.
+A Standard release has not been published yet. Build from current `main`. Do not use the installers or archives on the Releases page, and do not invent a version number.
 
 ## Forbidden
 
-- `FINTETHER_INSECURE_SKIP_CHECKSUM`, any `FINTETHER_INSECURE_*`, `FINTETHER_ALLOW_UNPINNED_GATEWAY`.
-- `docker pull ghcr.io/finogeeks/fintether-gateway`, root `docker-compose.yml`, or any compose path that publishes bare `8790:8790` or `0.0.0.0:8790` for Standard `--owner-origin`.
-- Piping `curl` directly into `install-gateway.sh` (`curl | sh`).
-- Silent `sudo` / `ufw` / `certbot` — **print** commands; wait for the human to run or approve each.
+- Any `FINTETHER_INSECURE_*` variable, or turning off certificate checks.
+- Publishing the setup port 8790 on anything but loopback (`-p 8790:8790`, `0.0.0.0:8790`).
+- Choosing, printing, or storing the setup password for the human.
+- Silent `sudo` / `ufw` / `certbot`. Print each command and wait for the human.
+- Overwriting an existing `/etc/fintether/gateway.env` or TLS files from another install.
+- Putting a reverse proxy (nginx, Caddy, Traefik, Cloudflare orange cloud) in front of the gateway.
 
-## Install binaries
+## 1. Build
 
-1. Download `install-gateway.sh`, have the human read it (`less install-gateway.sh`).
-2. Run: `sudo FINTETHER_VERSION="${FINTETHER_VERSION}" sh install-gateway.sh` (upgrade-only re-run is safe; it does not replace existing `gateway.env` or TLS).
-3. Binaries land in `/usr/local/bin/` (`fintether-gateway`, `fintether-cli`).
-
-## TLS, DNS, environment (human-in-the-loop)
-
-Follow [docs/gateway-setup.md](../../docs/gateway-setup.md). You prepare; the human executes privileged steps.
-
-1. **DNS:** A/AAAA to this server. Cloudflare → **grey cloud (DNS only)**. No nginx/Caddy/Traefik in front of the gateway.
-2. **Firewall:** Print `ufw` / cloud security group rules (22, 8788, 80 for certbot HTTP if used). Wait.
-3. **TLS:** PEM full chain + private key on the server (e.g. `/etc/fintether/tls/`). Certbot or customer certs — human runs certbot. Gateway terminates TLS itself.
-4. **`/etc/fintether/gateway.env`:** Only if the installer did not create it, or fields need updating — **never overwrite an existing file without confirmation.** Set at minimum:
-   - `FINTETHER_OWNER_ORIGIN=https://<host>:8788` (exact public URL)
-   - `FINTETHER_HTTP_BIND=0.0.0.0:8788`
-   - `FINTETHER_OWNER_SETUP_BIND=127.0.0.1:8790`
-   - `FINTETHER_DATA_DIR=/var/lib/fintether/gateway-data`
-   - `FINTETHER_TLS_CERT` / `FINTETHER_TLS_KEY` paths
-5. Copy PEMs into `/etc/fintether/tls/` with owner `fintether`, mode `600` — human runs `sudo cp` / `chown` / `chmod`.
-
-**Production (systemd):** After TLS and env are ready, print: `sudo sh install-gateway.sh --enable` or enable the unit from [gateway-setup § systemd](../../docs/gateway-setup.md#run-it-as-a-service-systemd). Wait for human.
-
-**Trial on this host (optional, Linux x64 same-machine only):** Use an isolated `--data-dir` under e.g. `$HOME/fintether-agent/gateway-data` and test TLS from [scripts/gen-test-tls.sh](../../scripts/gen-test-tls.sh) only if human wants local trial — still no Rust.
-
-## Owner account (must pause)
-
-Until an owner exists, public HTTPS may show “Request refused”. Setup is **only** on loopback. The human creates the password. The gateway does not generate one, email it, or show it again. The setup page does not write a password file.
-
-1. Human opens SSH tunnel: `ssh -L 127.0.0.1:8790:127.0.0.1:8790 user@gateway-host`
-2. Human visits `http://127.0.0.1:8790/setup` and chooses a password of at least 15 characters. After submit the page closes (HTTP 410). **Never** echo the password into chat, and do not invent a stored password.
-3. Human signs in at `https://<owner-origin>/owner` with that same password. MCP sign-in and the registration script ask for this password. The consent page needs this browser session. If it says “Request refused”, sign in at `/owner`, then start the agent's sign-in again.
-4. **Verify password again** on `/owner` is the same password. It is not a second account and it does not change the password. It refreshes about 15 minutes of freshness for pairing and later approvals.
-5. A file named `owner-password.txt` exists only if someone used the optional terminal generator in `docs/standard-quickstart.md` (`openssl rand -base64 24`, mode 0600, path `$FT/owner-password.txt`). Do not assume that file exists.
-6. Lost password: `--owner-reset` sets a new password and revokes every agent grant. It is not a lookup. Say that before anyone runs it.
-
-## Verify (required)
-
-From this repository checkout or after downloading the script from the same tag:
+Linux:
 
 ```sh
-export FINTETHER_OWNER_ORIGIN=https://gw.example.com:8788   # exact owner origin
-export FINTETHER_AUDIT_LOG=/var/lib/fintether/gateway-data/owner-audit.jsonl  # if gateway ran
-bash /path/to/fintether/scripts/fintether-gateway-verify.sh
+git clone https://github.com/finogeeks/fintether.git && cd fintether
+cargo build --release --locked -p fintether-server -p fintether-cli --bins
 ```
 
-Expected: JSON from `/.well-known/oauth-protected-resource` containing `"resource":"…/mcp"`; if audit log exists, `fintether-cli audit-verify` prints `{"ok":true,…}`.
+If Rust is missing, ask the human before installing it ([docs/build-from-source.md](../../docs/build-from-source.md)).
 
-Tell the human the **owner origin URL** for the device skill on the other machine.
+macOS: there is no native gateway binary. Build the Docker image instead (step 4b).
+
+## 2. TLS (human-in-the-loop)
+
+The gateway holds its own certificate. Pick with the human:
+
+- **Private CA** for a LAN name or IP, or `localhost`: commands in [gateway-setup § Option A](../../docs/gateway-setup.md#option-a-private-ca). `scripts/gen-test-tls.sh <dir>` makes a 30-day test CA for `localhost` / `127.0.0.1` only.
+- **Let's Encrypt** for a public domain: [gateway-setup § Option B](../../docs/gateway-setup.md#option-b-lets-encrypt-public-domain). The human runs certbot.
+
+The certificate's name must match the host in the origin. Tell the human which `ca.pem` the devices and agents need for a private CA.
+
+## 3. Data folder
+
+Use a private, absolute data folder: `/var/lib/fintether/gateway-data` for a service, or an isolated trial folder such as `$HOME/fintether-agent/gateway-data` (mode `0700`; the parent must exist).
+
+## 4a. Start on Linux
+
+Foreground first:
+
+```sh
+target/release/fintether-gateway \
+  --owner-origin "$ORIGIN" --http-bind 0.0.0.0:8788 --owner-setup-bind 127.0.0.1:8790 \
+  --data-dir "$DATA" --tls-cert "$TLS/fullchain.pem" --tls-key "$TLS/privkey.pem"
+```
+
+Use `--http-bind 127.0.0.1:8788` when the device is this same machine. For a service, print the systemd unit and env file from [gateway-setup § systemd](../../docs/gateway-setup.md#run-it-as-a-service-systemd) and wait for the human.
+
+## 4b. Start on a Mac (Docker)
+
+Put `cert.pem` and `key.pem` in a folder. Device on the same Mac:
+
+```sh
+export FINTETHER_TLS_DIR=/path/to/tls FINTETHER_OWNER_ORIGIN=https://localhost:8788
+docker compose -f packaging/gateway/docker-compose.yml up -d --build
+```
+
+Devices on other machines: use the `docker run` form in [gateway-setup § Docker](../../docs/gateway-setup.md#run-the-gateway-in-docker-mac) (`-p 8788:8788 -p 127.0.0.1:8790:8790`, origin and certificate for the Mac's LAN name or IP).
+
+## 5. One-time setup password (must pause)
+
+Until setup is done, every HTTPS request is refused (`owner_not_provisioned`). Tell the human:
+
+1. If the gateway is remote: `ssh -L 127.0.0.1:8790:127.0.0.1:8790 user@gateway-host`.
+2. Open `http://127.0.0.1:8790/setup` and choose a password of at least 15 characters. The page then closes (HTTP 410).
+
+This password only lets the gateway start serving. It is not used to grant devices, agents, or commands, and the rest of the setup does not need it. Do not send the human to any gateway page to grant access.
+
+## 6. Verify
+
+```sh
+export FINTETHER_OWNER_ORIGIN="$ORIGIN"
+# export FINTETHER_TLS_CA_FILE=/path/to/ca.pem   # private CA only
+bash scripts/fintether-gateway-verify.sh
+```
+
+Expected: `OK: …/.well-known/oauth-protected-resource contains resource …/mcp`.
 
 ## Rollback
 
-- `sudo systemctl stop fintether-gateway` (if enabled)
-- Remove only an **isolated trial** data dir you created — not `/var/lib/fintether` unless human requested full uninstall and owns that data.
+Stop the process or container you started. Remove only an isolated trial data folder you created.
 
-## After gateway verify
+## Next
 
-The **device machine** needs [skills/fintetherd-setup/SKILL.md](../fintetherd-setup/SKILL.md) with this gateway URL. The first read is [docs/first-task.md](../../docs/first-task.md).
+Give the human the origin (and `ca.pem` for a private CA). The device needs [skills/fintetherd-setup/SKILL.md](../fintetherd-setup/SKILL.md). The agent connects as in [docs/connect-an-agent.md](../../docs/connect-an-agent.md).
