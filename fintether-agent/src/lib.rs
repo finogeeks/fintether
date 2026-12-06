@@ -1,5 +1,6 @@
 //! Device-side FinTether library for building daemons and embedders (host-pluggable, no FinDesk deps).
 
+pub mod access;
 pub mod agent;
 pub mod allowlist;
 pub mod audit;

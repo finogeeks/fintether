@@ -937,7 +937,7 @@ async fn owner_grant_routes_are_inert_guarded_and_require_fresh_explicit_consent
 }
 
 #[tokio::test]
-async fn oauth_discovery_is_real_but_never_advertises_unimplemented_client_registration() {
+async fn oauth_discovery_advertises_s256_and_client_registration() {
     let (_dir, app, _clock) = make();
     provision(&app).await;
     for path in [
@@ -961,7 +961,11 @@ async fn oauth_discovery_is_real_but_never_advertises_unimplemented_client_regis
                 serde_json::json!(["S256"])
             );
             assert_eq!(metadata["client_id_metadata_document_supported"], true);
-            assert!(metadata.get("registration_endpoint").is_none());
+            assert_eq!(
+                metadata["registration_endpoint"],
+                format!("{ORIGIN}/oauth/register")
+            );
+            assert!(metadata.get("device_authorization_endpoint").is_none());
         } else {
             assert_eq!(metadata["resource"], format!("{ORIGIN}/mcp"));
         }

@@ -4,18 +4,17 @@
 
 **智能体运行在云端，你的文件、代码仓库和命令行工具在你自己的电脑上。FinTether 把两者连起来，而且从不在你的家庭或办公网络上开放端口。**
 
-可以把 FinTether 看作给你的 AI 智能体的一个遥控器。通过它，智能体可以调用你某一台电脑上的工具、在那里执行命令，而这些工具和命令几乎可以是任何东西。你来决定它可以调用哪些工具和命令、哪些操作要等你点头才生效，每一次操作都会被记录下来；你还可以在那台电脑上加上 FinShield 来保护它。
+可以把 FinTether 看作给你的 AI 智能体的一个遥控器。通过它，智能体可以调用你某一台电脑上的工具、在那里执行命令。你在安装守护进程时把允许清单写进那台电脑上的 `access.toml`。列出的条目在智能体调用时运行。没有列出的名字会在设备上被拒绝。你还可以在那台电脑上加上 FinShield 来限制命令的活动范围。
 
 | 你可以让智能体做的事 | 会发生什么 |
 |---|---|
-| **读取文件**（`fs_read`），限于你共享的那个文件夹 | 如果你的策略允许读取，立即执行 |
-| **运行你声明过的命令**（例如 `pytest` 或 `make build`） | 如果你把它标记为无害的读取操作，立即执行；否则等待你审批 |
-| **写入文件**（`fs_write`），限于你允许的那个文件夹 | 一律等待你在浏览器中点击**批准** |
-| 那台电脑上的其他工具和命令 | 你可以把它声明为命令，让智能体在同样的审批规则下调用 |
+| **工作区**（`shell = true`），在你指定的文件夹里 | 智能体在那里运行项目的构建和测试。输出会流式返回，最后给出退出码 |
+| **命名命令**（一条精确的 argv，例如 `make build`） | 智能体调用这个名字时运行 |
+| 不在 `access.toml` 里的任何东西 | 在设备上被拒绝 |
 
 每一次操作都会记录在网关和设备两边的防篡改日志里。
 
-**举个例子。**一个云端编程智能体修好了一个 bug，但集成测试只能在你办公室的工作站上运行。它通过 FinTether 调用你声明的 `run_tests` 命令，把审批链接交给你，你点击**批准**，测试输出随后返回给智能体。智能体自始至终没有拿到 shell，工作站上的其他东西它也碰不到。
+**举个例子。**一个云端编程智能体修好了一个 bug，但测试只能在你办公室的 Mac 上运行。安装时你为 `~/code/app` 选择了工作区。智能体让那台设备同步分支并运行构建。命令运行期间 stdout 和 stderr 会流式返回，结束时带上退出码。
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Works with FinShield](https://img.shields.io/badge/works%20with-FinShield-0a7)](https://finaios.ai/zh-hans/products/finshield/)
@@ -38,9 +37,9 @@ FinTether 面向的是另一种情况：智能体运行在别处（云端智能�
 
 | | 给智能体一把 SSH 密钥 | VPN 或隧道 + 你自己的 MCP 服务器 | FinTether |
 |---|---|---|---|
-| 智能体能接触到什么 | 以该用户身份拿到完整 shell | 你的服务器暴露的一切 | 只有你列出的工具，且限于你选定的文件夹 |
-| 写入前是否征求你同意 | 否 | 除非你自己实现 | 一律需要，在浏览器中点击**批准** |
-| 按智能体、按设备授权，可撤销 | 按密钥 | 除非你自己实现 | 每个智能体对每台设备一个 OAuth 授权；在所有者页面撤销 |
+| 智能体能接触到什么 | 以该用户身份拿到完整 shell | 你的服务器暴露的一切 | 只有那台设备 `access.toml` 里的条目 |
+| 命令何时运行 | 密钥可用时就会运行 | 除非你自己实现 | 列出的条目在被调用时运行。未列出的名字在设备上被拒绝 |
+| 每个智能体的设备 | 按密钥 | 除非你自己实现 | 一个智能体，多台设备。智能体能看到每一台已登记的设备，包括离线的 |
 | 每次调用都有记录 | shell 历史（如果有保留） | 除非你自己实现 | 网关和设备上的哈希链审计日志 |
 | 设备所在网络是否需要入站端口 | 通常需要，或者用 VPN | 取决于工具 | 不需要：设备主动向外连接 |
 
@@ -56,18 +55,18 @@ FinTether 面向的是另一种情况：智能体运行在别处（云端智能�
 | **设备守护进程**（`fintetherd`） | 在存放文件和工具的电脑上后台运行的程序。它主动**向外**连接你的网关，所以这台电脑的网络上不需要开放任何端口。 | 你希望智能体访问的 Mac（Apple 芯片）或 Linux x86_64 电脑。Windows 情况见[平台支持](#发布状态与平台)。 |
 | **你的智能体** | 任何通过 HTTPS 使用 [MCP](https://modelcontextprotocol.io/) 的 AI 智能体：Cursor、Codex、你自己的运行框架。FinTether 不包含聊天应用，也不包含大模型。 | 任何地方：云端、你的笔记本、另一台服务器 |
 
-还有一个人：**你，所有者**。你在网关上设置一个密码，为每台设备配对，决定哪个智能体可以使用哪些工具，并且在设备上写入任何内容之前点击**批准**。
+还有一个人：**你，所有者**。你在启动网关时设置一次密码，然后在每台设备上绑定智能体，并写明它可以运行什么。之后你只和智能体交谈。
 
-![FinTether 架构：智能体和操作者调用网关；已注册的设备主动外连；策略、审批和允许列表中的工具在设备上运行；可选的 FinShield 执行防护；审计日志分别留在网关和设备本地。](docs/architecture.png)
+![FinTether 架构：智能体调用网关；设备主动外连；允许清单在设备上运行；可选的 FinShield；审计日志留在网关和设备上。](docs/architecture.png)
 
-一次请求的路径：智能体调用你网关的 MCP 地址 → 网关检查智能体的权限，并通过设备主动建立的连接转发请求 → `fintetherd` 检查你本地的策略，在你选定的文件夹内运行允许的工具（可选在 FinShield 中运行），只把结果发回。你允许的读取会立即执行；写入会等待你在浏览器中点击。网关和设备各自在本地磁盘上保存防篡改的审计日志。
+一次请求的路径：智能体调用你网关的 MCP 地址 → 网关确认智能体身份，并通过设备主动建立的连接转发调用 → `fintetherd` 只在名字位于 `access.toml` 时运行该条目，流式返回 stdout 和 stderr，并报告退出码。`in` 是起始目录，不是隔离墙。FinShield 是另一个产品，它可以限制命令的活动范围。网关和设备各自在本地磁盘上保存防篡改的审计日志。
 
 ## 开始前需要准备
 
 - **一台能运行网关、且设备能够访问的机器。**官方二进制适用于 Linux（x64 或 arm64）；在 Mac 上用 Docker 运行网关。网关使用自己的 TLS 证书（私有或自签名 CA 即可，见 [standard-quickstart](docs/standard-quickstart.md)）。公有域名是可选的。开源版不提供托管网关。
 - **设备：**一台 Apple 芯片的 Mac 或一台 Linux x86_64 电脑，智能体工作期间必须在线。如果设备休眠或 `fintetherd connect` 没在运行，这次工具调用会立即失败，没有离线队列。
 - **自备智能体和模型。**FinTether 不带聊天界面，也不带大模型。
-- **规划好限制。**文件夹、策略、审批和 FinShield 是你收紧智能体能力范围的手段。把两台电脑连起来，本身并不提供任何保护。
+- **规划好限制。**每台设备上的允许清单，以及可选的 FinShield，是你收紧智能体能力范围的手段。把两台电脑连起来，本身并不提供任何保护。
 
 ## 开始使用
 
@@ -75,9 +74,9 @@ FinTether 面向的是另一种情况：智能体运行在别处（云端智能�
 
 1. **网关：**在设备能够访问的机器上运行 `fintether-gateway`。网关使用自己的 TLS 证书（私有或自签名 CA 即可）。公有域名是可选的。→ [standard-quickstart](docs/standard-quickstart.md)（本地试用）· [部署网关](docs/gateway-setup.zh-Hans.md)（公网 Linux 服务器）
 2. **所有者：**打开网关的一次性设置页面，设置你的所有者密码。→ [部署网关 § 创建所有者账号](docs/gateway-setup.zh-Hans.md#5-创建所有者账号)
-3. **设备：**在你的 Mac 或 Linux 电脑上运行 `fintetherd pair`，输入网关地址和所有者页面上生成的配对码，然后让 `fintetherd connect` 带着你想共享的文件夹持续运行。→ [fintetherd](docs/fintetherd.zh-Hans.md)
-4. **智能体：**在网关上为智能体登记一次，然后从智能体发起登录，并选择它可以使用的工具。→ [接入智能体](docs/connect-an-agent.zh-Hans.md)
-5. **开始工作：**智能体读取你允许的文件，写入前先征求你的同意。→ [配对与审批](docs/pairing-and-approvals.zh-Hans.md)
+3. **智能体：**向网关登记（OAuth 2.1）并签发绑定码。→ [Standard 路径](docs/standard-path.zh-Hans.md)
+4. **设备：**在 Mac 或 Linux 电脑上运行 `fintetherd install`，输入网关地址和绑定码，并选择工作区、命名命令或两者都要。然后让 `fintetherd connect` 持续运行。→ [Standard 契约](docs/standard-contract.zh-Hans.md)
+5. **开始工作：**让智能体使用一台、几台或每一台设备。它先调用 `list_devices`，再对一台设备调用 `call_device_tool`。
 
 请从发布 tag 安装，不要用 `main`，并在运行前先读一遍脚本：
 
@@ -107,7 +106,7 @@ sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh
 | 在公网 Linux 服务器上部署网关，并配置域名和 TLS 证书 | [部署网关](docs/gateway-setup.zh-Hans.md) |
 | 可选：用 Docker 运行标准模式网关（从本仓库构建；不是主要安装方式） | [packaging/gateway/README.md](packaging/gateway/README.md) |
 | 在设备上安装并运行 `fintetherd`，弄懂每个参数 | [fintetherd 使用指南](docs/fintetherd.zh-Hans.md) |
-| 允许设备连接我的网关，审批智能体的操作 | [配对与审批](docs/pairing-and-approvals.zh-Hans.md) |
+| 把设备绑定到智能体，并写明它可以运行什么 | [Standard 路径](docs/standard-path.zh-Hans.md) |
 
 ### 接入智能体
 
@@ -134,10 +133,9 @@ sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh
 | 控制 | 效果 |
 |---|---|
 | 加密 | 智能体、浏览器和设备都通过 HTTPS/TLS 连接网关。设备在配对时还会记住（“固定”）你网关的身份。 |
-| 设备只能凭你的配对码加入 | 所有者页面生成的一次性配对码，15 分钟内有效，并需在设备上确认 |
-| 智能体访问 | OAuth 2.1 + PKCE。每个智能体只获得你在授权页面上填写的那些工具，且只针对一台设备。随时可撤销。 |
-| 写入 | 一律等待你在浏览器中点击**批准** |
-| 设备上 | 你的 `policy.json`、你指定的文件夹、可选的 FinShield |
+| 设备只能凭绑定码加入 | 智能体签发绑定码，10 分钟内有效，只能使用一次。你在设备上确认智能体 id |
+| 智能体访问 | OAuth 2.1 + PKCE。没有有效令牌的调用者会被拒绝 |
+| 设备上 | `access.toml`。列出的条目在被调用时运行。`in` 是起始目录。可选的 FinShield 可以限制命令 |
 | 记录 | 网关和设备上都有哈希链审计日志；用 `fintether-cli audit-verify` 校验 |
 
 详情：[安全检查清单](docs/gateway-setup.zh-Hans.md#安全检查清单)、[SECURITY.md](SECURITY.md)。
@@ -150,7 +148,7 @@ FinTether 让智能体使用你电脑上的工具和命令；FinShield 用操作
 
 | | 内置后端（默认） | 使用 FinShield |
 |---|---|---|
-| 工具如何运行 | 只能在你选定的文件夹内；写入需要你批准。不是加固的沙箱。 | 每次工具运行都包在 FinShield 的系统级隔离里 |
+| 工具如何运行 | `in` 只是起始目录。不是加固的沙箱。 | 每次工具运行都包在 FinShield 的系统级隔离里 |
 | 防护缺失时 | 不适用 | 失败即关闭：工具不会运行 |
 | 安装 | 无需额外安装 | 安装 FinShield，然后在 `fintetherd connect` 加上 `--execution-backend finsafe` |
 
@@ -196,6 +194,8 @@ FinTether 尚处于 1.0 之前。最新发布是 **v0.1.2**，在 [Releases 页�
 
 | 文档 | 内容 |
 |---|---|
+| [standard-path.zh-Hans.md](docs/standard-path.zh-Hans.md) | 安装、绑定并调用一台设备 |
+| [standard-contract.zh-Hans.md](docs/standard-contract.zh-Hans.md) | 设备允许清单、绑定码和 MCP 行为 |
 | [http-api.md](docs/http-api.md) | 所有 HTTP 和 MCP 路由及其鉴权方式（英文） |
 | [developer-guide.md](docs/developer-guide.md) | crate、协议、`tools.toml`、嵌入、测试环境（英文） |
 | [coding-agents.zh-Hans.md](docs/coding-agents.zh-Hans.md) | dsh、Codex、Hermes、OpenCode、pi 的已测试 MCP 配置 |

@@ -4,18 +4,17 @@
 
 **Your agent runs in the cloud. Your files, repos and command-line tools are on your computer. FinTether connects the two, and never opens a port on your home or office network.**
 
-Think of FinTether as a remote control for your AI agent. Through it, the agent can use the tools and run commands on one of your computers, and those can be virtually anything. You decide which tools and commands it may use and which actions wait for your OK, every action is written down, and you can add FinShield on that computer to protect it.
+Think of FinTether as a remote control for your AI agent. Through it, the agent can use the tools and run commands on one of your computers. You decide which commands it may run by writing `access.toml` on that computer when you install the daemon. Listed entries run when the agent calls them. Anything not listed is refused on the device. You can add FinShield on that computer to confine commands.
 
 | What you can let the agent do | What happens |
 |---|---|
-| **Read files** (`fs_read`) in the one folder you shared | Runs right away, if your policy allows reads |
-| **Run a command you declared** (for example `pytest` or `make build`) | Runs right away if you marked it a harmless read; otherwise waits for your approval |
-| **Write files** (`fs_write`) in the one folder you allowed | Always waits for you to click **Approve** in your browser |
-| Other tools and commands on that computer | You can add them as declared commands, so the agent can use them under the same approval rules |
+| **A workspace** (`shell = true`) in folders you name | The agent runs the project's build and test commands there. Output streams back, then the exit code |
+| **A named command** (an exact argv, for example `make build`) | Runs when the agent calls that name |
+| Anything not in `access.toml` | Refused on the device |
 
 Every action is recorded in a tamper-evident log on both the gateway and the device.
 
-**Example.** A cloud coding agent fixes a bug, but the integration tests only run on your office workstation. It calls your declared `run_tests` command through FinTether, the agent passes you the approval link, you click **Approve**, and the test output goes back to the agent. The agent never got a shell, and nothing else on the workstation was reachable.
+**Example.** A cloud coding agent fixes a bug, but the tests only run on your office Mac. At install you chose workspace access for `~/code/app`. The agent asks that device to sync the branch and run the build. stdout and stderr stream back while the command runs, and the exit code arrives at the end.
 
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Works with FinShield](https://img.shields.io/badge/works%20with-FinShield-0a7)](https://finaios.ai/en/products/finshield/)
@@ -38,9 +37,9 @@ Those connect machines. FinTether limits what an agent may do once they are conn
 
 | | SSH key for the agent | VPN or tunnel + your own MCP server | FinTether |
 |---|---|---|---|
-| What the agent can reach | A full shell as that user | Whatever your server exposes | Only the tools you listed, inside the folders you chose |
-| Asks you before a write | No | Only if you build it | Always, with an **Approve** click in the browser |
-| Access per agent, per device, revocable | Per key | Only if you build it | OAuth grant per agent and device; revoke on the owner page |
+| What the agent can reach | A full shell as that user | Whatever your server exposes | Only the entries in `access.toml` on that device |
+| When a command runs | Whenever the key is used | Only if you build it | Listed entries run when called. Unlisted names are refused on the device |
+| Devices per agent | Per key | Only if you build it | One agent, many devices. The agent sees every registered device, including offline ones |
 | Record of every call | Shell history, if kept | Only if you build it | Hash-chained audit logs on gateway and device |
 | Inbound port on the device's network | Usually, or a VPN | Depends on the tool | None: the device dials out |
 
@@ -56,18 +55,18 @@ There are three pieces, and you run all of them yourself:
 | **Device daemon** (`fintetherd`) | A background program on the computer that has the files and tools. It dials **out** to your gateway, so nothing needs to be opened on that computer's network. | The Mac (Apple silicon) or Linux x86_64 computer you want the agent to reach. See [platforms](#v011-at-a-glance) for Windows. |
 | **Your agent** | Any AI agent that speaks [MCP](https://modelcontextprotocol.io/) over HTTPS: Cursor, Codex, your own harness. FinTether does not include a chat app or a model. | Anywhere: the cloud, your laptop, another server |
 
-And one person: **you, the owner**. You set one password on your gateway, pair each device, decide which agent may use which tools, and click **Approve** before anything is written on a device.
+And one person: **you, the owner**. You set one password when you bring the gateway up, then on each device you bind an agent and write what it may run. After that you talk to the agent.
 
-![FinTether architecture: agents and operators call the gateway; the enrolled device dials out; policy, approval, and allowlisted tools run on-device; optional FinShield execution guard; audit logs are local on gateway and device.](docs/architecture.png)
+![FinTether architecture: the agent calls the gateway; the device dials out; the allow-list runs on the device; optional FinShield; audit logs stay on the gateway and the device.](docs/architecture.png)
 
-How a request travels: the agent calls your gateway's MCP address → the gateway checks the agent's permission and forwards the request over the connection the device opened → `fintetherd` checks your local policy, runs the allowed tool inside the folders you chose (optionally inside FinShield), and sends only the result back. Reads you allowed run straight away. Writes wait for your click in the browser. Both the gateway and the device keep their own tamper-evident audit log on disk.
+How a request travels: the agent calls your gateway's MCP address → the gateway checks the agent's identity and forwards the call over the connection the device opened → `fintetherd` runs the entry only if it is in `access.toml`, streams stdout and stderr, and reports the exit code. `in` is the starting directory, not a confinement wall. FinShield, a separate product, can confine the command. Both the gateway and the device keep their own tamper-evident audit log on disk.
 
 ## What you need before you start
 
 - **A machine that can run the gateway**, and that the device can reach. The official binary is Linux (x64 or arm64); on a Mac, run the gateway in Docker. The gateway presents its own TLS certificate (a private or self-signed CA is fine; see [standard-quickstart](docs/standard-quickstart.md)). A public domain is optional. There is no hosted gateway in the open-source edition.
 - **The device:** a Mac with Apple silicon or a Linux x86_64 computer, which has to be online while the agent works. If it is asleep or `fintetherd connect` is not running, that tool call fails right away; there is no offline queue.
 - **Your own agent and model.** FinTether does not ship a chat UI or a model.
-- **A plan for the limits.** Folders, policy, approvals and FinShield are how you keep the agent's reach small. Connecting two machines does not by itself protect anything.
+- **A plan for the limits.** The allow-list on each device, and optional FinShield, are how you keep the agent's reach small. Connecting two machines does not by itself protect anything.
 
 ## Get started
 
@@ -75,9 +74,9 @@ How a request travels: the agent calls your gateway's MCP address → the gatewa
 
 1. **Gateway:** run `fintether-gateway` on a machine the device can reach. The gateway presents its own TLS certificate (a private or self-signed CA is fine). A public domain is optional. → [standard-quickstart](docs/standard-quickstart.md) (local trial) · [gateway-setup](docs/gateway-setup.md) (public Linux server)
 2. **Owner:** open the gateway's one-time setup page and choose your owner password. → [gateway-setup § Create the owner](docs/gateway-setup.md#5-create-the-owner-account)
-3. **Device:** on your Mac or Linux computer, run `fintetherd pair`, type the gateway address and the pairing code from your owner page, then keep `fintetherd connect` running with the folders you want to share. → [fintetherd](docs/fintetherd.md)
-4. **Agent:** register your agent with the gateway once, then sign in from the agent and choose which tools it may use. → [connect-an-agent](docs/connect-an-agent.md)
-5. **Work:** the agent reads files you allowed, and asks you before it writes. → [pairing-and-approvals](docs/pairing-and-approvals.md)
+3. **Agent:** register the agent with the gateway (OAuth 2.1) and mint a binding code. → [Standard path](docs/standard-path.md)
+4. **Device:** on your Mac or Linux computer, run `fintetherd install`, enter the gateway address and the binding code, and choose workspace access, named commands, or both. Then keep `fintetherd connect` running. → [Standard contract](docs/standard-contract.md)
+5. **Work:** ask the agent to use one device, some of them, or each of them. It calls `list_devices`, then `call_device_tool` for one device at a time.
 
 Install from the release tag, not from `main`, and read each script before you run it:
 
@@ -108,7 +107,7 @@ sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh
 | Install the gateway on Linux (root) | [gateway-setup → automated install](docs/gateway-setup.md#automated-install-recommended) |
 | Optional Standard gateway in Docker (build from this repo; not the primary install) | [packaging/gateway/README.md](packaging/gateway/README.md) |
 | Install and run `fintetherd` on my device, and know every option | [fintetherd guide](docs/fintetherd.md) |
-| Let a device connect to my gateway, and approve what agents do | [Pairing and approvals](docs/pairing-and-approvals.md) |
+| Bind a device to an agent and write what it may run | [Standard path](docs/standard-path.md) |
 
 ### Agents
 
@@ -135,10 +134,9 @@ sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh
 | Control | What happens |
 |---|---|
 | Encryption | Agents, browsers and devices all reach the gateway over HTTPS/TLS. The device also remembers ("pins") your gateway's identity when it pairs. |
-| Device joins only with your code | A one-time pairing code from your owner page, valid 15 minutes, plus a yes/no confirmation on the device |
-| Agent access | OAuth 2.1 with PKCE. Each agent gets only the tools you type in on the consent page, for one device. Revoke any time. |
-| Writes | Always wait for your **Approve** click in the browser |
-| On the device | Your `policy.json`, the folders you passed, optional FinShield |
+| Device joins only with a binding code | The agent mints a code, valid 10 minutes, single use. You confirm the agent id on the device |
+| Agent access | OAuth 2.1 with PKCE. A caller without a valid token is refused |
+| On the device | `access.toml`. Listed entries run when called. `in` is a starting directory. Optional FinShield can confine commands |
 | Records | Hash-chained audit logs on the gateway and on the device; check them with `fintether-cli audit-verify` |
 
 Details: [security checklist](docs/gateway-setup.md#security-checklist), [SECURITY.md](SECURITY.md).
@@ -151,7 +149,7 @@ FinTether lets the agent use the tools and commands on your computer. FinShield 
 
 | | Built-in backend (default) | With FinShield |
 |---|---|---|
-| How tools run | Limited to the folders you chose; writes need your approval. Not a hardened sandbox. | Each tool run is wrapped by FinShield's OS confinement |
+| How tools run | `in` is only the starting directory. Not a hardened sandbox. | Each tool run is wrapped by FinShield's OS confinement |
 | If the guard is missing | Not applicable | Fails closed: the tool does not run |
 | Install | Nothing extra | Install FinShield, then add `--execution-backend finsafe` to `fintetherd connect` |
 
@@ -197,6 +195,8 @@ Device **pairing** and the ongoing **outbound WebSocket** are separate from **ag
 
 | Doc | Contents |
 |---|---|
+| [standard-path.md](docs/standard-path.md) | Install, bind, and call a device |
+| [standard-contract.md](docs/standard-contract.md) | Device allow-list, binding code, and MCP behaviour |
 | [http-api.md](docs/http-api.md) | Every HTTP and MCP route and how it is authorized |
 | [developer-guide.md](docs/developer-guide.md) | Crates, protocol, `tools.toml`, embedding, test harness |
 | [coding-agents.md](docs/coding-agents.md) | Tested MCP setup for dsh, Codex, Hermes, OpenCode and pi |

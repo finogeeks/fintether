@@ -19,6 +19,7 @@ mod pairing;
 pub(crate) mod routes;
 mod session;
 mod signed_read;
+mod standard_access;
 mod target_provenance;
 mod throttle;
 mod transport;
@@ -127,6 +128,7 @@ pub struct OwnerApp {
     hooks: Mutex<Option<Arc<crate::operator_hooks::OperatorHooks>>>,
     hook_jobs: Arc<Semaphore>,
     hook_timeout_ms: std::sync::atomic::AtomicU64,
+    standard_live: Arc<Mutex<standard_access::StandardLive>>,
 }
 enum PasswordWork {
     Provision(String, String),
@@ -249,6 +251,7 @@ impl OwnerApp {
             hook_timeout_ms: std::sync::atomic::AtomicU64::new(
                 crate::operator_hooks::HOOK_TIMEOUT.as_millis() as u64,
             ),
+            standard_live: Arc::new(Mutex::new(standard_access::StandardLive::default())),
         })
     }
     async fn route(
@@ -326,6 +329,14 @@ impl OwnerApp {
                 req.uri().path(),
                 "/v1/enroll" | "/v1/enroll/confirm" | "/v1/enroll/cancel"
             );
+        let standard_json = context == Context::PublicTls
+            && req.method() == "POST"
+            && standard_access::is_post_path(req.uri().path());
+        let standard_bearer = standard_json
+            && matches!(
+                req.uri().path(),
+                "/v1/device-binding-codes" | "/v1/device-binds/revoke"
+            );
         let approval_decision_json = req.uri().path().starts_with("/v1/approvals/")
             && req.uri().path().ends_with("/decision");
         let mint_json = context == Context::PublicTls
@@ -381,7 +392,8 @@ impl OwnerApp {
                 && matches!(req.uri().path(), "/mcp" | "/v1/diagnostics/connection"))
                 || device_diagnostics
                 || owner_api_machine
-                || approval_integrator)
+                || approval_integrator
+                || standard_bearer)
         {
             return Err(diag.deny(StatusCode::UNAUTHORIZED, "authorization_header_forbidden"));
         }
@@ -421,6 +433,7 @@ impl OwnerApp {
             && !oauth_machine
             && !owner_api_machine
             && !approval_integrator
+            && !standard_json
             && one_header(&req, "origin") != Some(origin.as_str())
         {
             return Err(diag.deny(StatusCode::FORBIDDEN, "post_origin_missing_or_mismatch"));
@@ -453,7 +466,12 @@ impl OwnerApp {
                     } else {
                         "application/x-www-form-urlencoded"
                     })
-            } else if device_pairing || owner_api_machine || device_diagnostics || mount.is_some() {
+            } else if device_pairing
+                || owner_api_machine
+                || device_diagnostics
+                || mount.is_some()
+                || standard_json
+            {
                 one_header(&req, "content-type") != Some("application/json")
             } else {
                 !mint_json
@@ -505,6 +523,9 @@ impl OwnerApp {
         }
         if self.state.lock().owner.is_none() && !device_diagnostics {
             return Err(diag.deny(StatusCode::SERVICE_UNAVAILABLE, "owner_not_provisioned"));
+        }
+        if standard_json {
+            return self.standard_route(req).await;
         }
         if path == "/.well-known/fintether-gateway-keys" {
             if req.method() != "GET" {
@@ -2282,6 +2303,7 @@ mod tests {
     mod operator_hooks;
     mod owner_app;
     mod pairing;
+    mod standard_access;
     mod standard_medium;
     mod standard_medium_acceptance;
     mod standard_s2_events;

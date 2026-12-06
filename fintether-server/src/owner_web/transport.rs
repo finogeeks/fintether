@@ -1,15 +1,16 @@
 use super::{response, Context, OwnerApp, BODY_LIMIT};
 use crate::tls::ReloadableTls;
-use http_body_util::{BodyExt, Limited};
-use hyper::body::Incoming;
+use http_body_util::{BodyExt, Full, Limited, StreamBody};
+use hyper::body::{Bytes, Frame, Incoming};
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::{watch, Semaphore};
@@ -138,18 +139,22 @@ pub(super) async fn serve_io<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>
     context: Context,
     peer: SocketAddr,
 ) {
-    let (upgrade_tx, upgrade_rx) = tokio::sync::oneshot::channel();
+    let (upgrade_tx, upgrade_rx) =
+        tokio::sync::oneshot::channel::<(bool, hyper::upgrade::OnUpgrade)>();
     let upgrade_tx = Arc::new(parking_lot::Mutex::new(Some(upgrade_tx)));
+    let long = Arc::new(AtomicBool::new(false));
+    let long_for_conn = long.clone();
     let session_app = app.clone();
     let service = service_fn(move |mut req: Request<Incoming>| {
         let app = app.clone();
         let upgrade_tx = upgrade_tx.clone();
+        let long = long_for_conn.clone();
         async move {
             if context == Context::PublicTls && req.uri().path() == "/v1/device/ws" {
                 let mut result = match super::device_ws::upgrade(&app, &req) {
                     Ok(reply) => {
                         if let Some(tx) = upgrade_tx.lock().take() {
-                            let _ = tx.send(hyper::upgrade::on(&mut req));
+                            let _ = tx.send((false, hyper::upgrade::on(&mut req)));
                             reply
                         } else {
                             response(
@@ -175,14 +180,43 @@ pub(super) async fn serve_io<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>
                     "WSS_BOUNDARY upgrade_response_status={}",
                     result.status().as_u16()
                 );
-                return Ok::<_, Infallible>(result);
+                return Ok::<_, Infallible>(pack(result));
             }
+            if context == Context::PublicTls && req.uri().path() == "/v1/standard-device/ws" {
+                let mut result = match super::device_ws::upgrade(&app, &req) {
+                    Ok(reply) => {
+                        if let Some(tx) = upgrade_tx.lock().take() {
+                            let _ = tx.send((true, hyper::upgrade::on(&mut req)));
+                            reply
+                        } else {
+                            response(
+                                StatusCode::SERVICE_UNAVAILABLE,
+                                "Upgrade refused.",
+                                "text/plain",
+                            )
+                        }
+                    }
+                    Err(status) => response(status, "Upgrade refused.", "text/plain"),
+                };
+                result
+                    .headers_mut()
+                    .insert("connection", "close".parse().unwrap());
+                if result.status() == StatusCode::SWITCHING_PROTOCOLS {
+                    result.headers_mut().remove("connection");
+                }
+                return Ok(pack(result));
+            }
+            let limit = if req.uri().path() == "/mcp"
+                || super::standard_access::is_post_path(req.uri().path())
+            {
+                65_536
+            } else {
+                BODY_LIMIT
+            };
             let (parts, body) = req.into_parts();
-            let collected = tokio::time::timeout(
-                Duration::from_secs(5),
-                Limited::new(body, BODY_LIMIT).collect(),
-            )
-            .await;
+            let collected =
+                tokio::time::timeout(Duration::from_secs(5), Limited::new(body, limit).collect())
+                    .await;
             let mut result: Response<String> = match collected {
                 Err(_) => response(
                     StatusCode::REQUEST_TIMEOUT,
@@ -195,6 +229,29 @@ pub(super) async fn serve_io<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>
                 Ok(Ok(body)) => match String::from_utf8(body.to_bytes().to_vec()) {
                     Err(_) => response(StatusCode::BAD_REQUEST, "Invalid UTF-8.", "text/plain"),
                     Ok(body) => {
+                        if context == Context::PublicTls && parts.uri.path() == "/mcp" {
+                            if let Some(token) = parts
+                                .headers
+                                .get("authorization")
+                                .and_then(|v| v.to_str().ok())
+                                .and_then(|v| v.strip_prefix("Bearer "))
+                            {
+                                match app.open_mcp_events(&body, token) {
+                                    Ok(Some(rx)) => {
+                                        long.store(true, Ordering::Relaxed);
+                                        return Ok(sse_response(rx));
+                                    }
+                                    Ok(None) => {}
+                                    Err(status) => {
+                                        return Ok(pack(response(
+                                            status,
+                                            "Request refused.",
+                                            "text/plain",
+                                        )));
+                                    }
+                                }
+                            }
+                        }
                         app.route(context, peer, Request::from_parts(parts, body))
                             .await
                     }
@@ -211,7 +268,7 @@ pub(super) async fn serve_io<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>
             result
                 .headers_mut()
                 .insert("connection", "close".parse().unwrap());
-            Ok::<_, Infallible>(result)
+            Ok(pack(result))
         }
     });
     let http = hyper::server::conn::http1::Builder::new()
@@ -222,13 +279,35 @@ pub(super) async fn serve_io<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>
         .keep_alive(true)
         .serve_connection(TokioIo::new(stream), service)
         .with_upgrades();
-    if !matches!(
-        tokio::time::timeout(CONNECTION_DEADLINE, http).await,
-        Ok(Ok(()))
-    ) {
+    // Drop the connection future before waiting on an upgrade. A normal
+    // request never sends one; leaving the future alive would hold the sender
+    // and the connection permit forever. An upgrade is already in the oneshot.
+    let finished = {
+        tokio::pin!(http);
+        let started = Instant::now();
+        loop {
+            let slice = if long.load(Ordering::Relaxed) {
+                Duration::from_secs(30)
+            } else {
+                CONNECTION_DEADLINE
+            };
+            tokio::select! {
+                biased;
+                res = &mut http => break Some(res),
+                _ = tokio::time::sleep(slice) => {
+                    let extend = long.load(Ordering::Relaxed)
+                        && started.elapsed() < Duration::from_secs(24 * 3600 + 60);
+                    if !extend {
+                        break None;
+                    }
+                }
+            }
+        }
+    };
+    if !matches!(finished, Some(Ok(()))) {
         return;
     }
-    if let Ok(upgrade) = upgrade_rx.await {
+    if let Ok((standard, upgrade)) = upgrade_rx.await {
         if let Ok(Ok(stream)) = tokio::time::timeout(Duration::from_secs(5), upgrade).await {
             let config = tokio_tungstenite::tungstenite::protocol::WebSocketConfig {
                 write_buffer_size: 8192,
@@ -243,9 +322,36 @@ pub(super) async fn serve_io<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>
                 Some(config),
             )
             .await;
-            super::device_ws::session(session_app, ws).await;
+            if standard {
+                super::standard_access::session(session_app, ws).await;
+            } else {
+                super::device_ws::session(session_app, ws).await;
+            }
         }
     }
+}
+
+fn pack(
+    resp: Response<String>,
+) -> Response<http_body_util::combinators::BoxBody<Bytes, Infallible>> {
+    let (parts, body) = resp.into_parts();
+    Response::from_parts(parts, Full::new(Bytes::from(body)).boxed())
+}
+
+fn sse_response(
+    rx: tokio::sync::mpsc::UnboundedReceiver<String>,
+) -> Response<http_body_util::combinators::BoxBody<Bytes, Infallible>> {
+    let stream = futures::stream::unfold(rx, |mut rx| async move {
+        rx.recv()
+            .await
+            .map(|line| (Ok::<_, Infallible>(Frame::data(Bytes::from(line))), rx))
+    });
+    let body = StreamBody::new(stream).boxed();
+    Response::builder()
+        .header("content-type", "text/event-stream")
+        .header("cache-control", "no-cache")
+        .body(body)
+        .unwrap_or_else(|_| Response::new(Full::new(Bytes::new()).boxed()))
 }
 
 #[cfg(test)]
@@ -326,6 +432,16 @@ mod tests {
         .await;
         assert!(reply.starts_with("HTTP/1.1 404"));
         assert!(reply.contains("strict-transport-security:"));
+        // More requests than the accept slot count. A finished response must
+        // release its slot or later handshakes are dropped.
+        for _ in 0..40 {
+            let reply = exchange(
+                TcpStream::connect(setup_addr).await.unwrap(),
+                &format!("GET /setup HTTP/1.1\r\nHost: {setup_addr}\r\nConnection: close\r\n\r\n"),
+            )
+            .await;
+            assert!(reply.starts_with("HTTP/1.1 200"), "{reply}");
+        }
         let wildcard = TcpListener::bind("0.0.0.0:0").await.unwrap();
         assert!(validate_setup_listener(&wildcard).is_err());
         stop.send(true).unwrap();

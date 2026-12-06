@@ -358,7 +358,10 @@ async fn o1_unauthenticated_mcp_prm_paths_and_as_metadata_match_section_3_1() {
         metadata["authorization_response_iss_parameter_supported"],
         true
     );
-    assert!(metadata.get("registration_endpoint").is_none());
+    assert_eq!(
+        metadata["registration_endpoint"],
+        format!("{ORIGIN}/oauth/register")
+    );
     assert!(metadata.get("device_authorization_endpoint").is_none());
 
     let mcp = app

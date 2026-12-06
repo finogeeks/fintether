@@ -125,9 +125,18 @@ impl OwnerApp {
                 &serde_json::json!({"resource":format!("{}/mcp",self.origin),"authorization_servers":[self.origin],"scopes_supported":["fintether.device","owner.enroll","owner.grants"],"bearer_methods_supported":["header"]}),
             ),
             ("GET", "/.well-known/oauth-authorization-server") => json_response(
-                &serde_json::json!({"issuer":self.origin,"authorization_endpoint":format!("{}/oauth/authorize",self.origin),"token_endpoint":format!("{}/oauth/token",self.origin),"response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],"code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"],"scopes_supported":["fintether.device"],"resource_indicators_supported":true,"authorization_response_iss_parameter_supported":true,"client_id_metadata_document_supported":true}),
+                &serde_json::json!({"issuer":self.origin,"authorization_endpoint":format!("{}/oauth/authorize",self.origin),"token_endpoint":format!("{}/oauth/token",self.origin),"registration_endpoint":format!("{}/oauth/register",self.origin),"response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],"code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"],"scopes_supported":["fintether.device"],"resource_indicators_supported":true,"authorization_response_iss_parameter_supported":true,"client_id_metadata_document_supported":true}),
             ),
             ("GET" | "POST", "/mcp") => {
+                if req.method() == "POST" {
+                    if let Some(token) =
+                        one_header(&req, "authorization").and_then(|v| v.strip_prefix("Bearer "))
+                    {
+                        if let Some(reply) = self.standard_mcp_json(req.body(), token).await? {
+                            return Ok(reply);
+                        }
+                    }
+                }
                 let token = one_header(&req, "authorization")
                     .and_then(|s| s.strip_prefix("Bearer "))
                     .filter(|_| !req.headers().contains_key("cookie"));
@@ -237,6 +246,9 @@ impl OwnerApp {
                 if owner_resource {
                     return self.owner_app_token(request);
                 }
+                if let Some(reply) = self.standard_token(&request)? {
+                    return Ok(reply);
+                }
                 let devices = self.default_devices.clone();
                 let policy = self.daemon_policy.clone();
                 let key = self.signer.signing_key_id().to_string();
@@ -294,6 +306,16 @@ impl OwnerApp {
                 json_response(&serde_json::json!({"registered":true,"first_party":false}))
             }
             ("GET", "/oauth/authorize") => {
+                let query = req.uri().query().unwrap_or("");
+                if query.len() <= BODY_LIMIT {
+                    if let Ok((request, broker_grant)) = parse_authorize_query(query) {
+                        if broker_grant.is_none() {
+                            if let Some(redirect) = self.standard_authorize_redirect(&request)? {
+                                return Ok(redirect);
+                            }
+                        }
+                    }
+                }
                 let id = cookie_value(&req, OWNER_COOKIE)?.ok_or(StatusCode::UNAUTHORIZED)?;
                 let session = self
                     .state

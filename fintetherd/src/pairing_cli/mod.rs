@@ -12,7 +12,9 @@ pub(super) async fn bootstrap_proof(values: Vec<std::ffi::OsString>) -> anyhow::
 }
 mod connection;
 mod diagnostics;
+mod install;
 mod private_identity;
+mod standard_session;
 pub(super) async fn diagnose(values: Vec<OsString>) -> anyhow::Result<()> {
     diagnostics::run(values).await
 }
@@ -72,6 +74,7 @@ pub fn subcommand_help(sub: &str, flag: &str) -> Option<&'static str> {
     }
     match sub {
         "pair" => Some("Usage: fintetherd pair [--data-dir PATH] [--execution-backend builtin|finsafe] [--finsafe-bin PATH]\n\nGuided two-phase pairing with a Standard gateway. Prompts for the HTTPS gateway\naddress, the one-time pairing code (hidden) and explicit confirmation of the owner\naccount. Requires a real terminal. Never pass the code as an argument or env var.\nPATH must be a private 0700 directory (default ./fintetherd-data).\n--execution-backend finsafe probes the FinShield CLI only (preflight); it is not persisted.\nPrivate CA: set FINTETHER_TLS_CA_FILE to the CA's public certificate.\nSee docs/standard-quickstart.md."),
+        "install" => Some("Usage: fintetherd install [--data-dir PATH]\n\nBind this device to an agent and write access.toml. Prompts for the HTTPS gateway,\nthe agent's binding code (hidden), and workspace access, named commands, or both.\nRequires a real terminal. Never pass the code as an argument or env var.\nA workspace entry prints one warning: in is a starting directory, not a confinement wall.\nFinShield, a separate product, can confine commands.\nPrivate CA: set FINTETHER_TLS_CA_FILE to the CA's public certificate.\nSee docs/standard-contract.md."),
         "connect" => Some("Usage: fintetherd connect [--data-dir PATH] [--execution-backend builtin|finsafe] [--finsafe-bin PATH] [--finsafe-policy-dir PATH] [--environment-policy FILE] [--read-root DIR --policy-file FILE [--write-root DIR]]\n\nConnect a paired device to its gateway over owner-pinned, signed WSS and stay connected.\n  --data-dir PATH      paired state from `fintetherd pair` (default ./fintetherd-data)\n  --execution-backend  builtin (default) or finsafe for this process\n  --finsafe-bin        FinShield CLI path (or FINSAFE_BIN)\n  --finsafe-policy-dir generated wrapper policies (default <data-dir>/finsafe-policies)\n  --environment-policy FILE  enable MCP-managed environments (use with --execution-backend finsafe for guarded isolation_mode)\n  --read-root DIR      expose fs_read/fs_list under DIR (requires --policy-file)\n  --policy-file FILE   JSON {\"default\":\"deny\",\"tiers\":{\"read\":\"allow\",\"write\":\"allow\"}}; tiers read|write|destructive = allow|prompt|deny\n  --write-root DIR     enable fs_write under DIR (requires --read-root and --policy-file); every write still needs owner approval\nPrivate CA: set FINTETHER_TLS_CA_FILE. See docs/standard-quickstart.md."),
         "bootstrap-proof" => Some("Usage: fintetherd bootstrap-proof [--data-dir PATH]\n\nUnbound key-proof for a signed-in first-party owner app. Prompts for the bootstrap\ncontext JSON and explicit confirmation. See docs/http-api.md."),
         "diagnose" => diagnostics::subcommand_help(flag),
@@ -187,6 +190,12 @@ fn proof(
         },
     )
     .map_err(|_| anyhow::anyhow!("device proof unavailable"))
+}
+pub(super) async fn install(values: Vec<OsString>) -> Result<()> {
+    install::run(values).await
+}
+pub(super) async fn standard_connect(values: Vec<OsString>) -> Result<()> {
+    standard_session::run(values).await
 }
 pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
     let dir = args(values)?;
