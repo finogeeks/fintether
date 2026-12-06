@@ -21,7 +21,9 @@ Content-Type: application/json
 
 从 `GET /.well-known/oauth-authorization-server` 发现各个端点。没有有效访问令牌的请求会被拒绝。
 
-拿着访问令牌签发绑定码：
+在浏览器里打开授权地址（`/oauth/authorize`，带 `client_id`、`redirect_uri`、`resource`、`scope`、`code_challenge`、`code_challenge_method=S256`、`state`）。网关此时还不会给出授权码。页面显示一个形如 `XXXX-XXXX-XXXX-XXXX` 的登录码并等待。设备主人在设备上批准这次登录（第 3 步）。之后页面会继续跳转到你的 `redirect_uri` 并带上 `code`，你再用 PKCE verifier 在 `POST /oauth/token` 兑换。如果主人拒绝，或登录码在 10 分钟后过期，重定向会带上 `error=access_denied`。
+
+以后要添加另一台电脑时，拿着访问令牌签发绑定码：
 
 ```http
 POST /v1/device-binding-codes
@@ -38,7 +40,7 @@ Authorization: Bearer <access_token>
 fintetherd install --data-dir ~/.fintether
 ```
 
-提示依次是网关来源（`https://…`）、绑定码，以及三种选择之一：
+提示依次是网关来源（`https://…`）、代码（第一台设备用智能体页面上的登录码，之后用绑定码），以及三种选择之一：
 
 1. 工作区 — 任意命令行，从你指定的文件夹开始。
 2. 命名命令 — 每个条目一条精确的 argv。
@@ -48,7 +50,15 @@ fintetherd install --data-dir ~/.fintether
 
 > `in` 是这条 shell 或工作区条目的起始目录，不是隔离墙。命令仍然可以访问这个用户账户能够访问的任何内容。FinShield 是另一个产品，它可以限制命令的活动范围。
 
-这会写入 `access.toml`（权限 `0600`），并把设备绑定到终端上显示的智能体 `client_id`。第二台电脑使用同一智能体签发的新绑定码。
+这会写入 `access.toml`（权限 `0600`），并把设备绑定到终端上显示的智能体。使用登录码时，终端会提示该智能体正在登录；只有这次登录是你发起的才确认。确认后，智能体的页面也会继续。第二台电脑使用同一智能体签发的绑定码。
+
+智能体有了设备之后，新电脑上的登录码会被拒绝。当智能体再次登录（新会话，或刷新令牌丢失后），在已经绑定的电脑上批准：
+
+```sh
+fintetherd approve-signin --data-dir ~/.fintether
+```
+
+它会要求输入登录码，显示智能体以及它能访问多少台设备，并等待确认。获批的登录可以访问该智能体的每一台设备，各自受本机 `access.toml` 约束。
 
 让设备保持连接：
 
@@ -64,7 +74,7 @@ fintetherd connect --data-dir ~/.fintether
 
 工作区调用传入 `args.command`，可选地传入 `args.cwd`，且必须是该条目 `in` 中的一个路径。命名命令传入 `args` 里声明的占位符。
 
-进程运行期间，stdout 和 stderr 会流式返回。最终结果包含 `exit_code`；若到达条目的 `timeout`（默认 `30m`），则为 `error_code: "timed_out"`。不在文件里的名字返回 `not_allowed`。从未绑定到这个智能体的设备返回 `unbound`。
+进程运行期间，stdout 和 stderr 会流式返回。最终结果包含 `exit_code`；若到达条目的 `timeout`（默认 `30m`），则为 `error_code: "timed_out"`。命令退出或超时时，设备也会停止它启动的后台进程。不在文件里的名字返回 `not_allowed`。从未绑定到这个智能体的设备返回 `unbound`。参数与条目不符返回 `invalid_args`，`access.toml` 无法读取返回 `access_file_invalid`。
 
 从智能体一侧停止使用某台设备：
 

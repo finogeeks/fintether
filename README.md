@@ -74,8 +74,8 @@ How a request travels: the agent calls your gateway's MCP address → the gatewa
 
 1. **Gateway:** run `fintether-gateway` on a machine the device can reach. The gateway presents its own TLS certificate (a private or self-signed CA is fine). A public domain is optional. → [standard-quickstart](docs/standard-quickstart.md) (local trial) · [gateway-setup](docs/gateway-setup.md) (public Linux server)
 2. **Owner:** open the gateway's one-time setup page and choose your owner password. → [gateway-setup § Create the owner](docs/gateway-setup.md#5-create-the-owner-account)
-3. **Agent:** register the agent with the gateway (OAuth 2.1) and mint a binding code. → [Standard path](docs/standard-path.md)
-4. **Device:** on your Mac or Linux computer, run `fintetherd install`, enter the gateway address and the binding code, and choose workspace access, named commands, or both. Then keep `fintetherd connect` running. → [Standard contract](docs/standard-contract.md)
+3. **Agent:** register the agent with the gateway (OAuth 2.1) and open its sign-in page. The page shows a one-time sign-in code. → [Standard path](docs/standard-path.md)
+4. **Device:** on your Mac or Linux computer, run `fintetherd install`, enter the gateway address and the sign-in code, and choose workspace access, named commands, or both. That binds the device and approves the agent's sign-in. Then keep `fintetherd connect` running. A later computer uses a binding code the agent mints, and a later sign-in is approved with `fintetherd approve-signin` on a bound computer. → [Standard contract](docs/standard-contract.md)
 5. **Work:** ask the agent to use one device, some of them, or each of them. It calls `list_devices`, then `call_device_tool` for one device at a time.
 
 Install from the release tag, not from `main`, and read each script before you run it:
@@ -134,8 +134,8 @@ sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh
 | Control | What happens |
 |---|---|
 | Encryption | Agents, browsers and devices all reach the gateway over HTTPS/TLS. The device also remembers ("pins") your gateway's identity when it pairs. |
-| Device joins only with a binding code | The agent mints a code, valid 10 minutes, single use. You confirm the agent id on the device |
-| Agent access | OAuth 2.1 with PKCE. A caller without a valid token is refused |
+| Device joins only with a one-time code | A sign-in code from the agent's sign-in page, or a binding code the agent mints. Valid 10 minutes, single use. You confirm the agent on the device |
+| Agent access | OAuth 2.1 with PKCE. Every sign-in is approved on a device, so a `client_id` alone gets no token. A caller without a valid token is refused |
 | On the device | `access.toml`. Listed entries run when called. `in` is a starting directory. Optional FinShield can confine commands |
 | Records | Hash-chained audit logs on the gateway and on the device; check them with `fintether-cli audit-verify` |
 

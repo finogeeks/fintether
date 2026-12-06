@@ -9,15 +9,33 @@ The device is the allow-list. The gateway authenticates the agent and relays cal
 - An agent is an OAuth 2.1 public client of the gateway (MCP authorization).
 - The agent registers with `POST /oauth/register` (dynamic client registration). The gateway returns a stable `client_id` that starts with `agent_`.
 - The agent then uses the authorization-code grant with PKCE `S256`. The resource is `{gateway-origin}/mcp`. The scope is `fintether.device`.
+- Knowing a `client_id` is not enough to get a token. A device owner approves every sign-in on a device (see [Sign-in approval](#sign-in-approval)).
 - Registration does not ask the device owner to visit the gateway to name tools. A caller with no valid access token is refused (`401` and a `WWW-Authenticate` challenge pointing at the protected-resource metadata).
 - Access tokens last **1 hour**. Refresh tokens rotate. Reuse of a spent refresh token drops that client's tokens.
+
+## Sign-in approval
+
+- `GET /oauth/authorize` does not redirect right away. It shows a page with the agent's name, its `client_id`, and a one-time **sign-in code** (same format as a binding code). The page reloads every few seconds and stays on the same code for the same request.
+- The code is single-use and lasts **10 minutes**. At most 32 sign-in pages per agent can be open at once; more get `429`.
+- **Agent with no devices yet:** the owner types the sign-in code into `fintetherd install`. The device says the agent is signing in and asks for a yes. A yes binds that device and approves the sign-in.
+- **Agent that already has devices:** `fintetherd install` refuses the code on a new computer (`409`, `agent_has_devices`). The owner runs `fintetherd approve-signin` on a computer already bound to that agent and types the code. The device shows how many devices the agent can reach and asks for a yes: an approved sign-in reaches all of them.
+- After a yes, the page redirects to the agent's `redirect_uri` with `code` and `state`. The agent redeems the code at `POST /oauth/token` with its PKCE verifier. After a no, or when the code expires, the redirect carries `error=access_denied`.
+- A device bound to a different agent cannot approve the sign-in.
+
+Device endpoints for `approve-signin` (JSON, no bearer token; the device proves itself with its device token):
+
+| Endpoint | Body | Reply |
+|---|---|---|
+| `POST /v1/agent-signins` | `device_token`, `code` | `claim_id`, `agent` (`client_id`, `client_name`), `devices` |
+| `POST /v1/agent-signins/confirm` | `device_token`, `claim_id` | `approved: true` |
+| `POST /v1/agent-signins/cancel` | `device_token`, `claim_id` | `approved: false` |
 
 ## Device-binding code
 
 - The authenticated agent mints a code with `POST /v1/device-binding-codes`.
 - The code is 16 characters from the Crockford alphabet, shown as `XXXX-XXXX-XXXX-XXXX`.
 - It is **single-use** and lasts **10 minutes** (`600` seconds) from mint.
-- The device owner types it into `fintetherd install` on that computer. The device shows the agent `client_id` and asks for a yes before it stores the bind.
+- The device owner types it into `fintetherd install` on that computer. The device shows the agent's name and `client_id` and asks for a yes before it stores the bind.
 - The gateway records `client_id` ↔ `device_id` so it can route. That directory is not the allow-list.
 - A second device uses a new code from the same agent. Widening what the agent may run, or binding a different agent, is done on the device again.
 - The agent may drop its own directory row (`POST /v1/device-binds/revoke`). That stops calls. It does not add commands.
@@ -85,8 +103,11 @@ Listed entries run when called, including while the owner is away from the devic
 ### Time limit, output, exit code
 
 - Each run stops at its `timeout`. The result is `error_code: "timed_out"`, `timed_out: true`, and any output captured before the stop.
+- A run starts in its own process group. When the run exits, times out, or hits the output limit, the device stops the whole group, including background jobs the command started. A command cannot keep a call open by leaving a background process behind.
 - stdout and stderr are sent to the agent while the process is still running (MCP `notifications/message` on the tool-call response stream). The final result repeats the captured output and includes `exit_code` when the process exits. A timeout has no exit code.
-- Each stream is capped at 1 MiB. Past that the run stops with `error_code: "output_limit"`.
+- Output is UTF-8 text. A character split across reads is kept whole; bytes that are not valid UTF-8 become `U+FFFD`.
+- Each stream is capped at 1 MiB. Past that the run stops with `error_code: "output_limit"`. The cut falls on a character boundary.
+- Between the device and the gateway, output travels only in streamed frames of at most 4 KiB of text each; the device's final frame carries the status, not the output. The gateway rebuilds the final result from the frames. Serialized `args` larger than 48,000 bytes are refused with `invalid_args`.
 
 ## MCP
 
@@ -106,5 +127,7 @@ Results:
 | The name is not in `access.toml` | `not_allowed` |
 | The run reached its time limit | `timed_out` |
 | Arguments do not match the entry | `invalid_args` |
+| The run produced more than 1 MiB on one stream | `output_limit` |
+| `access.toml` on the device is missing or does not parse | `access_file_invalid` |
 
 `call_device_tool` does not fan out. To use several devices, the agent calls each `device_id`.

@@ -21,7 +21,9 @@ Content-Type: application/json
 
 Discover the endpoints from `GET /.well-known/oauth-authorization-server`. A request with no valid access token is refused.
 
-With the access token, mint a binding code:
+Open the authorization URL (`/oauth/authorize` with `client_id`, `redirect_uri`, `resource`, `scope`, `code_challenge`, `code_challenge_method=S256`, `state`) in a browser. The gateway does not hand out a code yet. The page shows a sign-in code like `XXXX-XXXX-XXXX-XXXX` and waits. The device owner approves the sign-in on a device (step 3). The page then continues to your `redirect_uri` with `code`, and you redeem it at `POST /oauth/token` with your PKCE verifier. If the owner says no, or the code expires after 10 minutes, the redirect carries `error=access_denied`.
+
+To add another computer later, mint a binding code with the access token:
 
 ```http
 POST /v1/device-binding-codes
@@ -38,7 +40,7 @@ On the Mac or Linux computer:
 fintetherd install --data-dir ~/.fintether
 ```
 
-The prompts are the gateway origin (`https://…`), the binding code, and one of three choices:
+The prompts are the gateway origin (`https://…`), the code (the sign-in code from the agent's page for its first device, or a binding code), and one of three choices:
 
 1. Workspace — any command line, starting in folders you name.
 2. Named commands — one exact argv per entry.
@@ -48,7 +50,15 @@ If you pick a workspace, install prints this once and waits for yes:
 
 > `in` is the starting directory for this shell or workspace entry, not a confinement wall. A command can still reach anything this user account can reach. FinShield, a separate product, can confine commands.
 
-That writes `access.toml` (mode `0600`) and binds the device to the agent `client_id` shown on the terminal. A second computer uses a new code from the same agent.
+That writes `access.toml` (mode `0600`) and binds the device to the agent shown on the terminal. With a sign-in code, the terminal says the agent is signing in; say yes only if you started that sign-in. A yes also lets the agent's page continue. A second computer uses a binding code from the same agent.
+
+Once the agent has a device, a sign-in code is refused on a new computer. When the agent signs in again (a new session, or after its refresh token is lost), approve it on a computer that is already bound:
+
+```sh
+fintetherd approve-signin --data-dir ~/.fintether
+```
+
+It asks for the sign-in code, shows the agent and how many devices it can reach, and waits for yes. An approved sign-in reaches all of that agent's devices, each within its own `access.toml`.
 
 Keep the device connected:
 
@@ -64,7 +74,7 @@ Edit `access.toml` on the device to add or remove entries. The next call reads t
 
 A workspace call passes `args.command` and, optionally, `args.cwd` set to one of that entry's `in` paths. A named command passes the placeholders declared in `args`.
 
-stdout and stderr stream while the process runs. The final result includes `exit_code`, or `error_code: "timed_out"` when the entry's `timeout` (default `30m`) is reached. A name that is not in the file comes back as `not_allowed`. A device that was never bound to this agent comes back as `unbound`.
+stdout and stderr stream while the process runs. The final result includes `exit_code`, or `error_code: "timed_out"` when the entry's `timeout` (default `30m`) is reached. When the command exits or times out, the device also stops any background processes it started. A name that is not in the file comes back as `not_allowed`. A device that was never bound to this agent comes back as `unbound`. Arguments that do not fit the entry come back as `invalid_args`, and an unreadable `access.toml` as `access_file_invalid`.
 
 To stop using a device from the agent side:
 
