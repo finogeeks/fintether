@@ -18,6 +18,16 @@ use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
 
+/// Largest WebSocket message on a standard device session. Covers the
+/// `hello` tool list and one escaped output chunk.
+pub(super) const WS_MESSAGE_LIMIT: usize = 65_536;
+/// Largest serialized `args` relayed to a device; the call frame must fit
+/// the device's own 64 KiB message limit.
+const MAX_ARGS_BYTES: usize = 48_000;
+/// The device stops every run at its entry timeout (at most 24h). This
+/// bound only frees the session if a device never answers.
+const CALL_CAP: std::time::Duration = std::time::Duration::from_secs(24 * 3600 + 120);
+
 pub(super) struct LiveCall {
     pub call_id: String,
     pub tool: String,
@@ -370,7 +380,11 @@ impl OwnerApp {
             .unwrap_or("");
         let tool = arguments.get("tool").and_then(|v| v.as_str()).unwrap_or("");
         let args = arguments.get("args").cloned().unwrap_or(json!({}));
-        if device_id.is_empty() || tool.is_empty() || !args.is_object() {
+        if device_id.is_empty()
+            || tool.is_empty()
+            || !args.is_object()
+            || args.to_string().len() > MAX_ARGS_BYTES
+        {
             return tool_text(json!({"error_code":"invalid_args"}), true);
         }
         let known = self
@@ -737,8 +751,22 @@ where
                     break;
                 }
                 let mut finished = false;
-                while let Some(msg) = ws.next().await {
-                    let Ok(Message::Text(text)) = msg else { break };
+                let cap = tokio::time::sleep(CALL_CAP);
+                tokio::pin!(cap);
+                loop {
+                    let msg = tokio::select! {
+                        msg = ws.next() => msg,
+                        _ = &mut cap => break,
+                    };
+                    let text = match msg {
+                        Some(Ok(Message::Text(text))) => text,
+                        Some(Ok(Message::Ping(p))) => {
+                            let _ = ws.send(Message::Pong(p)).await;
+                            continue;
+                        }
+                        Some(Ok(Message::Pong(_) | Message::Binary(_) | Message::Frame(_))) => continue,
+                        Some(Ok(Message::Close(_))) | Some(Err(_)) | None => break,
+                    };
                     let Ok(frame) = serde_json::from_str::<Value>(&text) else { continue };
                     if frame.get("call_id").and_then(|v| v.as_str()) != Some(call_id.as_str()) {
                         continue;
