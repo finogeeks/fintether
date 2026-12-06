@@ -178,8 +178,6 @@ FinTether 尚处于 1.0 之前。最新发布是 **v0.1.2**，在 [Releases 页�
 | **本仓库（Apache-2.0）** | `fintether-gateway`、`fintetherd`、MCP/OAuth 操作界面、内置执行后端、哈希链审计 |
 | **可选组件（[FinShield](docs/finshield.zh-Hans.md)）** | 工具运行的操作系统级隔离；独立产品与许可 |
 | **参考 / 生态** | [FinClaw 参考 harness](docs/agent-harnesses.md) — 自托管不必安装 |
-| **商业版** | [FinTether Enterprise](docs/editions.md) |
-
 ### 你要运行什么 vs 仓库里有什么
 
 自托管只需要**本仓库的两个程序**（发行版二进制或安装脚本）。其他顶层的 `fintether-*` crate 是库和开发工具。
@@ -205,10 +203,6 @@ FinTether 尚处于 1.0 之前。最新发布是 **v0.1.2**，在 [Releases 页�
 | [workspace-execution.md](docs/workspace-execution.md) · [environment-preparation.md](docs/environment-preparation.md) | 通过 MCP 管理工作区与运行环境（英文） |
 | [production-deployment.md](docs/production-deployment.md) | 审计文件、策略重载、发布产物（英文） |
 | [产品与需求调研](docs/research/README.md) | 带日期的用户调研、证据与建议优先级（英文） |
-
-## 版本
-
-本仓库是 **FinTether**，以 Apache-2.0 开源。**FinTether Enterprise** 是商业版本。详见 [editions.md](docs/editions.md) 与 [finaios.ai](https://finaios.ai/zh-hans/products/fintether/enterprise/)。
 
 ## 许可
 

@@ -179,8 +179,6 @@ FinTether is pre-1.0. **v0.1.2** is the latest published release on the [Release
 | **This repository (Apache-2.0)** | `fintether-gateway`, `fintetherd`, MCP/OAuth operator surfaces, built-in execution backend, hash-chained audit |
 | **Optional add-on ([FinShield](docs/finshield.md))** | OS-level confinement for tool runs; separate product and license |
 | **Reference / ecosystem** | [FinClaw harness](docs/agent-harnesses.md) — not required to self-host |
-| **Commercial** | [FinTether Enterprise](docs/editions.md) |
-
 ### What you run vs. what's in the repo
 
 Self-hosting needs **two programs from this repository** (release binaries or install scripts). The other top-level `fintether-*` crates are libraries and developer tools.
@@ -206,10 +204,6 @@ Device **pairing** and the ongoing **outbound WebSocket** are separate from **ag
 | [workspace-execution.md](docs/workspace-execution.md) · [environment-preparation.md](docs/environment-preparation.md) | Managed workspaces and runtimes over MCP |
 | [production-deployment.md](docs/production-deployment.md) | Audit files, policy reload, release artifacts |
 | [Product and demand research](docs/research/README.md) | Dated user research, evidence and proposed priorities |
-
-## Editions
-
-This repository is **FinTether**, open source under Apache-2.0. **FinTether Enterprise** is the commercial edition. See [editions.md](docs/editions.md) and [finaios.ai](https://finaios.ai/en/products/fintether/enterprise/).
 
 ## License
 
