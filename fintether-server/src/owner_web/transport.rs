@@ -198,12 +198,15 @@ pub(super) async fn serve_io<T: AsyncRead + AsyncWrite + Unpin + Send + 'static>
                     }
                     Err(status) => response(status, "Upgrade refused.", "text/plain"),
                 };
-                result
-                    .headers_mut()
-                    .insert("connection", "close".parse().unwrap());
-                if result.status() == StatusCode::SWITCHING_PROTOCOLS {
-                    result.headers_mut().remove("connection");
+                if result.status() != StatusCode::SWITCHING_PROTOCOLS {
+                    result
+                        .headers_mut()
+                        .insert("connection", "close".parse().unwrap());
                 }
+                result.headers_mut().insert(
+                    "strict-transport-security",
+                    "max-age=31536000".parse().unwrap(),
+                );
                 return Ok(pack(result));
             }
             let limit = if req.uri().path() == "/mcp"
