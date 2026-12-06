@@ -1364,3 +1364,98 @@ async fn r2_revoke_closes_with_device_revoked_refuses_reconnect_and_reenroll() {
         "R-2 revoke close/reconnect/re-enroll incomplete"
     );
 }
+
+#[tokio::test]
+async fn standard_device_ws_101_keeps_connection_upgrade_and_hsts() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let dir = tempfile::tempdir().unwrap();
+    let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let cert_path = dir.path().join("cert.pem");
+    let key_path = dir.path().join("key.pem");
+    std::fs::write(&cert_path, cert.cert.pem()).unwrap();
+    std::fs::write(&key_path, cert.key_pair.serialize_pem()).unwrap();
+    let tls = Arc::new(crate::tls::ReloadableTls::load(&cert_path, &key_path).unwrap());
+    let setup = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let public = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = public.local_addr().unwrap();
+    let app = Arc::new(
+        OwnerApp::open(
+            dir.path().join("private/owner.sqlite3"),
+            &format!("https://localhost:{}", addr.port()),
+            &format!("http://{}", setup.local_addr().unwrap()),
+        )
+        .unwrap(),
+    );
+    let password = hex::encode(rand::random::<[u8; 32]>());
+    let owner = app.store.lock().provision(&password, &password).unwrap();
+    app.state.lock().owner = Some(owner);
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(cert.cert.der().clone()).unwrap();
+    let config = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
+    let (stop, rx) = watch::channel(false);
+    let task = tokio::spawn(transport::serve(app, setup, public, tls, rx));
+
+    let request = format!(
+        "GET /v1/standard-device/ws HTTP/1.1\r\n\
+         Host: localhost:{}\r\n\
+         Upgrade: websocket\r\n\
+         Connection: Upgrade\r\n\
+         Sec-WebSocket-Version: 13\r\n\
+         Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+        addr.port()
+    );
+    let mut stream = connector
+        .connect(
+            "localhost".try_into().unwrap(),
+            TcpStream::connect(addr).await.unwrap(),
+        )
+        .await
+        .unwrap();
+    stream.write_all(request.as_bytes()).await.unwrap();
+    let mut head = Vec::new();
+    while !head.ends_with(b"\r\n\r\n") {
+        assert!(head.len() < 8192, "response head too large");
+        let byte = tokio::time::timeout(std::time::Duration::from_secs(10), stream.read_u8())
+            .await
+            .expect("timed out reading 101 response head")
+            .expect("connection closed before response head ended");
+        head.push(byte);
+    }
+    drop(stream);
+    stop.send(true).unwrap();
+    task.await.unwrap().unwrap();
+
+    let head = String::from_utf8(head).unwrap();
+    let mut lines = head.split("\r\n");
+    assert_eq!(
+        lines.next(),
+        Some("HTTP/1.1 101 Switching Protocols"),
+        "{head}"
+    );
+    let headers: Vec<(String, String)> = lines
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            let (name, value) = line.split_once(':').expect("malformed response header");
+            (name.trim().to_ascii_lowercase(), value.trim().to_owned())
+        })
+        .collect();
+    let values = |name: &str| -> Vec<&str> {
+        headers
+            .iter()
+            .filter(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
+            .collect()
+    };
+    assert_eq!(values("connection"), vec!["Upgrade"], "{head}");
+    assert_eq!(values("upgrade"), vec!["websocket"], "{head}");
+    assert_eq!(values("sec-websocket-accept").len(), 1, "{head}");
+    assert_eq!(
+        values("strict-transport-security"),
+        vec!["max-age=31536000"],
+        "{head}"
+    );
+}
