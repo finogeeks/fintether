@@ -28,7 +28,7 @@ https://github.com/user-attachments/assets/bb398df7-f7fa-46fa-a0a5-3e933f0a02b6
 
 ## 遥控器在谁手里？
 
-在智能体手里，而上面有什么由你决定。这和 [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) 这类手机“远程控制”功能方向正好相反：那类功能是**你**用手机去操控某一家厂商的、运行在你电脑上的智能体会话。如果你只需要用手机盯着那个会话，那类功能更简单：不需要网关、域名或证书。
+在智能体手里，而上面有什么由你决定。这和 [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control) 这类手机“远程控制”功能方向正好相反：那类功能是**你**用手机去操控某一家厂商的、运行在你电脑上的智能体会话。如果你只需要用手机盯着那个会话，那类功能更简单：你不必自己运行网关。
 
 FinTether 面向的是另一种情况：智能体运行在别处（云端智能体、服务器、另一台笔记本），需要伸手到**你的**电脑上做几件特定的事。任何通过 HTTPS 使用 MCP 的智能体都可以接入，不限模型，经过的是你自己托管的网关。
 
@@ -52,7 +52,7 @@ FinTether 面向的是另一种情况：智能体运行在别处（云端智能�
 
 | 部分 | 是什么 | 运行在哪里 |
 |---|---|---|
-| **网关**（`fintether-gateway`） | 你自己的一台小服务器。智能体调用它，你登录它，设备主动连到它。 | 一台有域名和 HTTPS 证书的 Linux 服务器或云主机 |
+| **网关**（`fintether-gateway`） | 由你自己运行。智能体调用它，你登录它，设备主动连到它。 | 设备能够访问的任何一台机器。官方二进制适用于 Linux（x64 或 arm64）；在 Mac 上用 Docker 运行（没有原生的 macOS 网关程序）。网关使用自己的 TLS 证书（私有或自签名 CA 即可）。公有域名是可选的。 |
 | **设备守护进程**（`fintetherd`） | 在存放文件和工具的电脑上后台运行的程序。它主动**向外**连接你的网关，所以这台电脑的网络上不需要开放任何端口。 | 你希望智能体访问的 Mac（Apple 芯片）或 Linux x86_64 电脑。Windows 情况见[平台支持](#发布状态与平台)。 |
 | **你的智能体** | 任何通过 HTTPS 使用 [MCP](https://modelcontextprotocol.io/) 的 AI 智能体：Cursor、Codex、你自己的运行框架。FinTether 不包含聊天应用，也不包含大模型。 | 任何地方：云端、你的笔记本、另一台服务器 |
 
@@ -64,7 +64,7 @@ FinTether 面向的是另一种情况：智能体运行在别处（云端智能�
 
 ## 开始前需要准备
 
-- **一台有域名和 TLS 证书的 Linux 服务器**用来运行网关（一台小云主机加免费的 Let's Encrypt 证书就够了）。这是安装中最大的一步；开源版不提供托管网关。
+- **一台能运行网关、且设备能够访问的机器。**官方二进制适用于 Linux（x64 或 arm64）；在 Mac 上用 Docker 运行网关。网关使用自己的 TLS 证书（私有或自签名 CA 即可，见 [standard-quickstart](docs/standard-quickstart.md)）。公有域名是可选的。开源版不提供托管网关。
 - **设备：**一台 Apple 芯片的 Mac 或一台 Linux x86_64 电脑，智能体工作期间必须在线。如果设备休眠或 `fintetherd connect` 没在运行，这次工具调用会立即失败，没有离线队列。
 - **自备智能体和模型。**FinTether 不带聊天界面，也不带大模型。
 - **规划好限制。**文件夹、策略、审批和 FinShield 是你收紧智能体能力范围的手段。把两台电脑连起来，本身并不提供任何保护。
@@ -73,7 +73,7 @@ FinTether 面向的是另一种情况：智能体运行在别处（云端智能�
 
 ### 五个步骤一览
 
-1. **网关：**把 `fintether-gateway` 放到一台有域名和 TLS 证书的服务器上。→ [部署网关](docs/gateway-setup.zh-Hans.md)
+1. **网关：**在设备能够访问的机器上运行 `fintether-gateway`。网关使用自己的 TLS 证书（私有或自签名 CA 即可）。公有域名是可选的。→ [standard-quickstart](docs/standard-quickstart.md)（本地试用）· [部署网关](docs/gateway-setup.zh-Hans.md)（公网 Linux 服务器）
 2. **所有者：**打开网关的一次性设置页面，设置你的所有者密码。→ [部署网关 § 创建所有者账号](docs/gateway-setup.zh-Hans.md#5-创建所有者账号)
 3. **设备：**在你的 Mac 或 Linux 电脑上运行 `fintetherd pair`，输入网关地址和所有者页面上生成的配对码，然后让 `fintetherd connect` 带着你想共享的文件夹持续运行。→ [fintetherd](docs/fintetherd.zh-Hans.md)
 4. **智能体：**在网关上为智能体登记一次，然后从智能体发起登录，并选择它可以使用的工具。→ [接入智能体](docs/connect-an-agent.zh-Hans.md)
@@ -86,7 +86,7 @@ FinTether 面向的是另一种情况：智能体运行在别处（云端智能�
 curl -fsSLO https://raw.githubusercontent.com/finogeeks/fintether/v0.1.2/install.sh
 env FINTETHER_VERSION=0.1.2 sh install.sh
 
-# 网关（Linux 服务器，root 权限）
+# 网关（Linux 机器，root 权限）
 curl -fsSLO https://raw.githubusercontent.com/finogeeks/fintether/v0.1.2/install-gateway.sh
 sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh
 ```
@@ -104,7 +104,7 @@ sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh
 | 开始前先看完整流程 | [快速开始](docs/getting-started.zh-Hans.md) |
 | 在设备上读取一个示例文件 | [第一次成功的任务](docs/first-task.md)（英文） |
 | 可选单机试用（仅 Linux x64 二进制） | [快速开始 → 先在一台电脑上试用](docs/getting-started.zh-Hans.md#先在一台电脑上试用) |
-| 在云服务器上部署真正的网关，并配置 TLS 证书 | [部署网关](docs/gateway-setup.zh-Hans.md) |
+| 在公网 Linux 服务器上部署网关，并配置域名和 TLS 证书 | [部署网关](docs/gateway-setup.zh-Hans.md) |
 | 可选：用 Docker 运行标准模式网关（从本仓库构建；不是主要安装方式） | [packaging/gateway/README.md](packaging/gateway/README.md) |
 | 在设备上安装并运行 `fintetherd`，弄懂每个参数 | [fintetherd 使用指南](docs/fintetherd.zh-Hans.md) |
 | 允许设备连接我的网关，审批智能体的操作 | [配对与审批](docs/pairing-and-approvals.zh-Hans.md) |
@@ -114,6 +114,7 @@ sudo FINTETHER_VERSION=0.1.2 sh install-gateway.sh
 | 我想… | 去这里 |
 |---|---|
 | 让 Cursor、Codex 或我自己的智能体连接网关 | [接入智能体](docs/connect-an-agent.zh-Hans.md) |
+| 为 dsh、Codex、Hermes、OpenCode 或 pi 配置 FinTether | [编程智能体配置指南](docs/coding-agents.zh-Hans.md) |
 
 ### 加固
 
@@ -199,6 +200,7 @@ FinTether 尚处于 1.0 之前。最新发布是 **v0.1.2**，在 [Releases 页�
 |---|---|
 | [http-api.md](docs/http-api.md) | 所有 HTTP 和 MCP 路由及其鉴权方式（英文） |
 | [developer-guide.md](docs/developer-guide.md) | crate、协议、`tools.toml`、嵌入、测试环境（英文） |
+| [coding-agents.zh-Hans.md](docs/coding-agents.zh-Hans.md) | dsh、Codex、Hermes、OpenCode、pi 的已测试 MCP 配置 |
 | [agent-harnesses.md](docs/agent-harnesses.md) | FinClaw 参考实现与旧版令牌模式（英文） |
 | [workspace-execution.md](docs/workspace-execution.md) · [environment-preparation.md](docs/environment-preparation.md) | 通过 MCP 管理工作区与运行环境（英文） |
 | [production-deployment.md](docs/production-deployment.md) | 审计文件、策略重载、发布产物（英文） |

@@ -1,0 +1,233 @@
+**English** · [简体中文](coding-agents.zh-Hans.md)
+
+# Use FinTether with coding agents: dsh, Codex, Hermes, OpenCode, pi
+
+This page shows how to point five terminal coding agents at a FinTether gateway's MCP endpoint, and what each one needed in our tests. It builds on [Connect an agent](connect-an-agent.md). Read that page first for registering a client, the owner password, and the tool list.
+
+Every agent here talks to the same address, `https://<your-gateway>/mcp`. It can run on the gateway machine, on the device, or on any other computer that can reach the gateway. The model provider is your choice. Any OpenAI-compatible endpoint works the same way, and the snippets use placeholders.
+
+## What was tested
+
+Tested on 2026-12-06 against FinTether v0.1.2 (commit `b09f7b1`), Standard mode. The gateway, one paired device (`fintetherd`), and the agent ran on one Linux x86_64 machine with a private test CA and certificate checks on. The model provider was an OpenAI-compatible endpoint (TeleAI `Xing4.1-Preview`). Each agent ran one headless prompt: list devices, then `fs_read` `hello.txt` and quote it. Each agent authenticated with a 1-hour static bearer token (see [Authentication](#authentication)). Writes were not tested here.
+
+| Agent | Version tested | Install | Result |
+|---|---|---|---|
+| dsh (DeepSeek Harness) | `@deepseek-ai/dsh` 0.2.2-rc.5 | `npm install -g @deepseek-ai/dsh` | Pass |
+| Codex CLI | `@openai/codex` 0.174.0 | `npm install -g @openai/codex` | Pass, with the settings in [Codex](#codex-cli) |
+| Hermes Agent (Nous Research) | v0.23.6 | official `install.sh` | Pass, with the header in [Hermes](#hermes-agent) |
+| OpenCode | `opencode-ai` 1.19.6 | `npm install -g opencode-ai` | Pass |
+| pi coding agent | `@earendil-works/pi-coding-agent` 1.8.0 | `npm install -g @earendil-works/pi-coding-agent` | Pass |
+
+`@mariozechner/pi-coding-agent` is deprecated on npm in favour of `@earendil-works/pi-coding-agent`. pi has built-in MCP support since Pi 1.0, so it needs no adapter.
+
+## Authentication
+
+**OAuth (preferred for daily use).** The gateway supports OAuth 2.1 authorization code with PKCE, a pre-registered client ID, `scope=fintether.device`, and `resource=https://<your-gateway>/mcp`. Register each agent once with `scripts/register-oauth-client.sh` ([Connect an agent, step 1](connect-an-agent.md#step-1-register-the-agent)). Codex sign-in is tested ([Codex CLI in connect-an-agent](connect-an-agent.md#codex-cli)). Hermes, OpenCode and pi document OAuth with a pre-registered client ID, but those sign-ins have not been tested against FinTether yet. FinTether has no dynamic client registration, so always set the client ID explicitly.
+
+**Static bearer (tested here, testing only).** Agents that cannot do OAuth, or headless test runs, can send `Authorization: Bearer <access_token>`. Get a token through the OAuth flow once (the curl steps in [standard-quickstart.md § 10](standard-quickstart.md) show every request). Access tokens expire after **1 hour**, so mint a new one before each run. Keep the token in an environment variable such as `FINTETHER_MCP_TOKEN`. Never write it into a config file, and never paste it into chat. Every snippet below reads it from the environment at launch.
+
+Grant only the tools the agent needs, for example `fs_read`. Writes still need your exact approval on the owner page.
+
+## Private or test CA
+
+Leave certificate checks on. Point each runtime at your CA instead:
+
+| Agent | Runtime | What worked |
+|---|---|---|
+| dsh, OpenCode, pi | Node.js / Bun | `NODE_EXTRA_CA_CERTS=/path/to/ca.pem` (OpenCode and pi also accepted `SSL_CERT_FILE`) |
+| Codex | Rust | `SSL_CERT_FILE=/path/to/bundle.pem`, a file with your system CA bundle **plus** your CA |
+| Hermes | Python | `ssl_verify: /path/to/ca.pem` on the MCP server entry |
+
+With no CA setting, the connection fails, which is what should happen.
+
+## Quick check prompt
+
+Use the same prompt for every agent:
+
+```text
+Use the fintether MCP tools only. First list_devices. Then read hello.txt from my device with
+call_device_tool (tool fs_read, intent read, args {"path": "hello.txt"}). Reply with the exact
+file contents in quotes and stop. Do not write files.
+```
+
+A pass shows a `list_devices` call, then a `call_device_tool` call with `fs_read`, and a reply that quotes the file exactly.
+
+## dsh
+
+dsh reads profile patches in YAML. Add the model provider and the MCP client to the profile you run (the headless profile for scripted runs), for example `~/.dsh/profiles/headless/cordis.patch.yml`:
+
+```yaml
+- id: llm-pi-ai
+  config:
+    providers:
+      myprovider:
+        apiKeyEnv: LLM_API_KEY            # key comes from the environment
+        api: openai-completions
+        baseURL: https://llm.example.com/v1
+        models:
+          - id: <model>
+            name: <model>
+- id: agent-default-model
+  config:
+    provider: myprovider
+    model: <model>
+- insert:
+    - id: mcp-fintether
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: fintether
+        transport: streamable-http
+        url: https://<your-gateway>/mcp
+        headers:
+          Authorization: !!js '`Bearer ${process.env.FINTETHER_MCP_TOKEN}`'
+        failOnStartupError: true
+```
+
+Run: `NODE_EXTRA_CA_CERTS=/path/to/ca.pem dsh --profile headless --approval-policy never "<prompt>"`
+
+Notes: tools appear as `mcp__fintether__list_devices` and `mcp__fintether__call_device_tool`. With a reasoning model, give it enough output tokens. If the limit is small, reasoning can use all of it and the reply comes back empty. In our test dsh needed at least 2048.
+
+## Codex CLI
+
+`~/.codex/config.toml`:
+
+```toml
+model = "<model>"
+model_provider = "myprovider"
+web_search = "disabled"          # see notes
+developer_instructions = "Each MCP tool result arrives as a 'Wall time ... Output:' line followed by a separate text item. That following item is the tool result; do not treat the result as empty."
+
+[model_providers.myprovider]
+name = "My provider"
+base_url = "https://llm.example.com/v1"
+env_key = "LLM_API_KEY"
+wire_api = "responses"
+
+[mcp_servers.fintether]
+url = "https://<your-gateway>/mcp"
+bearer_token_env_var = "FINTETHER_MCP_TOKEN"
+default_tools_approval_mode = "auto"
+```
+
+For OAuth instead of a static bearer, drop `bearer_token_env_var` and use the `scopes` and `[mcp_servers.fintether.oauth]` block from [connect-an-agent](connect-an-agent.md#codex-cli).
+
+Headless test run:
+
+```sh
+SSL_CERT_FILE=/path/to/bundle.pem codex exec --skip-git-repo-check --ephemeral \
+  --dangerously-bypass-approvals-and-sandbox "<prompt>"
+```
+
+Notes:
+
+- **`wire_api = "responses"`**: Codex 0.174 no longer supports `wire_api = "chat"`. Your provider must offer `/v1/responses`.
+- **`web_search = "disabled"`**: Codex adds its built-in `web_search` tool by default. Providers that do not support it reject the request.
+- **Approval:** under `approval_policy = "never"` (the `codex exec` default), Codex refused every MCP call ("MCP tool call requires approval, but approval policy is never"), even with `default_tools_approval_mode = "auto"`. Only `--dangerously-bypass-approvals-and-sandbox` let the calls run. That flag also turns off Codex's command sandbox, so use it only for scripted tests in a disposable environment, not as a default. FinTether's own grants and write approvals still apply.
+- **Empty tool output:** Codex sends each MCP result as two items, `Wall time: … Output:` followed by the data. With the tested model, 4 of 6 replays of the same request read that as an empty result, and the agent kept retrying. The `developer_instructions` line above fixed it (2 of 2 runs passed). Other models may not need it.
+- If the model makes up a `call_id`, use only a UUID or leave it out. A call with a non-UUID `call_id` was refused with `authorization_ended`.
+
+## Hermes Agent
+
+`~/.hermes/config.yaml`:
+
+```yaml
+model:
+  default: <model>
+  provider: myprovider
+providers:
+  myprovider:
+    api: https://llm.example.com/v1
+    key_env: LLM_API_KEY
+    transport: chat_completions
+mcp_servers:
+  fintether:
+    url: https://<your-gateway>/mcp
+    headers:
+      Authorization: "Bearer ${FINTETHER_MCP_TOKEN}"
+      MCP-Protocol-Version: "2025-06-18"    # required, see notes
+    ssl_verify: /path/to/ca.pem
+```
+
+Check: `hermes mcp test fintether` should list the gateway's tools. Run: `hermes chat --oneshot -q "<prompt>"` (add `--format stream-json` to see tool calls).
+
+Notes:
+
+- **`MCP-Protocol-Version` header:** Hermes sends `MCP-Protocol-Version: 2025-11-25` on its first request. The gateway accepts only `2025-06-18`, `2025-03-26` and `2024-11-05`, so without the header line the connection fails with `unsupported_protocol_version`. A header you set in the config takes the place of Hermes's default.
+- Hermes resolves `${VAR}` in `headers` when it connects, so the token stays in the environment.
+- Hermes may call `tool_search` / `tool_describe` before it calls the FinTether tools. That is normal.
+
+## OpenCode
+
+`~/.config/opencode/opencode.json` (1.19.x config format):
+
+```json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "model": "myprovider/<model>",
+  "provider": {
+    "myprovider": {
+      "npm": "@ai-sdk/openai-compatible",
+      "options": { "baseURL": "https://llm.example.com/v1", "apiKey": "{env:LLM_API_KEY}" },
+      "models": { "<model>": {} }
+    }
+  },
+  "mcp": {
+    "fintether": {
+      "type": "remote",
+      "url": "https://<your-gateway>/mcp",
+      "oauth": false,
+      "headers": { "Authorization": "Bearer {env:FINTETHER_MCP_TOKEN}" }
+    }
+  }
+}
+```
+
+Check: `opencode mcp list` shows `fintether connected`. Run: `opencode run -m myprovider/<model> "<prompt>"` (add `--format json` to see tool calls).
+
+Notes: `"oauth": false` turns off OpenCode's automatic OAuth attempt for a header token. For OAuth instead, remove `oauth` and `headers`, set the pre-registered client ID in the server's `oauth` settings, and sign in from `/mcps` (not yet tested with FinTether). Newer OpenCode docs use `providers` and `mcp.servers`. Use whichever form your version accepts. Tools appear as `fintether_list_devices` and `fintether_call_device_tool`.
+
+## pi coding agent
+
+`~/.pi/agent/models.json`:
+
+```json
+{
+  "providers": {
+    "myprovider": {
+      "baseUrl": "https://llm.example.com/v1",
+      "api": "openai-completions",
+      "apiKey": "$LLM_API_KEY",
+      "models": [{ "id": "<model>", "maxTokens": 8192 }]
+    }
+  }
+}
+```
+
+`~/.pi/agent/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "fintether": {
+      "url": "https://<your-gateway>/mcp",
+      "headers": { "Authorization": "Bearer ${FINTETHER_MCP_TOKEN}" }
+    }
+  }
+}
+```
+
+Check: `pi mcp list` shows `fintether: connected, 18 tools`. Run: `pi --no-session --model myprovider/<model> -p "<prompt>"` (add `--mode json` to see tool calls).
+
+Notes: by default pi exposes MCP tools through its `codemode` tool, so the model writes a short script that calls `tools.mcp__fintether__list_devices(...)`. In our run the model first passed `path` at the top level and got a schema error, then read the schema and passed `args: {"path": "hello.txt"}`. Keep the credentialed server in the user-level `~/.pi/agent/mcp.json`, not in a project's `.pi/mcp.json`.
+
+## Troubleshooting
+
+| Symptom | Agent | Fix |
+|---|---|---|
+| `unsupported_protocol_version` at connect | Hermes | Add the `MCP-Protocol-Version: "2025-06-18"` header |
+| "MCP tool call requires approval, but approval policy is never" | Codex | For scripted tests only, `--dangerously-bypass-approvals-and-sandbox` |
+| Provider rejects `web_search` | Codex | `web_search = "disabled"` |
+| Agent says the tool output is empty and keeps retrying | Codex | Add the `developer_instructions` line above |
+| Empty final reply | any reasoning model | Raise the output token limit |
+| Connection fails with a certificate error | any | Set the CA as shown in [Private or test CA](#private-or-test-ca). Do not turn checks off |
+| Calls fail about an hour after you minted the token | any, static bearer | Mint a new access token, or use OAuth |

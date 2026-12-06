@@ -10,6 +10,8 @@ You always do three things:
 2. **Configure** the agent with your gateway's MCP address: `https://<your-gateway>/mcp`.
 3. **Sign in** from the agent: you approve it in your browser and type which tools it may use.
 
+Using dsh, Codex, Hermes, OpenCode or pi? [coding-agents.md](coding-agents.md) has tested configs and the flags each one needs.
+
 Why the extra registration step? Your gateway only talks to agents you have introduced it to. FinTether does not let unknown programs register themselves.
 
 ## Step 1: register the agent
@@ -143,7 +145,7 @@ Tested sign-in with Codex CLI 0.172.0 on Linux.
 
 Private or test CA: run Codex with `SSL_CERT_FILE` pointing to a file that contains your system's CA bundle plus your CA.
 
-*Status: sign-in and token exchange are tested; tool calls from a Codex session have not yet been tested end to end.*
+*Status: sign-in and token exchange are tested with 0.172.0. Tool calls (`list_devices`, `fs_read`) were tested end to end with Codex CLI 0.174.0 using a static bearer token; that run needed the settings in [coding-agents.md](coding-agents.md#codex-cli).*
 
 ## Any other MCP client
 
@@ -170,6 +172,6 @@ Discovery documents are at `/.well-known/oauth-protected-resource` and `/.well-k
 | Redirect / callback rejected | Callback not registered, or a custom scheme | Register the exact callback; use https or loopback |
 | Codex sign-in returns HTTP 400 | No explicit `client_id` in `config.toml` | Add the `[mcp_servers.fintether.oauth]` block above |
 | `grant_denied` | The agent called a tool you did not grant | Sign in again and add the tool, or keep it denied |
-| `unsupported_protocol_version` | Client uses an unsupported MCP version | Update the client |
+| `unsupported_protocol_version` | Client uses an unsupported MCP version, or sends an unsupported `MCP-Protocol-Version` header (Hermes sends `2025-11-25`) | Update the client, or set the header to `2025-06-18` ([Hermes](coding-agents.md#hermes-agent)) |
 | `device_offline` | `fintetherd connect` is not running | Start it on the device |
 | Agent asks to sign in again after a week | Refresh tokens end after 7 days | Sign in again |
