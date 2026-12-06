@@ -1,0 +1,285 @@
+//! Install-time bind: gateway, agent binding code, and access.toml.
+use super::{inert, now_ms, origin, proof, response, yes};
+use crate::pairing_cli::private_identity;
+use crate::pairing_cli::terminal::Cancellation;
+use anyhow::{bail, Result};
+use fintether_agent::access::{
+    render_install, write_private, CommandDraft, InstallSelection, WorkspaceDraft, SHELL_WARNING,
+};
+use fintether_agent::pairing_state::PairingPins;
+use fintether_protocol::pairing::{
+    pairing_code_hash, KeyProofPurpose, PairConfirmRequest, PairEnrollRequest, PairPlatform,
+};
+use serde::Deserialize;
+use std::collections::BTreeMap;
+use std::ffi::OsString;
+use std::io::IsTerminal;
+use std::path::PathBuf;
+use std::time::Duration;
+
+#[derive(Deserialize)]
+struct Pending {
+    enrollment_id: String,
+    agent: AgentHint,
+    confirm_by: i64,
+}
+#[derive(Deserialize)]
+struct AgentHint {
+    client_id: String,
+}
+#[derive(Deserialize)]
+struct Confirmed {
+    device_id: String,
+    device_token: String,
+    gateway_public_key: String,
+    owner: fintether_protocol::Principal,
+    enrolled_at: i64,
+}
+
+pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
+    let dir = data_dir(&values)?;
+    if std::env::var_os("FINTETHER_PAIRING_CODE").is_some() {
+        bail!("binding code environment input is forbidden; use an interactive terminal");
+    }
+    if !std::io::stdin().is_terminal() {
+        bail!("install requires an interactive terminal, including over SSH");
+    }
+    if std::fs::symlink_metadata(dir.join("pairing.json")).is_ok() {
+        bail!("already paired; explicit confirmed repair or unpair is required");
+    }
+    let cancel = Cancellation::new()?;
+    let gateway = origin(&cancel.prompt("Gateway address: ", false, 2048).await?)?;
+    let code = cancel.prompt("Binding code: ", true, 64).await?;
+    let choice = cancel
+        .prompt("Access: 1 workspace, 2 named commands, 3 both: ", false, 8)
+        .await?;
+    let selection = match choice.trim() {
+        "1" => InstallSelection {
+            workspace: Some(workspace(&cancel).await?),
+            commands: Vec::new(),
+        },
+        "2" => InstallSelection {
+            workspace: None,
+            commands: commands(&cancel).await?,
+        },
+        "3" => InstallSelection {
+            workspace: Some(workspace(&cancel).await?),
+            commands: commands(&cancel).await?,
+        },
+        _ => bail!("choose 1, 2, or 3"),
+    };
+    if selection.needs_shell_warning() {
+        println!("{SHELL_WARNING}");
+        if !yes(&cancel
+            .prompt("Continue with this workspace? [y/N]: ", false, 8)
+            .await?)
+        {
+            bail!("install cancelled");
+        }
+    }
+    let allow = render_install(&selection)?;
+    let _lock = private_identity::prepare(&dir)?;
+    let key = private_identity::load_or_generate(&dir)?;
+    let client = http_client()?;
+    let body = PairEnrollRequest {
+        daemon: Some(fintether_protocol::daemon_version::DaemonBuild::pairing_development()),
+        one_time_code: code.clone(),
+        public_key_hex: hex::encode(key.signing.verifying_key().as_bytes()),
+        platform: PairPlatform::Desktop,
+        display_name: Some("device".into()),
+        device_key_proof: proof(
+            &key.signing,
+            &gateway,
+            KeyProofPurpose::Enroll,
+            BTreeMap::from([(
+                "code_hash".into(),
+                pairing_code_hash(&code).map_err(|_| anyhow::anyhow!("invalid binding code"))?,
+            )]),
+        )?,
+    };
+    let pending: Pending = response(
+        client
+            .post(format!("{gateway}/v1/device-binds"))
+            .json(&body),
+        &cancel,
+    )
+    .await?;
+    if pending.confirm_by <= now_ms()? || pending.agent.client_id.len() > 128 {
+        bail!("invalid binding reply");
+    }
+    println!(
+        "This device will be bound to agent {}",
+        inert(&pending.agent.client_id)
+    );
+    let confirmed = yes(&cancel
+        .prompt("Bind this device to that agent? [y/N]: ", false, 8)
+        .await?);
+    let confirm = PairConfirmRequest {
+        daemon: Some(fintether_protocol::daemon_version::DaemonBuild::pairing_development()),
+        enrollment_id: pending.enrollment_id.clone(),
+        device_key_proof: proof(
+            &key.signing,
+            &gateway,
+            KeyProofPurpose::EnrollConfirm,
+            BTreeMap::from([("enrollment_id".into(), pending.enrollment_id)]),
+        )?,
+    };
+    if !confirmed {
+        let _: serde_json::Value = response(
+            client
+                .post(format!("{gateway}/v1/device-binds/cancel"))
+                .json(&confirm),
+            &cancel,
+        )
+        .await?;
+        bail!("install cancelled; nothing was saved");
+    }
+    let result: Confirmed = response(
+        client
+            .post(format!("{gateway}/v1/device-binds/confirm"))
+            .json(&confirm),
+        &cancel,
+    )
+    .await?;
+    let pins = PairingPins::new(
+        gateway,
+        result.device_id,
+        hex::encode(key.signing.verifying_key().as_bytes()),
+        result.owner,
+        result.gateway_public_key,
+        result.device_token,
+        result.enrolled_at,
+    )
+    .map_err(|_| anyhow::anyhow!("confirmed binding did not match this device"))?;
+    pins.publish_new(dir.join("pairing.json"))?;
+    write_private(&dir.join("access.toml"), &allow)?;
+    println!("Bound. Allow-list written. Run fintetherd connect to stay available.");
+    Ok(())
+}
+
+async fn workspace(cancel: &Cancellation) -> Result<WorkspaceDraft> {
+    let name = cancel.prompt("Workspace name: ", false, 64).await?;
+    let description = cancel.prompt("Workspace description: ", false, 512).await?;
+    let folders = split_list(
+        &cancel
+            .prompt("Folders, comma-separated: ", false, 2048)
+            .await?,
+    );
+    if folders.is_empty() {
+        bail!("a workspace needs at least one folder");
+    }
+    let timeout = blank(
+        cancel
+            .prompt("Timeout (empty for 30m): ", false, 16)
+            .await?,
+    );
+    Ok(WorkspaceDraft {
+        name,
+        description,
+        folders,
+        timeout,
+    })
+}
+
+async fn commands(cancel: &Cancellation) -> Result<Vec<CommandDraft>> {
+    let mut out = Vec::new();
+    loop {
+        let name = cancel.prompt("Command name: ", false, 64).await?;
+        let description = cancel.prompt("Command description: ", false, 512).await?;
+        let run = split_list(
+            &cancel
+                .prompt("Command argv, comma-separated: ", false, 2048)
+                .await?,
+        );
+        let in_dir = blank(
+            cancel
+                .prompt("Starting directory (empty to skip): ", false, 1024)
+                .await?,
+        );
+        let timeout = blank(
+            cancel
+                .prompt("Timeout (empty for 30m): ", false, 16)
+                .await?,
+        );
+        let args = arg_map(
+            &cancel
+                .prompt(
+                    "Placeholders as name=description, comma-separated (empty if none): ",
+                    false,
+                    2048,
+                )
+                .await?,
+        );
+        out.push(CommandDraft {
+            name,
+            description,
+            run,
+            in_dir,
+            timeout,
+            args,
+        });
+        if !yes(&cancel
+            .prompt("Add another command? [y/N]: ", false, 8)
+            .await?)
+        {
+            break;
+        }
+    }
+    if out.is_empty() {
+        bail!("add at least one command");
+    }
+    Ok(out)
+}
+
+fn data_dir(values: &[OsString]) -> Result<PathBuf> {
+    match values {
+        [] => Ok("./fintetherd-data".into()),
+        [flag, path] if flag == "--data-dir" && !path.is_empty() => Ok(path.into()),
+        _ => bail!("usage: fintetherd install [--data-dir PATH]"),
+    }
+}
+
+fn split_list(raw: &str) -> Vec<String> {
+    raw.split(',')
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+fn blank(raw: String) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
+}
+
+fn arg_map(raw: &str) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    for part in split_list(raw) {
+        if let Some((name, desc)) = part.split_once('=') {
+            if !name.is_empty() && !desc.is_empty() {
+                out.insert(name.to_string(), desc.to_string());
+            }
+        }
+    }
+    out
+}
+
+fn http_client() -> Result<reqwest::Client> {
+    let mut builder = reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(10));
+    if let Some(path) = std::env::var_os("FINTETHER_TLS_CA_FILE") {
+        let ca = std::fs::read(path).map_err(|_| anyhow::anyhow!("pairing CA unavailable"))?;
+        let cert = reqwest::Certificate::from_pem(&ca)
+            .map_err(|_| anyhow::anyhow!("invalid pairing CA"))?;
+        builder = builder.add_root_certificate(cert);
+    }
+    builder
+        .build()
+        .map_err(|_| anyhow::anyhow!("HTTPS client unavailable"))
+}

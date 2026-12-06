@@ -3,6 +3,7 @@
 //! All state shares the private owner SQLite DB for future atomic recovery.
 mod approvals;
 mod mcp_requests;
+mod standard_bind;
 pub(crate) use mcp_requests::McpRequestClaim;
 mod defaults;
 mod direct;
@@ -198,6 +199,7 @@ impl PairingStore {
         oauth::initialize(&tx)?;
         approvals::initialize(&tx)?;
         mcp_requests::initialize(&tx)?;
+        standard_bind::initialize(&tx)?;
         tx.commit()?;
         Ok(Self {
             connection,

@@ -114,6 +114,19 @@ struct Args {
     finsafe_policy_dir: Option<PathBuf>,
 }
 
+fn access_list_dir(values: &[std::ffi::OsString]) -> Option<std::path::PathBuf> {
+    let mut dir = std::path::PathBuf::from("./fintetherd-data");
+    let mut i = 0;
+    while i + 1 < values.len() {
+        if values[i] == "--data-dir" {
+            dir = std::path::PathBuf::from(&values[i + 1]);
+            break;
+        }
+        i += 1;
+    }
+    dir.join("access.toml").is_file().then_some(dir)
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("env")) {
@@ -125,6 +138,7 @@ async fn main() -> anyhow::Result<()> {
         std::env::args_os().nth(1).as_deref(),
         Some(value) if value == "pair"
             || value == "connect"
+            || value == "install"
             || value == "bootstrap-proof"
             || value == "diagnose"
     ) {
@@ -153,7 +167,14 @@ async fn main() -> anyhow::Result<()> {
             let selection = owner_backend::preflight(&selection)
                 .map_err(|()| anyhow::anyhow!(owner_backend::REFUSAL))?;
             if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("connect")) {
+                if let Some(dir) = access_list_dir(&rest) {
+                    let args = vec![std::ffi::OsString::from("--data-dir"), dir.into()];
+                    return pairing_cli::standard_connect(args).await;
+                }
                 return pairing_cli::connect(rest, selection).await;
+            }
+            if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("install")) {
+                return pairing_cli::install(rest).await;
             }
             if std::env::args_os().nth(1).as_deref()
                 == Some(std::ffi::OsStr::new("bootstrap-proof"))

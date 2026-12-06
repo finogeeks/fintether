@@ -1,0 +1,794 @@
+//! Agent registration, device binding, and MCP relay.
+//! Allow-list decisions are made on the device.
+
+use super::{one_header, response, OwnerApp};
+use crate::pairing_store::PairingError;
+use base64::Engine;
+use fintether_protocol::pairing::{
+    normalize_pairing_code, pairing_code_hash, verify_key_proof, KeyProofPurpose,
+    PairConfirmRequest, PairEnrollRequest,
+};
+use fintether_protocol::Principal;
+use futures::SinkExt;
+use hyper::{Request, Response, StatusCode};
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+use std::collections::HashMap;
+use std::sync::Arc;
+use tokio::sync::{mpsc, oneshot};
+use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
+
+pub(super) struct LiveCall {
+    pub call_id: String,
+    pub tool: String,
+    pub args: Value,
+    pub chunks: mpsc::UnboundedSender<(String, String)>,
+    pub done: oneshot::Sender<Value>,
+}
+
+struct Slot {
+    generation: u64,
+    tx: mpsc::UnboundedSender<LiveCall>,
+}
+
+#[derive(Default)]
+pub(super) struct StandardLive {
+    next: u64,
+    sessions: HashMap<String, Slot>,
+}
+
+impl StandardLive {
+    fn attach(&mut self, device_id: &str) -> (u64, mpsc::UnboundedReceiver<LiveCall>) {
+        self.next = self.next.saturating_add(1);
+        let generation = self.next;
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.sessions
+            .insert(device_id.to_string(), Slot { generation, tx });
+        (generation, rx)
+    }
+
+    fn detach(&mut self, device_id: &str, generation: u64) {
+        if self
+            .sessions
+            .get(device_id)
+            .is_some_and(|slot| slot.generation == generation)
+        {
+            self.sessions.remove(device_id);
+        }
+    }
+
+    fn sender(&self, device_id: &str) -> Option<mpsc::UnboundedSender<LiveCall>> {
+        self.sessions.get(device_id).map(|slot| slot.tx.clone())
+    }
+}
+
+pub(super) fn is_post_path(path: &str) -> bool {
+    matches!(
+        path,
+        "/oauth/register"
+            | "/v1/device-binding-codes"
+            | "/v1/device-binds"
+            | "/v1/device-binds/confirm"
+            | "/v1/device-binds/cancel"
+            | "/v1/device-binds/revoke"
+    )
+}
+
+fn bearer(req: &Request<String>) -> Option<&str> {
+    one_header(req, "authorization")
+        .and_then(|v| v.strip_prefix("Bearer "))
+        .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_graphic()))
+}
+
+fn valid_redirect(uri: &str) -> bool {
+    if uri.len() > 512 {
+        return false;
+    }
+    let Ok(url) = url::Url::parse(uri) else {
+        return false;
+    };
+    if url.fragment().is_some() || !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    match url.scheme() {
+        "https" => url.has_host(),
+        "http" => match url.host() {
+            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+            Some(url::Host::Domain("localhost")) => true,
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
+fn display_name(raw: Option<&str>) -> String {
+    let name = raw.unwrap_or("device");
+    if (1..=64).contains(&name.len())
+        && name
+            .chars()
+            .all(|c| c.is_ascii_graphic() && c != '"' && c != '\\')
+    {
+        name.to_string()
+    } else {
+        "device".into()
+    }
+}
+
+impl OwnerApp {
+    pub(super) async fn standard_route(
+        &self,
+        req: Request<String>,
+    ) -> Result<Response<String>, StatusCode> {
+        match (req.method().as_str(), req.uri().path()) {
+            ("POST", "/oauth/register") => self.standard_register(req),
+            ("POST", "/v1/device-binding-codes") => self.standard_mint_binding(req),
+            ("POST", "/v1/device-binds") => self.standard_begin_bind(req),
+            ("POST", "/v1/device-binds/confirm") => self.standard_confirm_bind(req),
+            ("POST", "/v1/device-binds/cancel") => self.standard_cancel_bind(req),
+            ("POST", "/v1/device-binds/revoke") => self.standard_revoke(req),
+            _ => Err(StatusCode::NOT_FOUND),
+        }
+    }
+
+    /// Authorization-code redirect for a registered agent, with no tool form.
+    pub(super) fn standard_authorize_redirect(
+        &self,
+        request: &crate::pairing_store::AuthorizeRequest,
+    ) -> Result<Option<Response<String>>, StatusCode> {
+        if request.response_type != "code"
+            || request.code_challenge_method != "S256"
+            || request
+                .scope
+                .split_whitespace()
+                .all(|s| s != "fintether.device")
+            || request.resource != format!("{}/mcp", self.origin)
+            || request.code_challenge.len() < 43
+        {
+            return Ok(None);
+        }
+        let mut store = self.pairing_store.lock();
+        let Some(client) = store
+            .standard_client(&request.client_id)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        else {
+            return Ok(None);
+        };
+        if !client.redirects.iter().any(|u| u == &request.redirect_uri) {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        let code = store
+            .standard_issue_auth_code(
+                &client.client_id,
+                &request.redirect_uri,
+                &request.code_challenge,
+                self.clock.now_ms(),
+            )
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let mut url =
+            url::Url::parse(&request.redirect_uri).map_err(|_| StatusCode::BAD_REQUEST)?;
+        url.query_pairs_mut()
+            .append_pair("code", &code)
+            .append_pair("state", &request.state)
+            .append_pair("iss", &self.origin);
+        let mut response = response(StatusCode::FOUND, "", "text/plain");
+        response.headers_mut().insert(
+            "location",
+            url.as_str()
+                .parse()
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?,
+        );
+        Ok(Some(response))
+    }
+
+    pub(super) fn standard_token(
+        &self,
+        request: &crate::pairing_store::TokenRequest,
+    ) -> Result<Option<Response<String>>, StatusCode> {
+        let (client_id, resource) = match request {
+            crate::pairing_store::TokenRequest::Code {
+                client_id,
+                resource,
+                ..
+            }
+            | crate::pairing_store::TokenRequest::Refresh {
+                client_id,
+                resource,
+                ..
+            } => (client_id, resource),
+        };
+        if resource != &format!("{}/mcp", self.origin) {
+            return Ok(None);
+        }
+        let mut store = self.pairing_store.lock();
+        if store
+            .standard_client(client_id)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+            .is_none()
+        {
+            return Ok(None);
+        }
+        let now = self.clock.now_ms();
+        let pair = match request {
+            crate::pairing_store::TokenRequest::Code {
+                client_id,
+                redirect_uri,
+                code,
+                verifier,
+                ..
+            } => store.standard_exchange_code(client_id, redirect_uri, code, verifier, now),
+            crate::pairing_store::TokenRequest::Refresh {
+                client_id,
+                refresh_token,
+                ..
+            } => store.standard_refresh(client_id, refresh_token, now),
+        };
+        match pair {
+            Ok(pair) => {
+                let body = json!({
+                    "access_token": pair.access_token,
+                    "token_type": "Bearer",
+                    "expires_in": pair.expires_in,
+                    "refresh_token": pair.refresh_token,
+                    "scope": "fintether.device",
+                });
+                super::pairing::json_response(&body).map(Some)
+            }
+            Err(PairingError::Invalid) | Err(PairingError::Expired) => {
+                Ok(Some(json_err(StatusCode::BAD_REQUEST, "invalid_grant")))
+            }
+            Err(_) => Err(StatusCode::SERVICE_UNAVAILABLE),
+        }
+    }
+
+    pub(super) fn client_for_bearer(&self, token: &str) -> Result<Option<String>, StatusCode> {
+        self.pairing_store
+            .lock()
+            .standard_client_for_access(token, self.clock.now_ms())
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)
+    }
+
+    /// Buffered MCP response for a standard agent token.
+    /// `None` means this token is not a standard agent token.
+    pub(super) async fn standard_mcp_json(
+        &self,
+        body: &str,
+        token: &str,
+    ) -> Result<Option<Response<String>>, StatusCode> {
+        let Some(client_id) = self.client_for_bearer(token)? else {
+            return Ok(None);
+        };
+        let value: Value = serde_json::from_str(body).map_err(|_| StatusCode::BAD_REQUEST)?;
+        let id = value.get("id").cloned().unwrap_or(Value::Null);
+        if id.is_null() {
+            return Ok(Some(response(StatusCode::ACCEPTED, "", "application/json")));
+        }
+        let method = value.get("method").and_then(|m| m.as_str()).unwrap_or("");
+        let result = match method {
+            "initialize" => json!({
+                "protocolVersion": "2024-11-05",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "fintether-standard", "version": env!("CARGO_PKG_VERSION")},
+                "instructions": "Call list_devices for every device registered to this agent, including offline ones. call_device_tool runs one allow-list entry on one device. The device decides which names exist."
+            }),
+            "tools/list" => json!({"tools": tools_catalog()}),
+            "tools/call" => {
+                let params = value.get("params").cloned().unwrap_or(Value::Null);
+                self.tools_call(&client_id, &params).await
+            }
+            _ => {
+                return Ok(Some(rpc_error(id, -32601, "unsupported_method")));
+            }
+        };
+        Ok(Some(response(
+            StatusCode::OK,
+            &json!({"jsonrpc":"2.0","id":id,"result":result}).to_string(),
+            "application/json",
+        )))
+    }
+
+    /// Same relay as [`Self::standard_mcp_json`], but stdout/stderr chunks are
+    /// written as SSE frames before the final result.
+    pub(super) fn open_mcp_events(
+        self: &Arc<Self>,
+        body: &str,
+        token: &str,
+    ) -> Result<Option<mpsc::UnboundedReceiver<String>>, StatusCode> {
+        let Some(client_id) = self.client_for_bearer(token)? else {
+            return Ok(None);
+        };
+        let value: Value = serde_json::from_str(body).map_err(|_| StatusCode::BAD_REQUEST)?;
+        let id = value.get("id").cloned().unwrap_or(Value::Null);
+        let method = value.get("method").and_then(|m| m.as_str()).unwrap_or("");
+        let params = value.get("params").cloned().unwrap_or(Value::Null);
+        let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
+        if method != "tools/call" || name != "call_device_tool" {
+            return Ok(None);
+        }
+        let (tx, rx) = mpsc::unbounded_channel();
+        let app = Arc::clone(self);
+        let client_id = client_id.clone();
+        tokio::spawn(async move {
+            let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
+            let result = app.relay(&client_id, &arguments, Some(tx.clone())).await;
+            let frame = json!({"jsonrpc":"2.0","id":id,"result":result});
+            let _ = tx.send(sse(&frame.to_string()));
+        });
+        Ok(Some(rx))
+    }
+
+    async fn tools_call(&self, client_id: &str, params: &Value) -> Value {
+        let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
+        let arguments = params.get("arguments").cloned().unwrap_or(Value::Null);
+        match name {
+            "list_devices" => {
+                let extra = arguments
+                    .as_object()
+                    .is_some_and(|o| o.keys().any(|k| k != "_meta"));
+                if extra {
+                    return tool_text(json!({"error_code":"invalid_args"}), true);
+                }
+                tool_text(json!({"devices": self.device_list(client_id)}), false)
+            }
+            "call_device_tool" => self.relay(client_id, &arguments, None).await,
+            _ => tool_text(json!({"error_code":"unsupported_tool"}), true),
+        }
+    }
+
+    fn device_list(&self, client_id: &str) -> Vec<Value> {
+        let devices = self
+            .pairing_store
+            .lock()
+            .standard_devices(client_id)
+            .unwrap_or_default();
+        let live = self.standard_live.lock();
+        devices
+            .into_iter()
+            .map(|d| {
+                let online = live.sender(&d.device_id).is_some();
+                let tools: Value = serde_json::from_str(&d.tools_json).unwrap_or(json!([]));
+                json!({
+                    "device_id": d.device_id,
+                    "display_name": d.display_name,
+                    "status": if online { "online" } else { "offline" },
+                    "last_seen_unix_ms": d.last_seen_ms,
+                    "tools": tools,
+                })
+            })
+            .collect()
+    }
+
+    async fn relay(
+        &self,
+        client_id: &str,
+        arguments: &Value,
+        events: Option<mpsc::UnboundedSender<String>>,
+    ) -> Value {
+        let device_id = arguments
+            .get("device_id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let tool = arguments.get("tool").and_then(|v| v.as_str()).unwrap_or("");
+        let args = arguments.get("args").cloned().unwrap_or(json!({}));
+        if device_id.is_empty() || tool.is_empty() || !args.is_object() {
+            return tool_text(json!({"error_code":"invalid_args"}), true);
+        }
+        let known = self
+            .pairing_store
+            .lock()
+            .standard_device_for(client_id, device_id)
+            .ok()
+            .flatten();
+        if known.is_none() {
+            return tool_text(json!({"error_code":"unbound","device_id":device_id}), true);
+        }
+        let sender = self.standard_live.lock().sender(device_id);
+        let Some(sender) = sender else {
+            return tool_text(json!({"error_code":"offline","device_id":device_id}), true);
+        };
+        let (chunks_tx, mut chunks_rx) = mpsc::unbounded_channel();
+        let (done_tx, mut done_rx) = oneshot::channel();
+        let call_id = ulid::Ulid::new().to_string();
+        if sender
+            .send(LiveCall {
+                call_id: call_id.clone(),
+                tool: tool.to_string(),
+                args,
+                chunks: chunks_tx,
+                done: done_tx,
+            })
+            .is_err()
+        {
+            return tool_text(json!({"error_code":"offline","device_id":device_id}), true);
+        }
+        let mut stdout = String::new();
+        let mut stderr = String::new();
+        let result = loop {
+            tokio::select! {
+                biased;
+                chunk = chunks_rx.recv() => {
+                    let Some((stream, text)) = chunk else {
+                        break done_rx.await.unwrap_or_else(|_| json!({"error_code":"offline","device_id":device_id}));
+                    };
+                    if stream == "stderr" { stderr.push_str(&text); } else { stdout.push_str(&text); }
+                    if let Some(events) = &events {
+                        let level = if stream == "stderr" { "error" } else { "info" };
+                        let note = json!({
+                            "jsonrpc":"2.0",
+                            "method":"notifications/message",
+                            "params":{"level":level,"logger":stream,"data":text}
+                        });
+                        let _ = events.send(sse(&note.to_string()));
+                    }
+                }
+                done = &mut done_rx => {
+                    break done.unwrap_or_else(|_| json!({"error_code":"offline","device_id":device_id}));
+                }
+            }
+        };
+        let mut body = result;
+        if let Some(obj) = body.as_object_mut() {
+            obj.entry("device_id").or_insert(json!(device_id));
+            obj.entry("tool").or_insert(json!(tool));
+            if !stdout.is_empty() && !obj.contains_key("stdout") {
+                obj.insert("stdout".into(), json!(stdout));
+            }
+            if !stderr.is_empty() && !obj.contains_key("stderr") {
+                obj.insert("stderr".into(), json!(stderr));
+            }
+        }
+        let is_error = body.get("error_code").and_then(|v| v.as_str()).is_some();
+        tool_text(body, is_error)
+    }
+
+    fn standard_register(&self, req: Request<String>) -> Result<Response<String>, StatusCode> {
+        let body: Value = serde_json::from_str(req.body()).map_err(|_| StatusCode::BAD_REQUEST)?;
+        let redirects: Vec<String> = body
+            .get("redirect_uris")
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default();
+        if redirects.is_empty()
+            || redirects.len() > 4
+            || !redirects.iter().all(|u| valid_redirect(u))
+        {
+            return Ok(json_err(StatusCode::BAD_REQUEST, "invalid_redirect_uri"));
+        }
+        let name = body
+            .get("client_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("agent");
+        if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
+            return Ok(json_err(StatusCode::BAD_REQUEST, "invalid_client_metadata"));
+        }
+        let client = self
+            .pairing_store
+            .lock()
+            .standard_register(name, &redirects, self.clock.now_ms())
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let payload = json!({
+            "client_id": client.client_id,
+            "client_name": client.name,
+            "redirect_uris": client.redirects,
+            "token_endpoint_auth_method": "none",
+            "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"],
+        });
+        Ok(response(
+            StatusCode::CREATED,
+            &payload.to_string(),
+            "application/json",
+        ))
+    }
+
+    fn standard_mint_binding(&self, req: Request<String>) -> Result<Response<String>, StatusCode> {
+        let Some(token) = bearer(&req) else {
+            return Err(StatusCode::UNAUTHORIZED);
+        };
+        let Some(client_id) = self.client_for_bearer(token)? else {
+            return Err(StatusCode::UNAUTHORIZED);
+        };
+        let code = self
+            .pairing_store
+            .lock()
+            .standard_mint_binding(&client_id, self.clock.now_ms())
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        super::pairing::json_response(&json!({
+            "binding_code": code,
+            "expires_in": 600,
+            "client_id": client_id,
+        }))
+    }
+
+    fn standard_begin_bind(&self, req: Request<String>) -> Result<Response<String>, StatusCode> {
+        let body: PairEnrollRequest =
+            serde_json::from_str(req.body()).map_err(|_| StatusCode::BAD_REQUEST)?;
+        let code =
+            normalize_pairing_code(&body.one_time_code).map_err(|_| StatusCode::BAD_REQUEST)?;
+        let hash = pairing_code_hash(&code).map_err(|_| StatusCode::BAD_REQUEST)?;
+        let binding = BTreeMap::from([("code_hash".into(), hash)]);
+        if verify_key_proof(
+            &body.device_key_proof,
+            KeyProofPurpose::Enroll,
+            &self.origin,
+            &body.public_key_hex,
+            &binding,
+            self.clock.now_ms(),
+        )
+        .is_err()
+        {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        let name = display_name(body.display_name.as_deref());
+        match self.pairing_store.lock().standard_begin_bind(
+            &code,
+            &body.public_key_hex,
+            &name,
+            self.clock.now_ms(),
+        ) {
+            Ok((enrollment_id, client_id, confirm_by)) => super::pairing::json_response(&json!({
+                "enrollment_id": enrollment_id,
+                "agent": {"client_id": client_id},
+                "confirm_by": confirm_by,
+            })),
+            Err(PairingError::Expired) | Err(PairingError::Invalid) => Err(StatusCode::BAD_REQUEST),
+            Err(_) => Err(StatusCode::SERVICE_UNAVAILABLE),
+        }
+    }
+
+    fn standard_confirm_bind(&self, req: Request<String>) -> Result<Response<String>, StatusCode> {
+        let body: PairConfirmRequest =
+            serde_json::from_str(req.body()).map_err(|_| StatusCode::BAD_REQUEST)?;
+        let public_key = proof_public(&body.device_key_proof).ok_or(StatusCode::BAD_REQUEST)?;
+        let binding = BTreeMap::from([("enrollment_id".into(), body.enrollment_id.clone())]);
+        if verify_key_proof(
+            &body.device_key_proof,
+            KeyProofPurpose::EnrollConfirm,
+            &self.origin,
+            &public_key,
+            &binding,
+            self.clock.now_ms(),
+        )
+        .is_err()
+        {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        let device_key = hex::decode(&public_key)
+            .ok()
+            .and_then(|b| <[u8; 32]>::try_from(b).ok())
+            .ok_or(StatusCode::BAD_REQUEST)?;
+        let verifying = ed25519_dalek::VerifyingKey::from_bytes(&device_key)
+            .map_err(|_| StatusCode::BAD_REQUEST)?;
+        let device_id = fintether_protocol::device_id_from_public(&verifying);
+        let now = self.clock.now_ms();
+        let (client_id, _display, token) = self
+            .pairing_store
+            .lock()
+            .standard_confirm_bind(&body.enrollment_id, &public_key, &device_id, now)
+            .map_err(|e| match e {
+                PairingError::Expired | PairingError::Invalid => StatusCode::BAD_REQUEST,
+                _ => StatusCode::SERVICE_UNAVAILABLE,
+            })?;
+        let owner = Principal {
+            tenant_id: "standard".into(),
+            issuer: self.origin.clone(),
+            subject: client_id,
+        };
+        super::pairing::json_response(&json!({
+            "device_id": device_id,
+            "device_token": token,
+            "gateway_public_key": self.signer.public_key_hex(),
+            "owner": owner,
+            "enrolled_at": now,
+        }))
+    }
+
+    fn standard_cancel_bind(&self, req: Request<String>) -> Result<Response<String>, StatusCode> {
+        let body: PairConfirmRequest =
+            serde_json::from_str(req.body()).map_err(|_| StatusCode::BAD_REQUEST)?;
+        self.pairing_store
+            .lock()
+            .standard_cancel_bind(&body.enrollment_id)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        super::pairing::json_response(&json!({"cancelled": true}))
+    }
+
+    fn standard_revoke(&self, req: Request<String>) -> Result<Response<String>, StatusCode> {
+        let Some(token) = bearer(&req) else {
+            return Err(StatusCode::UNAUTHORIZED);
+        };
+        let Some(client_id) = self.client_for_bearer(token)? else {
+            return Err(StatusCode::UNAUTHORIZED);
+        };
+        let body: Value = serde_json::from_str(req.body()).map_err(|_| StatusCode::BAD_REQUEST)?;
+        let device_id = body
+            .get("device_id")
+            .and_then(|v| v.as_str())
+            .ok_or(StatusCode::BAD_REQUEST)?;
+        let removed = self
+            .pairing_store
+            .lock()
+            .standard_revoke(&client_id, device_id)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        if removed {
+            self.standard_live.lock().sessions.remove(device_id);
+        }
+        super::pairing::json_response(&json!({"revoked": removed}))
+    }
+}
+
+fn proof_public(proof: &str) -> Option<String> {
+    let (payload, _) = proof.split_once('.')?;
+    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(payload)
+        .ok()?;
+    let value: Value = serde_json::from_slice(&raw).ok()?;
+    value.get("public_key_hex")?.as_str().map(str::to_string)
+}
+
+fn tools_catalog() -> Value {
+    json!([
+        {
+            "name": "list_devices",
+            "description": "Every device registered to this agent, including offline devices, with status and the tools each device advertised.",
+            "inputSchema": {"type":"object","properties":{},"additionalProperties":false}
+        },
+        {
+            "name": "call_device_tool",
+            "description": "Run one allow-list entry on one named device.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "device_id": {"type": "string"},
+                    "tool": {"type": "string"},
+                    "args": {"type": "object"}
+                },
+                "required": ["device_id", "tool", "args"],
+                "additionalProperties": false
+            }
+        }
+    ])
+}
+
+fn tool_text(body: Value, is_error: bool) -> Value {
+    json!({"content":[{"type":"text","text":body.to_string()}],"isError":is_error})
+}
+
+fn rpc_error(id: Value, code: i64, message: &str) -> Response<String> {
+    response(
+        StatusCode::OK,
+        &json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}}).to_string(),
+        "application/json",
+    )
+}
+
+fn json_err(status: StatusCode, error: &str) -> Response<String> {
+    response(
+        status,
+        &json!({"error": error}).to_string(),
+        "application/json",
+    )
+}
+
+fn sse(data: &str) -> String {
+    format!("event: message\ndata: {data}\n\n")
+}
+
+pub(super) async fn session<S>(app: Arc<OwnerApp>, mut ws: WebSocketStream<S>)
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    use futures::StreamExt;
+    let hello = tokio::time::timeout(std::time::Duration::from_secs(5), ws.next()).await;
+    let Ok(Some(Ok(Message::Text(text)))) = hello else {
+        return;
+    };
+    let Ok(value) = serde_json::from_str::<Value>(&text) else {
+        return;
+    };
+    if value.get("type").and_then(|v| v.as_str()) != Some("hello") {
+        return;
+    }
+    let Some(token) = value.get("device_token").and_then(|v| v.as_str()) else {
+        return;
+    };
+    let now = app.clock.now_ms();
+    let device = app
+        .pairing_store
+        .lock()
+        .standard_device_for_token(token, now)
+        .ok()
+        .flatten();
+    let Some(device) = device else {
+        let _ = ws
+            .send(Message::Text(json!({"type":"refused"}).to_string()))
+            .await;
+        return;
+    };
+    let tools = value.get("tools").cloned().unwrap_or(json!([]));
+    let tools_json = tools.to_string();
+    if tools_json.len() > 48_000 {
+        return;
+    }
+    let _ = app
+        .pairing_store
+        .lock()
+        .standard_set_tools(&device.device_id, &tools_json, now);
+    let (generation, mut calls) = app.standard_live.lock().attach(&device.device_id);
+    let _ = ws
+        .send(Message::Text(json!({"type":"ready"}).to_string()))
+        .await;
+    loop {
+        tokio::select! {
+            call = calls.recv() => {
+                let Some(call) = call else { break };
+                let outbound = json!({
+                    "type": "call",
+                    "call_id": call.call_id,
+                    "tool": call.tool,
+                    "args": call.args,
+                });
+                let call_id = call.call_id.clone();
+                let chunks = call.chunks;
+                let mut done = Some(call.done);
+                if ws.send(Message::Text(outbound.to_string())).await.is_err() {
+                    if let Some(done) = done.take() {
+                        let _ = done.send(json!({"error_code":"offline"}));
+                    }
+                    break;
+                }
+                let mut finished = false;
+                while let Some(msg) = ws.next().await {
+                    let Ok(Message::Text(text)) = msg else { break };
+                    let Ok(frame) = serde_json::from_str::<Value>(&text) else { continue };
+                    if frame.get("call_id").and_then(|v| v.as_str()) != Some(call_id.as_str()) {
+                        continue;
+                    }
+                    match frame.get("type").and_then(|v| v.as_str()) {
+                        Some("output") => {
+                            let stream = frame.get("stream").and_then(|v| v.as_str()).unwrap_or("stdout");
+                            let chunk = frame.get("chunk").and_then(|v| v.as_str()).unwrap_or("");
+                            let _ = chunks.send((stream.to_string(), chunk.to_string()));
+                        }
+                        Some("result") => {
+                            if let Some(done) = done.take() {
+                                let _ = done.send(frame);
+                            }
+                            finished = true;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                if !finished {
+                    if let Some(done) = done.take() {
+                        let _ = done.send(json!({"error_code":"offline"}));
+                    }
+                    break;
+                }
+            }
+            msg = ws.next() => {
+                match msg {
+                    Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
+                    Some(Ok(Message::Ping(p))) => { let _ = ws.send(Message::Pong(p)).await; }
+                    _ => {}
+                }
+            }
+        }
+    }
+    app.standard_live
+        .lock()
+        .detach(&device.device_id, generation);
+}
+
+/// Test and embedder hook: take the device side of a live session.
+pub(super) fn attach_for_test(
+    app: &OwnerApp,
+    device_id: &str,
+) -> (u64, mpsc::UnboundedReceiver<LiveCall>) {
+    app.standard_live.lock().attach(device_id)
+}
+
+#[allow(dead_code)]
+pub(super) fn detach_for_test(app: &OwnerApp, device_id: &str, generation: u64) {
+    app.standard_live.lock().detach(device_id, generation);
+}

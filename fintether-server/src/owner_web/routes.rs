@@ -49,6 +49,13 @@ pub(crate) const BUILTIN_ROUTES: &[(&str, Match)] = &[
     // oauth.rs.
     ("/v1/oauth/clients", Match::Exact),
     ("/oauth/authorize", Match::Exact),
+    ("/oauth/register", Match::Exact),
+    ("/v1/device-binding-codes", Match::Exact),
+    ("/v1/device-binds", Match::Exact),
+    ("/v1/device-binds/confirm", Match::Exact),
+    ("/v1/device-binds/cancel", Match::Exact),
+    ("/v1/device-binds/revoke", Match::Exact),
+    ("/v1/standard-device/ws", Match::Exact),
     ("/oauth/consent", Match::Exact),
     ("/oauth/token", Match::Exact),
     ("/oauth/owner-consent", Match::Exact),
