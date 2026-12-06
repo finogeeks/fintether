@@ -120,6 +120,15 @@ bash scripts/promote-release-container.sh <ver> \
 - **Registry pushed, GitHub still draft:** complete GitHub publish when ready; image digest is already recorded locally from `docker push`.
 - **Rollback:** publish a **previous** release version again (re-run workflow or re-publish old draft). **Do not** retag an old digest with a new version number.
 
+## Official MCP Registry listing
+
+The gateway image can be listed in the [Official MCP Registry](https://modelcontextprotocol.io/registry/quickstart) as `io.github.finogeeks/fintether`. The registry stores metadata only; it does not host or run the image.
+
+- **Label.** `packaging/gateway/Dockerfile` sets `io.modelcontextprotocol.server.name="io.github.finogeeks/fintether"`. For an OCI package, the registry fetches the public image and requires this label to equal the `name` in `server.json`. Images built before the label was added (including `0.1.2`) do not carry it and cannot be listed as they are.
+- **Package.** `server.json` uses one `oci` package whose `identifier` is the full labeled image reference (registry, repository and tag) and whose `version` matches the release. It declares the `streamable-http` transport with the URL template `https://{gateway}/mcp`, where `gateway` is the host (and port, if not 443) of the operator's own gateway. There is no `remotes` entry, because no hosted gateway exists.
+- **Publish.** Run `mcp-publisher validate`, authenticate as an owner of the `finogeeks` GitHub organization (`mcp-publisher login github`), then `mcp-publisher publish`. Publishing is a separate, explicitly authorized step, like the registry promotion above.
+- **Verify.** `curl "https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.finogeeks/fintether"`, and check the label on every platform with `crane config <image>@<platform-digest>`.
+
 ## Limitations (unchanged)
 
 - macOS ARM64 and Linux/Windows binaries are **unsigned / unnotarized** (see `package-release.sh` README stubs).

@@ -12,6 +12,9 @@ RUN cargo build --locked --release \
     -p fintether-cli --bin fintether-cli
 
 FROM debian:bookworm-slim AS runtime
+# Ownership label required by the Official MCP Registry for OCI packages; the value
+# must match the `name` in the registry server.json (see docs/releasing.md).
+LABEL io.modelcontextprotocol.server.name="io.github.finogeeks/fintether"
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates openssl \
     && rm -rf /var/lib/apt/lists/*
