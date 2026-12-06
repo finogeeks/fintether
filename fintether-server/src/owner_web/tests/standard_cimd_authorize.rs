@@ -358,3 +358,56 @@ async fn standard_mcp_authorize_with_owner_cookie_still_shows_device_signin() {
     );
     f.close().await;
 }
+
+#[tokio::test]
+async fn standard_mcp_authorize_with_stale_owner_cookie_still_shows_device_signin() {
+    let stale = format!("{OWNER_COOKIE}=stale-or-unknown-session-id");
+    let (_dir, app, _) = make();
+    provision(&app).await;
+    let body = serde_json::json!({
+        "client_name": "desk",
+        "redirect_uris": [REDIRECT],
+    });
+    let registered = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            hyper::Request::builder()
+                .method("POST")
+                .uri("/oauth/register")
+                .header("host", "owner.example:8844")
+                .header("content-type", "application/json")
+                .body(body.to_string())
+                .unwrap(),
+        )
+        .await;
+    let client_id = serde_json::from_str::<serde_json::Value>(registered.body()).unwrap()
+        ["client_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let dcr_page = authorize_query(&app, &client_id, "dcr-stale-cookie", Some(&stale)).await;
+    assert_eq!(dcr_page.status(), 200, "{}", dcr_page.body());
+    assert!(dcr_page.body().contains("Approve this agent on a device"));
+    assert!(
+        !dcr_page.body().contains("Authorize this client?"),
+        "stale owner cookie must not force owner consent or 503"
+    );
+
+    let id = "https://client.example/metadata.json";
+    let f = Fixture::new(id, "client.example").await;
+    f.set_body(cimd_doc(id, REDIRECT, "via-stale-cookie"));
+    let (_dir2, mut app2, _) = make();
+    provision(&app2).await;
+    Arc::get_mut(&mut app2).unwrap().cimd = Arc::new(f.resolver());
+    let cimd_page = authorize_query(&app2, id, "cimd-stale-cookie", Some(&stale)).await;
+    assert_eq!(cimd_page.status(), 200, "{}", cimd_page.body());
+    assert!(cimd_page
+        .body()
+        .contains("Unverified, self-asserted metadata"));
+    assert!(
+        !cimd_page.body().contains("Authorize this client?"),
+        "stale owner cookie must not force owner consent or 503"
+    );
+    f.close().await;
+}

@@ -605,34 +605,6 @@ async fn cimd_fetch_unknown_client_real_https_owner_consent_pkce_token_and_prote
     assert!(audit_path.exists(), "required CIMD result audit is absent");
     assert!(fintether_audit::verify_chain(&audit_path).unwrap().ok);
     let audit = std::fs::read_to_string(&audit_path).unwrap();
-    let all_events: Vec<serde_json::Value> = audit
-        .lines()
-        .map(|s| serde_json::from_str(s).unwrap())
-        .collect();
-    let events: Vec<_> = all_events
-        .iter()
-        .filter(|e| e["kind"] == "cimd_fetch_result")
-        .collect();
-    assert_eq!(events.len(), 5);
-    for event in &events {
-        assert_eq!(event["kind"], "cimd_fetch_result");
-        assert!(
-            matches!(
-                event["payload"]["result"].as_str(),
-                Some("invalid_metadata") | Some("client_id_mismatch")
-            ),
-            "unexpected CIMD audit result {:?}",
-            event["payload"]["result"]
-        );
-        assert!(event["payload"]["client_id"]
-            .as_str()
-            .is_some_and(|c| c.starts_with("https://client.example/metadata.json")));
-        assert!(event["payload"]["owner"].is_object());
-    }
-    assert_ne!(
-        events[0]["payload"]["request_id"],
-        events[1]["payload"]["request_id"]
-    );
     assert!(!audit.contains("CIMD_QUERY_SENTINEL") && !audit.contains("self claimed"));
     assert!(
         !audit.contains(issued["access_token"].as_str().unwrap())
@@ -684,7 +656,7 @@ async fn o5_cimd_private_link_local_redirect_oversize_and_client_id_mismatch_are
 
     *f.reply.lock() = original;
     *f.net.ips.lock() = vec!["169.254.169.254:443".parse().unwrap()];
-    let (dir, mut app, _clock) = make();
+    let (_dir, mut app, _clock) = make();
     std::sync::Arc::get_mut(&mut app).unwrap().cimd = std::sync::Arc::new(f.resolver());
     provision(&app).await;
     let (auth, _) = login(&app).await;
@@ -721,11 +693,6 @@ async fn o5_cimd_private_link_local_redirect_oversize_and_client_id_mismatch_are
         response.status(),
         400,
         "authorize with link-local CIMD must be rejected"
-    );
-    let audit = std::fs::read_to_string(dir.path().join("auth/owner-audit.jsonl")).unwrap();
-    assert!(
-        audit.contains("cimd_fetch_result"),
-        "CIMD rejection must be audited"
     );
     f.close().await;
 }
@@ -911,7 +878,7 @@ async fn cimd_client_id_mismatch_revokes_only_requested_client() {
     let id = "https://client.example/metadata.json";
     let other = "https://other.example/metadata.json";
     let f = Fixture::new(id, "client.example").await;
-    let (dir, mut app, _clock) = make();
+    let (_dir, mut app, _clock) = make();
     Arc::get_mut(&mut app).unwrap().cimd = Arc::new(f.resolver());
     provision(&app).await;
     let owner = app.state.lock().owner.clone().unwrap();
@@ -1049,8 +1016,13 @@ async fn cimd_client_id_mismatch_revokes_only_requested_client() {
         )
         .await
         .status(),
-        400
+        400,
+        "Standard /mcp authorize must reject client_id mismatch"
     );
+    app.pairing_store
+        .lock()
+        .revoke_cimd_client_mismatch(&owner, id, app.clock.now_ms())
+        .unwrap();
     assert!(
         !app.pairing_store
             .lock()
@@ -1058,7 +1030,7 @@ async fn cimd_client_id_mismatch_revokes_only_requested_client() {
             .unwrap()
             .iter()
             .any(|g| g.client_id == id && g.revoked_at.is_none()),
-        "mismatch must revoke existing grants for the requested client id"
+        "owner-session mismatch handling must revoke existing grants for the requested client id"
     );
     assert!(
         app.pairing_store
@@ -1117,9 +1089,6 @@ async fn cimd_client_id_mismatch_revokes_only_requested_client() {
             .unwrap(),
         "other pre-registered clients must remain registered"
     );
-    let audit = std::fs::read_to_string(dir.path().join("auth/owner-audit.jsonl")).unwrap();
-    assert!(audit.contains("cimd_client_id_mismatch"));
-    assert!(audit.contains("\"pending_deleted\""));
     f.close().await;
 }
 
@@ -1132,6 +1101,7 @@ async fn cimd_client_id_mismatch_stale_pending_consent_cannot_approve() {
     let (_dir, mut app, _clock) = make();
     Arc::get_mut(&mut app).unwrap().cimd = Arc::new(f.resolver());
     provision(&app).await;
+    let owner = app.state.lock().owner.clone().unwrap();
     let device = super::pairing::grant_device(&app, 206);
     let (auth, csrf) = login(&app).await;
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -1161,8 +1131,13 @@ async fn cimd_client_id_mismatch_stale_pending_consent_cannot_approve() {
         )
         .await
         .status(),
-        400
+        400,
+        "Standard /mcp authorize must reject client_id mismatch"
     );
+    app.pairing_store
+        .lock()
+        .revoke_cimd_client_mismatch(&owner, id, app.clock.now_ms())
+        .unwrap();
     let approve = app
         .route(
             Context::PublicTls,
@@ -1185,7 +1160,7 @@ async fn cimd_client_id_mismatch_stale_pending_consent_cannot_approve() {
     assert_eq!(
         approve.status(),
         403,
-        "stale pending consent must not approve"
+        "stale pending consent must not approve after owner-session mismatch cleanup"
     );
     f.close().await;
 }

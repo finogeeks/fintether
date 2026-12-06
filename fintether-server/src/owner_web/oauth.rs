@@ -310,11 +310,7 @@ impl OwnerApp {
                 if query.len() <= BODY_LIMIT {
                     if let Ok((request, broker_grant)) = parse_authorize_query(query) {
                         if broker_grant.is_none() {
-                            let owner_session = cookie_value(&req, OWNER_COOKIE).ok().flatten();
-                            if let Some(redirect) = self
-                                .standard_mcp_authorize(&request, owner_session.as_deref())
-                                .await?
-                            {
+                            if let Some(redirect) = self.standard_mcp_authorize(&request).await? {
                                 return Ok(redirect);
                             }
                         }
