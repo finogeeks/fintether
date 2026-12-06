@@ -602,13 +602,49 @@ fn take_chunk<F: FnMut(Stream, &str)>(
     }
     let room = MAX_OUTPUT - buf.len();
     let piece = if text.len() > room {
-        &text[..room]
+        let mut cut = room;
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        &text[..cut]
     } else {
         text
     };
     buf.push_str(piece);
-    on_chunk(stream, piece);
+    if !piece.is_empty() {
+        on_chunk(stream, piece);
+    }
     text.len() > room
+}
+
+/// The child's process group. Killing it also stops anything the command
+/// started in the background, which would otherwise keep the pipes open.
+#[cfg(unix)]
+struct Group(Option<i32>);
+
+#[cfg(unix)]
+impl Group {
+    fn kill(&self) {
+        if let Some(pgid) = self.0 {
+            unsafe {
+                libc::kill(-pgid, libc::SIGKILL);
+            }
+        }
+    }
+
+    /// Final kill. The group id is not used again, so a later process that
+    /// reuses the number is never signalled.
+    fn finish(&mut self) {
+        self.kill();
+        self.0 = None;
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Group {
+    fn drop(&mut self) {
+        self.kill();
+    }
 }
 
 #[cfg(unix)]
@@ -635,11 +671,13 @@ where
     cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true);
+        .kill_on_drop(true)
+        .process_group(0);
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(_) => return Ok(refused(entry, "unavailable")),
     };
+    let mut group = Group(child.id().and_then(|id| i32::try_from(id).ok()));
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(Stream, String)>();
@@ -652,12 +690,14 @@ where
     let mut err = String::new();
     let mut timed_out = false;
     let mut limit = false;
+    let mut pipes_open = true;
     let status = loop {
         tokio::select! {
             biased;
-            chunk = rx.recv() => {
+            chunk = rx.recv(), if pipes_open => {
                 let Some((stream, text)) = chunk else {
-                    break child.wait().await.ok();
+                    pipes_open = false;
+                    continue;
                 };
                 let hit = match stream {
                     Stream::Stdout => take_chunk(&mut out, stream, &text, on_chunk),
@@ -665,13 +705,13 @@ where
                 };
                 if hit {
                     limit = true;
-                    let _ = child.start_kill();
+                    group.kill();
                     break child.wait().await.ok();
                 }
             }
             _ = &mut deadline => {
                 timed_out = true;
-                let _ = child.start_kill();
+                group.kill();
                 break child.wait().await.ok();
             }
             status = child.wait() => {
@@ -679,16 +719,23 @@ where
             }
         }
     };
-    let _ = stdout_task.await;
-    let _ = stderr_task.await;
-    while let Ok((stream, text)) = rx.try_recv() {
-        let hit = match stream {
-            Stream::Stdout => take_chunk(&mut out, stream, &text, on_chunk),
-            Stream::Stderr => take_chunk(&mut err, stream, &text, on_chunk),
-        };
-        if hit {
-            limit = true;
+    group.finish();
+    // A process that left the group can still hold a pipe open.
+    let drained = tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some((stream, text)) = rx.recv().await {
+            let hit = match stream {
+                Stream::Stdout => take_chunk(&mut out, stream, &text, on_chunk),
+                Stream::Stderr => take_chunk(&mut err, stream, &text, on_chunk),
+            };
+            if hit {
+                limit = true;
+            }
         }
+    })
+    .await;
+    if drained.is_err() {
+        stdout_task.abort();
+        stderr_task.abort();
     }
     let exit_code = status.and_then(|s| s.code());
     let error_code = if limit {
@@ -715,18 +762,55 @@ async fn pump<R: tokio::io::AsyncRead + Unpin>(
     tx: tokio::sync::mpsc::UnboundedSender<(Stream, String)>,
 ) {
     use tokio::io::AsyncReadExt;
-    let mut buf = [0u8; 1024];
+    let mut buf = [0u8; 8192];
+    let mut pending = Vec::new();
     loop {
         match reader.read(&mut buf).await {
             Ok(0) | Err(_) => break,
             Ok(n) => {
-                let text = String::from_utf8_lossy(&buf[..n]).into_owned();
-                if tx.send((stream, text)).is_err() {
-                    break;
+                pending.extend_from_slice(&buf[..n]);
+                let text = take_utf8(&mut pending);
+                if !text.is_empty() && tx.send((stream, text)).is_err() {
+                    return;
                 }
             }
         }
     }
+    if !pending.is_empty() {
+        let _ = tx.send((stream, String::from_utf8_lossy(&pending).into_owned()));
+    }
+}
+
+/// Decodes the complete UTF-8 prefix of `pending` and keeps a trailing
+/// partial character for the next read. Invalid bytes become U+FFFD.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn take_utf8(pending: &mut Vec<u8>) -> String {
+    let mut out = String::new();
+    let mut start = 0;
+    while start < pending.len() {
+        match std::str::from_utf8(&pending[start..]) {
+            Ok(text) => {
+                out.push_str(text);
+                start = pending.len();
+            }
+            Err(e) => {
+                let valid = e.valid_up_to();
+                if let Ok(text) = std::str::from_utf8(&pending[start..start + valid]) {
+                    out.push_str(text);
+                }
+                start += valid;
+                match e.error_len() {
+                    Some(len) => {
+                        out.push('\u{FFFD}');
+                        start += len;
+                    }
+                    None => break,
+                }
+            }
+        }
+    }
+    pending.drain(..start);
+    out
 }
 
 #[cfg(test)]
@@ -889,6 +973,123 @@ in = ["~/code/app", "~/code/other"]
         assert_eq!(out.error_code.as_deref(), Some("timed_out"));
         assert!(out.exit_code.is_none());
         assert_eq!(out.timeout_label, "1s");
+    }
+
+    #[cfg(unix)]
+    fn workspace_file(dir: &Path, timeout: &str) -> PathBuf {
+        write_sample(
+            dir,
+            &format!(
+                "[[allow]]\nname=\"w\"\ndescription=\"Workspace\"\nshell=true\nin=[\"/tmp\"]\ntimeout=\"{timeout}\"\n"
+            ),
+        )
+    }
+
+    #[cfg(unix)]
+    fn alive(pid: i32) -> bool {
+        unsafe { libc::kill(pid, 0) == 0 }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn timeout_stops_the_whole_process_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = workspace_file(dir.path(), "1s");
+        let pid_file = dir.path().join("pid");
+        let args = json!({
+            "command": format!("sleep 30 & echo $! > {}; wait", pid_file.display())
+        });
+        let started = std::time::Instant::now();
+        let out = execute(&path, "w", &args, |_, _| {}).await.unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(out.timed_out);
+        assert_eq!(out.error_code.as_deref(), Some("timed_out"));
+        let pid: i32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!alive(pid), "background child survived the timeout");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn timeout_holds_when_the_shell_has_a_grandchild() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = workspace_file(dir.path(), "1s");
+        let args = json!({"command": "sleep 30; true"});
+        let started = std::time::Instant::now();
+        let out = execute(&path, "w", &args, |_, _| {}).await.unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(out.timed_out);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn background_job_does_not_hold_the_call_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = workspace_file(dir.path(), "30m");
+        let pid_file = dir.path().join("pid");
+        let args = json!({
+            "command": format!("sleep 30 & echo $! > {}; echo started", pid_file.display())
+        });
+        let started = std::time::Instant::now();
+        let out = execute(&path, "w", &args, |_, _| {}).await.unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(out.exit_code, Some(0));
+        assert!(out.stdout.contains("started"));
+        let pid: i32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!alive(pid), "background child outlived the call");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn output_limit_cuts_on_a_character_boundary() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = workspace_file(dir.path(), "30s");
+        let args = json!({"command": "printf a; yes 'é' | head -c 3000000"});
+        let mut streamed = String::new();
+        let out = execute(&path, "w", &args, |_, chunk| streamed.push_str(chunk))
+            .await
+            .unwrap();
+        assert_eq!(out.error_code.as_deref(), Some("output_limit"));
+        assert!(out.stdout.len() <= MAX_OUTPUT);
+        assert!(MAX_OUTPUT - out.stdout.len() < 4);
+        assert!(!out.stdout.contains('\u{FFFD}'));
+        assert_eq!(streamed, out.stdout);
+    }
+
+    #[test]
+    fn utf8_decoder_keeps_split_characters_whole() {
+        let bytes = "aé€😀".as_bytes();
+        let mut pending = Vec::new();
+        let mut out = String::new();
+        for byte in bytes {
+            pending.push(*byte);
+            out.push_str(&take_utf8(&mut pending));
+        }
+        assert!(pending.is_empty());
+        assert_eq!(out, "aé€😀");
+        let mut bad = vec![b'x', 0xff, b'y'];
+        assert_eq!(take_utf8(&mut bad), "x\u{FFFD}y");
     }
 
     #[cfg(unix)]
