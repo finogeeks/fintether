@@ -45,12 +45,39 @@ pub fn read_display_name(dir: &Path) -> Result<Option<String>> {
     ))
 }
 
+/// Write the display name after acquiring the per-directory pairing lock.
 pub fn write_display_name(dir: &Path, name: &str) -> Result<()> {
     let name = validate_display_name(name)?;
-    ensure_private_dir(dir)?;
+    #[cfg(unix)]
+    {
+        let _lock = private_identity::prepare(dir).map_err(map_prepare_error)?;
+        write_display_name_while_locked(dir, &name)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (dir, &name);
+        bail!("device profile requires a supported platform");
+    }
+}
+
+/// Write the display name when the caller already holds the per-directory pairing lock.
+pub fn write_display_name_while_locked(dir: &Path, name: &str) -> Result<()> {
+    let name = validate_display_name(name)?;
+    #[cfg(unix)]
+    private_identity::ensure_private_data_dir(dir)
+        .map_err(|_| anyhow::anyhow!("data directory unavailable"))?;
+    #[cfg(not(unix))]
+    {
+        let _ = (dir, &name);
+        bail!("device profile requires a supported platform");
+    }
+    write_profile_file(dir, &name)
+}
+
+fn write_profile_file(dir: &Path, name: &str) -> Result<()> {
     let record = Disk {
         version: 1,
-        display_name: name,
+        display_name: name.to_string(),
     };
     let bytes =
         serde_json::to_vec(&record).map_err(|_| anyhow::anyhow!("device profile invalid"))?;
@@ -157,17 +184,12 @@ pub fn parse_rename_flags(values: &[std::ffi::OsString]) -> Result<(PathBuf, Str
     Ok((dir, name))
 }
 
-fn ensure_private_dir(dir: &Path) -> Result<()> {
-    #[cfg(unix)]
-    {
-        private_identity::prepare(dir)
-            .map_err(|_| anyhow::anyhow!("data directory unavailable"))?;
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = dir;
-        bail!("device profile requires a supported platform");
+#[cfg(unix)]
+fn map_prepare_error(err: anyhow::Error) -> anyhow::Error {
+    if err.downcast_ref::<private_identity::LockHeld>().is_some() {
+        err
+    } else {
+        anyhow::anyhow!("data directory unavailable")
     }
 }
 
@@ -213,6 +235,22 @@ mod tests {
             read_display_name(dir.path()).unwrap().as_deref(),
             Some("Lab Mac")
         );
+    }
+
+    /// Install holds `prepare` across pairing; the profile write must not re-lock.
+    #[cfg(unix)]
+    #[test]
+    fn write_while_locked_after_prepare_succeeds() {
+        use super::super::private_identity;
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("private");
+        let _lock = private_identity::prepare(&dir).unwrap();
+        write_display_name_while_locked(&dir, "qa-mac-naming").unwrap();
+        assert_eq!(
+            read_display_name(&dir).unwrap().as_deref(),
+            Some("qa-mac-naming")
+        );
+        assert!(dir.join(FILE).is_file());
     }
 
     #[test]
