@@ -44,7 +44,8 @@ fn private(file: &File) -> Result<()> {
     }
     Ok(())
 }
-pub(super) fn prepare(dir: &Path) -> Result<PairingLock> {
+/// Ensures `dir` exists with owner-only permissions. Does not take the pairing lock.
+pub(super) fn ensure_private_data_dir(dir: &Path) -> Result<()> {
     match fs::symlink_metadata(dir) {
         Ok(_) => (),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => fs::DirBuilder::new()
@@ -57,6 +58,11 @@ pub(super) fn prepare(dir: &Path) -> Result<PairingLock> {
     if !m.is_dir() || m.permissions().mode() & 0o077 != 0 || m.uid() != unsafe { libc::geteuid() } {
         bail!("device directory must be private and not a symlink");
     }
+    Ok(())
+}
+
+pub(super) fn prepare(dir: &Path) -> Result<PairingLock> {
+    ensure_private_data_dir(dir)?;
     let file = OpenOptions::new()
         .read(true)
         .write(true)
