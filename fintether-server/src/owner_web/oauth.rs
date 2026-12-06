@@ -310,7 +310,7 @@ impl OwnerApp {
                 if query.len() <= BODY_LIMIT {
                     if let Ok((request, broker_grant)) = parse_authorize_query(query) {
                         if broker_grant.is_none() {
-                            if let Some(redirect) = self.standard_authorize_redirect(&request)? {
+                            if let Some(redirect) = self.standard_authorize(&request)? {
                                 return Ok(redirect);
                             }
                         }

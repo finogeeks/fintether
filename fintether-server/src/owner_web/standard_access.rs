@@ -2,7 +2,7 @@
 //! Allow-list decisions are made on the device.
 
 use super::{one_header, response, OwnerApp};
-use crate::pairing_store::PairingError;
+use crate::pairing_store::{PairingError, SigninState};
 use base64::Engine;
 use fintether_protocol::pairing::{
     normalize_pairing_code, pairing_code_hash, verify_key_proof, KeyProofPurpose,
@@ -81,7 +81,34 @@ pub(super) fn is_post_path(path: &str) -> bool {
             | "/v1/device-binds/confirm"
             | "/v1/device-binds/cancel"
             | "/v1/device-binds/revoke"
+            | "/v1/agent-signins"
+            | "/v1/agent-signins/confirm"
+            | "/v1/agent-signins/cancel"
     )
+}
+
+/// Waiting page for an agent sign-in. The browser reloads it until the
+/// owner approves or cancels on a device.
+fn signin_page(client_name: &str, client_id: &str, code: &str) -> Response<String> {
+    let body = if code.is_empty() {
+        "<h1>Waiting for the device</h1><p>Finish the prompt on the device. This page continues by itself.</p>".to_string()
+    } else {
+        format!(
+            "<h1>Approve this agent on a device</h1>\
+             <p>Agent <strong>{}</strong> (<code>{}</code>) wants to sign in.</p>\
+             <p>On the computer you want it to use, run <code>fintetherd install</code> and enter this code:</p>\
+             <p><strong><code>{}</code></strong></p>\
+             <p>If this agent already uses another computer, run <code>fintetherd approve-signin</code> there instead.</p>\
+             <p>The code works once and expires in 10 minutes. This page continues by itself.</p>",
+            super::escape(client_name),
+            super::escape(client_id),
+            super::escape(code),
+        )
+    };
+    let mut page = super::html(200, &body);
+    page.headers_mut()
+        .insert("refresh", "3".parse().expect("static header"));
+    page
 }
 
 fn bearer(req: &Request<String>) -> Option<&str> {
@@ -137,12 +164,17 @@ impl OwnerApp {
             ("POST", "/v1/device-binds/confirm") => self.standard_confirm_bind(req),
             ("POST", "/v1/device-binds/cancel") => self.standard_cancel_bind(req),
             ("POST", "/v1/device-binds/revoke") => self.standard_revoke(req),
+            ("POST", "/v1/agent-signins") => self.standard_signin_inspect(req),
+            ("POST", "/v1/agent-signins/confirm") => self.standard_signin_decide(req, true),
+            ("POST", "/v1/agent-signins/cancel") => self.standard_signin_decide(req, false),
             _ => Err(StatusCode::NOT_FOUND),
         }
     }
 
-    /// Authorization-code redirect for a registered agent, with no tool form.
-    pub(super) fn standard_authorize_redirect(
+    /// Authorization step for a registered agent. The page shows a sign-in
+    /// code for the owner to enter on a device; it redirects with an
+    /// authorization code only after the device approves.
+    pub(super) fn standard_authorize(
         &self,
         request: &crate::pairing_store::AuthorizeRequest,
     ) -> Result<Option<Response<String>>, StatusCode> {
@@ -167,20 +199,44 @@ impl OwnerApp {
         if !client.redirects.iter().any(|u| u == &request.redirect_uri) {
             return Err(StatusCode::BAD_REQUEST);
         }
-        let code = store
-            .standard_issue_auth_code(
+        let state = store
+            .standard_signin_page(
                 &client.client_id,
                 &request.redirect_uri,
                 &request.code_challenge,
+                &request.state,
                 self.clock.now_ms(),
             )
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            .map_err(|e| match e {
+                PairingError::Limited => StatusCode::TOO_MANY_REQUESTS,
+                _ => StatusCode::SERVICE_UNAVAILABLE,
+            })?;
+        drop(store);
         let mut url =
             url::Url::parse(&request.redirect_uri).map_err(|_| StatusCode::BAD_REQUEST)?;
-        url.query_pairs_mut()
-            .append_pair("code", &code)
-            .append_pair("state", &request.state)
-            .append_pair("iss", &self.origin);
+        match state {
+            SigninState::Pending { code } => {
+                return Ok(Some(signin_page(&client.name, &client.client_id, &code)));
+            }
+            SigninState::Done => {
+                return Ok(Some(super::html(
+                    200,
+                    "<h1>Sign-in finished</h1><p>You can close this window.</p>",
+                )));
+            }
+            SigninState::Approved { auth_code } => {
+                url.query_pairs_mut()
+                    .append_pair("code", &auth_code)
+                    .append_pair("state", &request.state)
+                    .append_pair("iss", &self.origin);
+            }
+            SigninState::Denied => {
+                url.query_pairs_mut()
+                    .append_pair("error", "access_denied")
+                    .append_pair("state", &request.state)
+                    .append_pair("iss", &self.origin);
+            }
+        }
         let mut response = response(StatusCode::FOUND, "", "text/plain");
         response.headers_mut().insert(
             "location",
@@ -539,14 +595,70 @@ impl OwnerApp {
             &name,
             self.clock.now_ms(),
         ) {
-            Ok((enrollment_id, client_id, confirm_by)) => super::pairing::json_response(&json!({
-                "enrollment_id": enrollment_id,
-                "agent": {"client_id": client_id},
-                "confirm_by": confirm_by,
+            Ok(begun) => super::pairing::json_response(&json!({
+                "enrollment_id": begun.enrollment_id,
+                "agent": {"client_id": begun.client_id, "client_name": begun.client_name},
+                "kind": begun.kind.as_str(),
+                "confirm_by": begun.confirm_by,
             })),
+            Err(PairingError::Conflict) => Ok(json_err(StatusCode::CONFLICT, "agent_has_devices")),
             Err(PairingError::Expired) | Err(PairingError::Invalid) => Err(StatusCode::BAD_REQUEST),
             Err(_) => Err(StatusCode::SERVICE_UNAVAILABLE),
         }
+    }
+
+    /// A device already bound to an agent claims that agent's sign-in code.
+    fn standard_signin_inspect(
+        &self,
+        req: Request<String>,
+    ) -> Result<Response<String>, StatusCode> {
+        let body: Value = serde_json::from_str(req.body()).map_err(|_| StatusCode::BAD_REQUEST)?;
+        let token = body
+            .get("device_token")
+            .and_then(|v| v.as_str())
+            .ok_or(StatusCode::BAD_REQUEST)?;
+        let raw = body
+            .get("code")
+            .and_then(|v| v.as_str())
+            .ok_or(StatusCode::BAD_REQUEST)?;
+        let code = normalize_pairing_code(raw).map_err(|_| StatusCode::BAD_REQUEST)?;
+        let claim = self
+            .pairing_store
+            .lock()
+            .standard_signin_inspect(token, &code, self.clock.now_ms())
+            .map_err(|e| match e {
+                PairingError::Invalid | PairingError::Expired => StatusCode::BAD_REQUEST,
+                _ => StatusCode::SERVICE_UNAVAILABLE,
+            })?;
+        super::pairing::json_response(&json!({
+            "claim_id": claim.claim_id,
+            "agent": {"client_id": claim.client_id, "client_name": claim.client_name},
+            "devices": claim.devices,
+        }))
+    }
+
+    fn standard_signin_decide(
+        &self,
+        req: Request<String>,
+        approve: bool,
+    ) -> Result<Response<String>, StatusCode> {
+        let body: Value = serde_json::from_str(req.body()).map_err(|_| StatusCode::BAD_REQUEST)?;
+        let token = body
+            .get("device_token")
+            .and_then(|v| v.as_str())
+            .ok_or(StatusCode::BAD_REQUEST)?;
+        let claim_id = body
+            .get("claim_id")
+            .and_then(|v| v.as_str())
+            .ok_or(StatusCode::BAD_REQUEST)?;
+        self.pairing_store
+            .lock()
+            .standard_signin_decide(token, claim_id, approve, self.clock.now_ms())
+            .map_err(|e| match e {
+                PairingError::Invalid | PairingError::Expired => StatusCode::BAD_REQUEST,
+                _ => StatusCode::SERVICE_UNAVAILABLE,
+            })?;
+        super::pairing::json_response(&json!({"approved": approve}))
     }
 
     fn standard_confirm_bind(&self, req: Request<String>) -> Result<Response<String>, StatusCode> {

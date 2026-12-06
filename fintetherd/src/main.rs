@@ -139,6 +139,7 @@ async fn main() -> anyhow::Result<()> {
         Some(value) if value == "pair"
             || value == "connect"
             || value == "install"
+            || value == "approve-signin"
             || value == "bootstrap-proof"
             || value == "diagnose"
     ) {
@@ -175,6 +176,10 @@ async fn main() -> anyhow::Result<()> {
             }
             if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("install")) {
                 return pairing_cli::install(rest).await;
+            }
+            if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("approve-signin"))
+            {
+                return pairing_cli::approve_signin(rest).await;
             }
             if std::env::args_os().nth(1).as_deref()
                 == Some(std::ffi::OsStr::new("bootstrap-proof"))
