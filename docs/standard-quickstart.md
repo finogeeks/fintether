@@ -263,7 +263,7 @@ RQ=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["request_id"
 
 The agent gets `"error_code":"needs_approval"` right away, with a `request_id`. Nothing is written yet.
 
-**Approve.** Open `https://localhost:8788/approvals/<request_id>` in the owner browser. Check the device-generated summary and target, then choose **Approve** (or **Deny**). Your owner session must be **password-fresh (≤15 minutes since login)** or the POST is rejected—on the **open-source** gateway there is **no** extra password field on Approve (Enterprise hooks add step-up). Terminal equivalent:
+**Approve.** Open `https://localhost:8788/approvals/<request_id>` in the owner browser. Check the device-generated summary and target, then choose **Approve** (or **Deny**). Your owner session must be **password-fresh (≤15 minutes since login)** or the POST is rejected—this gateway has **no** extra password field on Approve. Terminal equivalent:
 
 ```sh
 AD=$(oc "$O/v1/approvals/$RQ" | python3 -c 'import json,sys;print(json.load(sys.stdin)["needs"]["args_digest"])')

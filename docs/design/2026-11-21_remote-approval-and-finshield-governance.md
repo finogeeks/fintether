@@ -1299,12 +1299,6 @@ The daemon and `fintether-agent` library **must** enforce in **every** deploymen
 - §9 hostile-gateway / model / real-binary tests.
 
 
-### 13.3 Other editions
-
-A commercial edition exists; see [Editions](../editions.md). It uses the same wire protocol and the same daemon security floor (§13.1).
-
-Gateway extension hooks (`fintether-server::operator_hooks`) are generic trait contracts; the Standard gateway installs none.
-
 ---
 
 ## Appendix A — Rev 2 review findings and dispositions
@@ -1341,7 +1335,7 @@ Severity reflects impact if rev 1 had been implemented as written. All findings 
 | R30 | High | **Bootstrap returns no MCP bearer.** Only §3.3 external OAuth was specified; FinDesk walkthrough implied in-app calls without a credential handoff. | §4.3.1 credential broker: auth code + PKCE after bootstrap, `grant_id`-bound first-party consent consolidation, secure store, owner/device tokens rejected at `/mcp`; tests B-11, B-12. |
 | R31 | Med | **Normative MCP/CIMD citations unverified.** Rev 2 left R24 open. | Verified 21 Nov 2026 against published MCP 2026-07-28 pages (see §3, header). DCR = deprecated for new implementations, MAY for backwards compat; v1 does not implement DCR. Does not claim third-party interop until AC-14. |
 | R32 | Med | **Key lifecycle gates undefined.** | Protocol §2.7–§2.8 in this document. |
-| R33 | Med | **Edition scope conflated with daemon floor.** | §13.1–13.3. |
+| R33 | Med | **Edition scope conflated with daemon floor.** | §13.1–13.2. |
 | R34 | Product | **Personal convenience and deployment types need explicit defaults.** | §1.3, §8E. |
 | R25 | Low | **CIMD spoofing and rebinding.** Self-asserted `client_name`; DNS rebinding around the private-IP deny. | Display rules; post-resolution IP check (§3.2); tests O-5, O-6. |
 | R26 | Low | **Audit correlation.** Audit uses a non-canonical `args_hash`; there was no `client_id`/`grant_id`/`request_id` correlation. | `args_digest` everywhere; added fields and events (§5.1, §10). |

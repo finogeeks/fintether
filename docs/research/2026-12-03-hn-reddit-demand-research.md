@@ -283,7 +283,7 @@ The [workspace execution guide](../workspace-execution.md) documents constraints
 - Content, revisions and collected artifacts have limits including 16 MiB. Validate delivery with real reports, screenshots and documents.
 - Programs run with the daemon's OS account permissions. The guide explicitly disclaims an OS sandbox, and the Standard workspace execution path is not currently wired to FinShield. Protections on other file-tool paths cannot be assumed to apply here.
 
-Other references: [developer guide](../developer-guide.md), [environment preparation](../environment-preparation.md), [device daemon](../fintetherd.md) and [editions](../editions.md).
+Other references: [developer guide](../developer-guide.md), [environment preparation](../environment-preparation.md), [device daemon](../fintetherd.md).
 
 ## 6 Initial workflows to validate
 
