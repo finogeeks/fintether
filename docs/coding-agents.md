@@ -2,13 +2,13 @@
 
 # Use FinTether with coding agents: dsh, Codex, Hermes, OpenCode, pi
 
-This page shows how to point five terminal coding agents at a FinTether gateway's MCP endpoint, and what each one needed in our tests. It builds on [Connect an agent](connect-an-agent.md). Read that page first for registering a client, the owner password, and the tool list.
+This page shows how to point five terminal coding agents at a FinTether gateway's MCP endpoint, and what each one needed in our tests. It builds on [Connect an agent](connect-an-agent.md). Read that page first for registering a client, the sign-in you approve on a device, and the two gateway tools.
 
 Every agent here talks to the same address, `https://<your-gateway>/mcp`. It can run on the gateway machine, on the device, or on any other computer that can reach the gateway. The model provider is your choice. Any OpenAI-compatible endpoint works the same way, and the snippets use placeholders.
 
 ## What was tested
 
-Tested on 2026-12-06 against FinTether v0.1.2 (commit `b09f7b1`), Standard mode. The gateway, one paired device (`fintetherd`), and the agent ran on one Linux x86_64 machine with a private test CA and certificate checks on. The model provider was an OpenAI-compatible endpoint (TeleAI `Xing4.1-Preview`). Each agent ran one headless prompt: list devices, then `fs_read` `hello.txt` and quote it. Each agent authenticated with a 1-hour static bearer token (see [Authentication](#authentication)). Writes were not tested here.
+Tested on 2026-12-06 against an earlier gateway build (commit `b09f7b1`), before the device allow-list (`access.toml`) and the device-approved sign-in. The gateway, one device, and the agent ran on one Linux x86_64 machine with a private test CA and certificate checks on. The model provider was an OpenAI-compatible endpoint (TeleAI `Xing4.1-Preview`). Each agent ran one headless prompt that listed devices and called one device tool, authenticated with a 1-hour static bearer token (see [Authentication](#authentication)). The client settings below are what each agent needed to reach the gateway's MCP endpoint. These runs have not been repeated against current `main`.
 
 | Agent | Version tested | Install | Result |
 |---|---|---|---|
@@ -22,11 +22,11 @@ Tested on 2026-12-06 against FinTether v0.1.2 (commit `b09f7b1`), Standard mode.
 
 ## Authentication
 
-**OAuth (preferred for daily use).** The gateway supports OAuth 2.1 authorization code with PKCE, a pre-registered client ID, `scope=fintether.device`, and `resource=https://<your-gateway>/mcp`. Register each agent once with `scripts/register-oauth-client.sh` ([Connect an agent, step 1](connect-an-agent.md#step-1-register-the-agent)). Codex sign-in is tested ([Codex CLI in connect-an-agent](connect-an-agent.md#codex-cli)). Hermes, OpenCode and pi document OAuth with a pre-registered client ID, but those sign-ins have not been tested against FinTether yet. FinTether has no dynamic client registration, so always set the client ID explicitly.
+**OAuth (preferred for daily use).** The gateway supports OAuth 2.1 authorization code with PKCE, `scope=fintether.device`, and `resource=https://<your-gateway>/mcp`. Register each agent once with `POST /oauth/register` ([Connect an agent, step 1](connect-an-agent.md#step-1-register-the-agent)) and set the `agent_…` client ID and the exact registered callback in the agent's config. The sign-in page shows a one-time code that you approve on a device ([Connect an agent, step 2](connect-an-agent.md#step-2-sign-in)). OAuth sign-in for the agents on this page has not been tested against the device-approved sign-in yet.
 
-**Static bearer (tested here, testing only).** Agents that cannot do OAuth, or headless test runs, can send `Authorization: Bearer <access_token>`. Get a token through the OAuth flow once (the curl steps in [standard-quickstart.md § 10](standard-quickstart.md) show every request). Access tokens expire after **1 hour**, so mint a new one before each run. Keep the token in an environment variable such as `FINTETHER_MCP_TOKEN`. Never write it into a config file, and never paste it into chat. Every snippet below reads it from the environment at launch.
+**Static bearer (tested here, testing only).** Agents that cannot do OAuth, or headless test runs, can send `Authorization: Bearer <access_token>`. Get a token through the OAuth flow once (the curl steps in the [Local trial](standard-quickstart.md#6-finish-the-agents-sign-in-agent-terminal) show every request). Access tokens expire after **1 hour**, so mint a new one before each run. Keep the token in an environment variable such as `FINTETHER_MCP_TOKEN`. Never write it into a config file, and never paste it into chat. Every snippet below reads it from the environment at launch.
 
-Grant only the tools the agent needs, for example `fs_read`. Writes still need your exact approval on the owner page.
+What the agent can run on a device is that device's `access.toml`. Keep it to what the agent needs.
 
 ## Private or test CA
 
@@ -45,12 +45,11 @@ With no CA setting, the connection fails, which is what should happen.
 Use the same prompt for every agent:
 
 ```text
-Use the fintether MCP tools only. First list_devices. Then read hello.txt from my device with
-call_device_tool (tool fs_read, intent read, args {"path": "hello.txt"}). Reply with the exact
-file contents in quotes and stop. Do not write files.
+Use the fintether MCP tools only. First list_devices. Then call call_device_tool on my device
+with tool read_hello and args {}. Reply with the exact output in quotes and stop.
 ```
 
-A pass shows a `list_devices` call, then a `call_device_tool` call with `fs_read`, and a reply that quotes the file exactly.
+This assumes a `read_hello` entry in the device's `access.toml` ([First task](first-task.md)). A pass shows a `list_devices` call, then a `call_device_tool` call with `read_hello`, and a reply that quotes the output exactly.
 
 ## dsh
 
@@ -122,7 +121,7 @@ Notes:
 
 - **`wire_api = "responses"`**: Codex 0.174 no longer supports `wire_api = "chat"`. Your provider must offer `/v1/responses`.
 - **`web_search = "disabled"`**: Codex adds its built-in `web_search` tool by default. Providers that do not support it reject the request.
-- **Approval:** under `approval_policy = "never"` (the `codex exec` default), Codex refused every MCP call ("MCP tool call requires approval, but approval policy is never"), even with `default_tools_approval_mode = "auto"`. Only `--dangerously-bypass-approvals-and-sandbox` let the calls run. That flag also turns off Codex's command sandbox, so use it only for scripted tests in a disposable environment, not as a default. FinTether's own grants and write approvals still apply.
+- **Approval:** under `approval_policy = "never"` (the `codex exec` default), Codex refused every MCP call ("MCP tool call requires approval, but approval policy is never"), even with `default_tools_approval_mode = "auto"`. Only `--dangerously-bypass-approvals-and-sandbox` let the calls run. That flag also turns off Codex's command sandbox, so use it only for scripted tests in a disposable environment, not as a default. Each device's `access.toml` still applies.
 - **Empty tool output:** Codex sends each MCP result as two items, `Wall time: … Output:` followed by the data. With the tested model, 4 of 6 replays of the same request read that as an empty result, and the agent kept retrying. The `developer_instructions` line above fixed it (2 of 2 runs passed). Other models may not need it.
 - If the model makes up a `call_id`, use only a UUID or leave it out. A call with a non-UUID `call_id` was refused with `authorization_ended`.
 
@@ -216,9 +215,9 @@ Notes: `"oauth": false` turns off OpenCode's automatic OAuth attempt for a heade
 }
 ```
 
-Check: `pi mcp list` shows `fintether: connected, 18 tools`. Run: `pi --no-session --model myprovider/<model> -p "<prompt>"` (add `--mode json` to see tool calls).
+Check: `pi mcp list` shows `fintether: connected`. Run: `pi --no-session --model myprovider/<model> -p "<prompt>"` (add `--mode json` to see tool calls).
 
-Notes: by default pi exposes MCP tools through its `codemode` tool, so the model writes a short script that calls `tools.mcp__fintether__list_devices(...)`. In our run the model first passed `path` at the top level and got a schema error, then read the schema and passed `args: {"path": "hello.txt"}`. Keep the credentialed server in the user-level `~/.pi/agent/mcp.json`, not in a project's `.pi/mcp.json`.
+Notes: by default pi exposes MCP tools through its `codemode` tool, so the model writes a short script that calls `tools.mcp__fintether__list_devices(...)`. In our run the model first passed an argument at the top level and got a schema error, then read the schema and nested it under `args`. Keep the credentialed server in the user-level `~/.pi/agent/mcp.json`, not in a project's `.pi/mcp.json`.
 
 ## Troubleshooting
 

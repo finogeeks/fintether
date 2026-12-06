@@ -1,5 +1,5 @@
 # Self-host on a VPS
 
-This content lives in **[gateway-setup.md](gateway-setup.md)** — DNS, TLS, firewall, systemd, owner creation, renewal, and troubleshooting.
+This content lives in **[gateway-setup.md](gateway-setup.md)** — address, TLS, systemd, the one-time setup, renewal, and troubleshooting.
 
-The localhost test-CA flow remains in **[standard-quickstart.md](standard-quickstart.md)**.
+The one-computer test-CA trial is **[standard-quickstart.md](standard-quickstart.md)**.

@@ -2,59 +2,55 @@
 
 # 更新 FinTether
 
-更新就是替换程序文件并重启。你的数据文件夹保持不变，所以**设备保持配对，智能体保持登录**。
+更新就是替换程序文件并重启。你的数据文件夹保持不变，所以**设备保持绑定，它们的 `access.toml` 也保持你写的样子**。
 
-> **计划在后续版本提供：**`fintetherd --version`（设备已安装版本）和 `fintetherd update`（检查并安装新版 `fintetherd`）。网关与 `fintether-cli` 也尚无 `--version`。在这些功能发布前，请按下面的方法手动更新。
+Standard 版本尚未发布，所以更新就是拉取当前 `main` 并重新构建（[从源码构建](build-from-source.zh-Hans.md)）。`fintetherd`、网关和 `fintether-cli` 目前都还没有 `--version` 或 `update` 命令。
 
 ## 更新之前
 
-- 阅读 [Releases 页面](https://github.com/finogeeks/fintether/releases)上的版本说明。
-- 备份网关的数据文件夹和设备的数据文件夹。
-- 除非版本说明另有要求，先更新网关，再更新设备。
+- 备份网关的数据文件夹和每台设备的数据文件夹。
+- 先更新网关，再更新设备。
 
 ## 更新网关
 
 ```sh
+git pull && cargo build --release --locked -p fintether-server -p fintether-cli --bins
 sudo systemctl stop fintether-gateway
-sudo cp /var/lib/fintether/gateway-data /var/lib/fintether/gateway-data.bak -a   # 备份
-sudo install -m 755 fintether-gateway fintether-cli /usr/local/bin/
+sudo cp -a /var/lib/fintether/gateway-data /var/lib/fintether/gateway-data.bak   # 备份
+sudo install -m 755 target/release/fintether-gateway target/release/fintether-cli /usr/local/bin/
 sudo systemctl start fintether-gateway
 journalctl -u fintether-gateway -n 20
 ```
+
+Mac 上的 Docker：在 `git pull` 之后运行 `docker compose -f packaging/gateway/docker-compose.yml up -d --build`，会重新构建并重启网关，数据卷保持不变。
 
 已连接的设备会短暂断开，然后自动重连。
 
 ## 在设备上更新 fintetherd
 
-获取新的 `fintetherd`（来自已校验的发布压缩包，或[从源码构建](build-from-source.zh-Hans.md)），然后：
+```sh
+git pull && cargo build --release --locked -p fintetherd --bins
+```
 
 **Linux（systemd 用户服务）**
 
 ```sh
 systemctl --user stop fintetherd
-install -m 755 fintetherd ~/.local/bin/fintetherd
+install -m 755 target/release/fintetherd ~/.local/bin/fintetherd
 systemctl --user start fintetherd
-journalctl --user -u fintetherd -n 20     # 应看到 "Owner-authenticated WSS connected"
+journalctl --user -u fintetherd -n 20
 ```
 
 **macOS（launchd）**
 
 ```sh
 launchctl bootout "gui/$(id -u)" ~/Library/LaunchAgents/ai.finaios.fintetherd.plist
-VER=<版本>
-curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
-# 或本地压缩包：bash packaging/device/macos/install.sh ~/Downloads/fintetherd-v<版本>-macos-arm64.tar.gz
+install -m 755 target/release/fintetherd ~/.local/bin/fintetherd
 launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/ai.finaios.fintetherd.plist
 ```
 
-新下载的程序可能需要再次在 Gatekeeper 中点击**仍要打开**（[方法](fintetherd.zh-Hans.md#macos允许运行未签名的程序)）。
-
-**不要**重新运行 `fintetherd pair`，也不要删除数据文件夹；现有的配对会继续有效。
-
-## 网关要求更新设备时
-
-如果网关需要更新版本的 `fintetherd`，旧设备会被拒绝并收到 `upgrade_required`，你的所有者页面会显示升级提示。FinTether 从不自行下载或安装软件；请按上面的方法更新设备。
+**不要**重新运行 `fintetherd install`，也不要删除数据文件夹；现有的绑定会继续有效。
 
 ## 更新 FinShield
 
-停止 `fintetherd`，用新版本替换整个 FinShield 文件夹（辅助程序放在一起），运行 `finsafe doctor`，然后重新启动 `fintetherd`。
+用新版本替换整个 FinShield 文件夹（辅助程序放在一起），然后运行 `finsafe doctor`。

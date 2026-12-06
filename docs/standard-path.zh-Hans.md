@@ -28,6 +28,9 @@ Content-Type: application/json
 ```http
 POST /v1/device-binding-codes
 Authorization: Bearer <access_token>
+Content-Type: application/json
+
+{}
 ```
 
 绑定码形如 `XXXX-XXXX-XXXX-XXXX`。它在 10 分钟内有效，且只能用一次。把它交给在设备旁边的人。不要把它发到别处。
@@ -81,6 +84,7 @@ fintetherd connect --data-dir ~/.fintether
 ```http
 POST /v1/device-binds/revoke
 Authorization: Bearer <access_token>
+Content-Type: application/json
 
 {"device_id":"<id>"}
 ```

@@ -2,15 +2,15 @@
 
 Mac 和 Linux。逐項欄位見 [standard-contract.zh-Hant.md](standard-contract.zh-Hant.md)。
 
-允許清單在裝置上。閘道器確認智能體是誰，並轉送呼叫。主人不用打開閘道器頁面去填寫命令。
+允許清單在裝置上。閘道器確認 AI 代理是誰，並轉送呼叫。主人不用打開閘道器頁面去填寫命令。
 
 ## 1. 閘道器
 
 用 HTTPS 啟動 `fintether-gateway`。在設定頁建立一次操作密碼。這個密碼用來執行行程，不是用來授予命令的。
 
-## 2. 智能體
+## 2. AI 代理
 
-智能體先登記，再用帶 PKCE（`S256`）的 OAuth 2.1 登入。資源：`https://<閘道器>/mcp`。範圍：`fintether.device`。
+AI 代理先登記，再用帶 PKCE（`S256`）的 OAuth 2.1 登入。資源：`https://<閘道器>/mcp`。範圍：`fintether.device`。
 
 ```http
 POST /oauth/register
@@ -28,6 +28,9 @@ Content-Type: application/json
 ```http
 POST /v1/device-binding-codes
 Authorization: Bearer <access_token>
+Content-Type: application/json
+
+{}
 ```
 
 綁定碼形如 `XXXX-XXXX-XXXX-XXXX`。它在 10 分鐘內有效，且只能用一次。把它交給在裝置旁邊的人。不要把它發到別處。
@@ -40,7 +43,7 @@ Authorization: Bearer <access_token>
 fintetherd install --data-dir ~/.fintether
 ```
 
-提示依序是閘道器來源（`https://…`）、代碼（第一台裝置用智能體頁面上的登入碼，之後用綁定碼），以及三種選擇之一：
+提示依序是閘道器來源（`https://…`）、代碼（第一台裝置用 AI 代理頁面上的登入碼，之後用綁定碼），以及三種選擇之一：
 
 1. 工作區 — 任意命令列，從你指定的資料夾開始。
 2. 命名命令 — 每個條目一條精確的 argv。
@@ -50,15 +53,15 @@ fintetherd install --data-dir ~/.fintether
 
 > `in` 是這條 shell 或工作區條目的起始目錄，不是隔離牆。命令仍然可以存取這個使用者帳戶能夠存取的任何內容。FinShield 是另一個產品，它可以限制命令的活動範圍。
 
-這會寫入 `access.toml`（權限 `0600`），並把裝置綁定到終端機上顯示的智能體。使用登入碼時，終端機會提示該智能體正在登入；只有這次登入是你發起的才確認。確認後，智能體的頁面也會繼續。第二台電腦使用同一智能體簽發的綁定碼。
+這會寫入 `access.toml`（權限 `0600`），並把裝置綁定到終端機上顯示的 AI 代理。使用登入碼時，終端機會提示該 AI 代理正在登入；只有這次登入是你發起的才確認。確認後，AI 代理的頁面也會繼續。第二台電腦使用同一 AI 代理簽發的綁定碼。
 
-智能體有了裝置之後，新電腦上的登入碼會被拒絕。當智能體再次登入（新工作階段，或重新整理權杖遺失後），在已經綁定的電腦上核准：
+AI 代理有了裝置之後，新電腦上的登入碼會被拒絕。當 AI 代理再次登入（新工作階段，或重新整理權杖遺失後），在已經綁定的電腦上核准：
 
 ```sh
 fintetherd approve-signin --data-dir ~/.fintether
 ```
 
-它會要求輸入登入碼，顯示智能體以及它能存取多少台裝置，並等待確認。獲准的登入可以存取該智能體的每一台裝置，各自受本機 `access.toml` 約束。
+它會要求輸入登入碼，顯示 AI 代理以及它能存取多少台裝置，並等待確認。獲准的登入可以存取該 AI 代理的每一台裝置，各自受本機 `access.toml` 約束。
 
 讓裝置保持連線：
 
@@ -70,17 +73,18 @@ fintetherd connect --data-dir ~/.fintether
 
 ## 4. 使用
 
-`list_devices` 回傳登記到這個智能體的每一台裝置，包括離線的（`status` 為 `online` 或 `offline`）。`call_device_tool` 指定一個 `device_id` 和一個允許清單裡的 `name`。
+`list_devices` 回傳登記到這個 AI 代理的每一台裝置，包括離線的（`status` 為 `online` 或 `offline`）。`call_device_tool` 指定一個 `device_id` 和一個允許清單裡的 `name`。
 
 工作區呼叫傳入 `args.command`，可選地傳入 `args.cwd`，且必須是該條目 `in` 中的一個路徑。命名命令傳入 `args` 裡宣告的佔位符。
 
-行程執行期間，stdout 和 stderr 會串流返回。最終結果包含 `exit_code`；若到達條目的 `timeout`（預設 `30m`），則為 `error_code: "timed_out"`。命令結束或逾時時，裝置也會停止它啟動的背景行程。不在檔案裡的名稱回傳 `not_allowed`。從未綁定到這個智能體的裝置回傳 `unbound`。參數與條目不符回傳 `invalid_args`，`access.toml` 無法讀取回傳 `access_file_invalid`。
+行程執行期間，stdout 和 stderr 會串流返回。最終結果包含 `exit_code`；若到達條目的 `timeout`（預設 `30m`），則為 `error_code: "timed_out"`。命令結束或逾時時，裝置也會停止它啟動的背景行程。不在檔案裡的名稱回傳 `not_allowed`。從未綁定到這個 AI 代理的裝置回傳 `unbound`。參數與條目不符回傳 `invalid_args`，`access.toml` 無法讀取回傳 `access_file_invalid`。
 
-從智能體一側停止使用某台裝置：
+從 AI 代理一側停止使用某台裝置：
 
 ```http
 POST /v1/device-binds/revoke
 Authorization: Bearer <access_token>
+Content-Type: application/json
 
 {"device_id":"<id>"}
 ```

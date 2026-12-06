@@ -2,142 +2,118 @@
 
 # 快速开始
 
-本页按顺序带你把整个流程走一遍，每一步都链接到详细指南。新词的解释见[概念与术语](concepts.zh-Hans.md)。
+本页按顺序把整个设置流程走一遍，每一步都链接到详细指南。新词的解释见[概念与术语](concepts.zh-Hans.md)。逐字段的参考见 [Standard 路径](standard-path.zh-Hans.md)。
 
-https://github.com/user-attachments/assets/10c760e0-1e1f-45a6-811d-98bb4be90afa
+**Standard 版本尚未发布。**请从当前 `main` 构建（[从源码构建](build-from-source.zh-Hans.md)）。Releases 页面上的二进制和安装脚本不遵循本设置流程。
 
 ![FinTether 架构](architecture.png)
 
 ## 最终你会得到
 
-- 运行在设备能够访问的机器上的**网关**，地址形如 `https://localhost:8788` 或 `https://gw.example.com:8788`。
-- 一台**设备**（你的 Mac 或 Linux 电脑），已与网关配对并保持连接，共享一个只读文件夹和一个可写文件夹。
-- 一个**智能体**（Cursor、Codex 或你自己的），可以读取该文件夹中的文件，写入前会征求你的同意。
+- 一个**网关**，地址是 HTTPS 地址，例如 `https://localhost:8788` 或 `https://gw.example.com:8788`。
+- 一台**设备**（你的 Mac 或 Linux 电脑），已绑定到你的智能体，并有一个 `access.toml`，列出智能体可以在这台设备上运行什么。
+- 一个**智能体**（Cursor、Codex 或你自己的），可以列出你的设备并运行这些条目。
+
+你不需要打开任何网关页面去授予工具、设备或调用。访问权限在设备上决定，就在你安装 `fintetherd` 的时候。
 
 ## 你需要准备
 
-| | 本地或私有 CA | 公网 Linux 服务器（可选） |
+| | 一台电脑（试用） | 两台或更多机器 |
 |---|---|---|
-| 网关机器 | 设备能够访问的任何一台机器。官方二进制适用于 Linux x64 或 arm64。在 Mac 上用 Docker 运行网关（没有原生的 macOS 网关程序）。纯二进制单机试用仅限 Linux x64。 | 一台有公网 IP 的 Linux 服务器或云主机 |
-| 域名 | 可选（用 `localhost` 即可） | 一个你能管理的域名，例如 `gw.example.com` |
-| TLS 证书 | 网关使用自己的证书。私有或自签名 CA 即可（仓库脚本可以生成测试证书）。 | 公共证书，例如 Let's Encrypt 的免费证书（[方法](gateway-setup.zh-Hans.md#2-获取-tls-证书)） |
-| 设备 | 同一台电脑，或另一台能够访问网关的机器 | 任意 Mac（Apple 芯片）或 Linux 电脑。暂不支持 Windows。 |
-| 智能体 | Cursor、Codex 或 `curl` | 同左 |
-| 程序 | `fintether-gateway`、`fintetherd`，以及本仓库的一份副本（用其中两个辅助脚本） | 同左 |
+| 网关机器 | 与设备是同一台电脑 | 设备能够访问的任何一台机器：你网络中的 Linux 机器、云主机，或运行 Docker 的 Mac |
+| 域名 | 不需要（`localhost`） | 可选。只要证书包含它，私有 IP 或局域网名称都可以 |
+| TLS 证书 | 用 `scripts/gen-test-tls.sh` 生成的测试 CA | 私有或自签名 CA，或公共证书（[方式](gateway-setup.zh-Hans.md#2-获取-tls-证书)） |
+| 设备 | Mac 或 Linux | Mac 或 Linux。Windows 暂不属于 Standard |
+| 程序 | 从本仓库构建的 `fintether-gateway`、`fintetherd` | 同左。Mac 上的网关用从本仓库构建的 Docker 镜像 |
+| 智能体 | 任何支持 OAuth 2.1 + PKCE 的 MCP 客户端，或 `curl` | 同左 |
 
-**获取程序：**请从 [Releases 页面](https://github.com/finogeeks/fintether/releases) 下载 **v0.1.2** 压缩包，并用 `SHA256SUMS` 校验；或使用同一 tag 的 `install.sh` / `install-gateway.sh`。**交给智能体安装**（两台机器、无需 Rust）：[agent-setup.md](agent-setup.md) 与 `skills/`（**v0.1.2** tag 已包含技能；tag 内技能文本仍写着 `0.1.0`，下载请用 **0.1.2**）。第一次读到设备上的文件：[first-task.md](first-task.md)（英文）。从源码构建仅供开发者：[build-from-source.zh-Hans.md](build-from-source.zh-Hans.md)。
+官方网关二进制适用于 Linux。没有原生的 macOS 网关二进制；在 Mac 上请用 Docker 运行网关。
 
-**生产标准网关**请优先使用 musl **网关压缩包**或 `install-gateway.sh`。**Docker 标准所有者模式**见 [packaging/gateway/README.md](../packaging/gateway/README.md)（在本仓库构建镜像与 compose；宿主机仅发布环回 `127.0.0.1:8790:8790` 与 `127.0.0.1:8788:8788`；尚非主要生产安装方式）。仓库根目录的 `docker-compose.yml` 仅为旧版令牌 / 测试用途。
-
-## 先在一台电脑上试用
-
-**常规布局是两台机器**（见 [agent-setup.md](agent-setup.md)）。本节为**可选**单机试用。
-
-在 **v0.1.2** 上，只有 **Linux x86_64** 能用发布版二进制在同一台机器上同时跑网关与 `fintetherd`。没有 macOS 网关包，Mac 上无法做纯二进制单机试用。需要编译流程请参阅 [standard-quickstart.md](standard-quickstart.md)（需 Rust，非智能体路径）。
-
-以下单机流程面向 **Linux**：在同一台电脑上跑网关、设备与智能体，使用一次性测试证书。请在本仓库副本根目录运行命令，或在 Linux x64 上把 [agent-setup.md](agent-setup.md) 交给智能体。
-
-### 1. 生成测试证书
+## 1. 构建
 
 ```sh
-export FT="$HOME/fintether-trial"        # 只用于本次试用的新文件夹
-mkdir -p -m 700 "$FT"
-bash scripts/gen-test-tls.sh "$FT/tls"
+git clone https://github.com/finogeeks/fintether.git
+cd fintether
+cargo build --release --locked -p fintether-server -p fintetherd -p fintether-cli --bins
 ```
 
-这会创建一个私有测试 CA（`ca.pem`）和一张 `localhost` 的证书。只有你明确告知 `ca.pem` 的程序才会信任它，用于试用没有问题。
+程序位于 `target/release/`。在每一种要运行 `fintetherd` 的电脑上分别构建它。详情：[从源码构建](build-from-source.zh-Hans.md)。
 
-### 2. 启动网关
+## 2. 启动网关
+
+网关需要一张 HTTPS 证书和一个私有数据文件夹。任选其一：
+
+- **在一台电脑上试用：**按[本地试用](standard-quickstart.md)（英文）操作。它会生成测试证书，并在 `localhost` 上运行全部程序。
+- **Linux 机器或服务器：**[部署网关](gateway-setup.zh-Hans.md)。
+- **Mac：**[在 Docker 中运行网关](gateway-setup.zh-Hans.md#在-docker-中运行网关mac)。
+
+首次启动时，**在网关机器上**打开网关的设置页面（`http://127.0.0.1:8790/setup`，或通过 SSH 隧道），设定一个至少 15 个字符的设置密码。在完成之前，网关对每个请求都回复 **Request refused**（日志中为 `owner_not_provisioned`）。这个密码只是让网关开始提供服务，不是用来授予设备、智能体或命令的地方。设置完成后，页面会提供一个所有者登录链接；本指南中的任何步骤都不需要它。
+
+## 3. 让智能体登录
+
+把智能体指向 `https://<你的网关>/mcp`（[接入智能体](connect-an-agent.zh-Hans.md)）。智能体会向网关注册自己（`POST /oauth/register`），并在浏览器中打开登录页面（`/oauth/authorize`）。
+
+该页面显示智能体的名称和一个登录码，例如 `0JR2-VPCY-81P2-GZFD`。登录码只能使用一次，10 分钟后过期。页面会等待；请保持打开。它不是用来授予工具的页面。
+
+## 4. 在设备上安装 `fintetherd`
+
+在 Mac 或 Linux 电脑上，打开一个真正的终端（SSH 也可以）：
 
 ```sh
-fintether-gateway \
-  --owner-origin https://localhost:8788 \
-  --http-bind 127.0.0.1:8788 \
-  --owner-setup-bind 127.0.0.1:8790 \
-  --data-dir "$FT/gateway-data" \
-  --tls-cert "$FT/tls/fullchain.pem" --tls-key "$FT/tls/privkey.pem"
+mkdir -p -m 700 ~/.fintether
+fintetherd install --data-dir ~/.fintether
 ```
 
-让它在这个终端里保持运行。各参数含义：
+`fintetherd install` 会询问：
 
-- `--owner-origin https://localhost:8788`：所有人都要使用的精确地址，同时开启安全的标准模式。
-- `--http-bind 127.0.0.1:8788`：主 HTTPS 监听的位置（试用时只限本机）。
-- `--owner-setup-bind 127.0.0.1:8790`：一次性密码设置页面的位置。
-- `--data-dir`：网关保存状态的位置。`--tls-cert` / `--tls-key`：第 1 步生成的证书文件。
+1. **Gateway address**（网关地址）：与网关来源完全一致，例如 `https://gw.example.com:8788`。
+2. **Code**（码）：第 3 步的登录码（输入时不显示）。
+3. **Access**（访问）：`1` 工作区，`2` 命名命令，或 `3` 两者都要。
+   - **工作区**让智能体可以运行任何命令行，起始目录是你指定的文件夹，例如 `~/code/app`。适合构建和测试。
+   - **命名命令**是一个精确的 argv，例如 `make,build`。这个名字下不会运行其他任何东西。
+4. 如果你选择了工作区，会有一条警告：`in` 是起始目录，不是限制边界。命令仍然可以访问你的用户账号能访问的任何东西。FinShield 是一个独立产品，可以限制命令。回答 `yes` 继续。
+5. **Bind this device to that agent?**（把这台设备绑定到该智能体？）终端会显示智能体的名称和 `client_id`。只有当这次登录是你发起的，才回答 `yes`。
 
-### 3. 设置所有者密码
+这会写出 `~/.fintether/access.toml`（权限 `0600`）并绑定设备。随后智能体的登录页面会自动继续回到智能体，智能体拿到它的令牌。
 
-在这台电脑的浏览器中打开 **http://127.0.0.1:8790/setup**。你自己设定至少 15 个字符的密码。FinTether 不会生成密码，不会发邮件，之后也不会再显示它。这个页面只能使用一次，提交后关闭（HTTP 410）。这个页面不会写出密码文件。
+私有或自签名 CA：在每条 `fintetherd` 命令前加上 `FINTETHER_TLS_CA_FILE=/path/to/ca.pem`。
 
-然后打开 **https://localhost:8788/owner**，用这同一个密码登录。浏览器会对测试证书发出警告；仅在本次试用中继续（或者把 `$FT/tls/ca.pem` 导入一个单独的浏览器配置文件）。
-
-该页面上的 **Verify password again**（重新验证密码）要的是这同一个密码。它不是新账号，也不会改密码。它把新鲜度刷新大约 15 分钟，配对和之后的审批需要这段时间。
-
-### 4. 配对设备
-
-在所有者页面进入 **Devices → Create pairing code**（设备 → 创建配对码）。然后在第二个终端中：
+## 5. 保持设备连接
 
 ```sh
-export FT="$HOME/fintether-trial"
-export FINTETHER_TLS_CA_FILE="$FT/tls/ca.pem"    # 信任测试证书（仅试用）
-mkdir -p -m 700 "$FT/device"
-fintetherd pair --data-dir "$FT/device"
+fintetherd connect --data-dir ~/.fintether
 ```
 
-回答三个问题：网关地址填 `https://localhost:8788`，粘贴配对码（输入时不显示），如果显示的账号是你的就输入 `yes`。看到 `Paired.` 即成功。
+让它保持运行，或作为后台服务运行（[fintetherd 使用指南](fintetherd.zh-Hans.md)）。它不运行时，设备显示为 `offline`，对它的调用会立即失败。
 
-### 5. 选择设备共享的内容并连接
+## 6. 让智能体干活
 
-```sh
-mkdir -p -m 700 "$FT/read" "$FT/write"
-echo "hello from my device" > "$FT/read/hello.txt"
-printf '%s\n' '{"default":"deny","tiers":{"read":"allow","write":"allow"}}' > "$FT/policy.json"
-chmod 600 "$FT/policy.json"
+对智能体说：*“用 fintether 工具：列出我的设备，然后在我的设备上运行工具 `read_hello`。”* 它会调用 `list_devices`，再用设备的 `device_id` 和 `access.toml` 中的一个条目名称调用 `call_device_tool`。命令运行期间，stdout 和 stderr 会流式返回；最后返回退出码，或 `timed_out`。[First task](first-task.md)（英文）完整演示一次调用。
 
-fintetherd connect --data-dir "$FT/device" \
-  --read-root "$FT/read" --write-root "$FT/write" --policy-file "$FT/policy.json"
-```
+要修改智能体可以运行的内容，在设备上编辑 `access.toml`。下一次调用会重新读取它。
 
-看到 `Owner-authenticated WSS connected` 即表示已连接，让它保持运行。**Devices** 页面会显示设备在线。
+## 之后：更多电脑和新的登录
 
-### 6. 接入智能体
-
-任选其一：[Cursor](connect-an-agent.zh-Hans.md#cursor-桌面版与-cursor-cli)、[Codex CLI](connect-an-agent.zh-Hans.md#codex-cli)，或[其他任何 MCP 客户端 / curl](connect-an-agent.zh-Hans.md#其他任何-mcp-客户端)。试用时网关地址用 `https://localhost:8788`，并让智能体信任你的测试 CA（各小节有说明）。浏览器要密码时，填第 3 步你自己设定的所有者密码。先在 `/owner` 登录，再打开智能体的同意页。说明见[所有者密码](connect-an-agent.zh-Hans.md#所有者密码)。
-
-### 7. 让智能体干活
-
-对智能体说：*“用 fintether 工具列出我的设备，然后读取我设备上的 hello.txt。”* 它会调用 `list_devices`，再用 `fs_read` 调用 `call_device_tool`，得到 `hello from my device`。
-
-然后让它写入 `note.txt`。智能体会拿到一个审批链接。以所有者身份登录后打开它，点击 **Approve**（批准）。文件就会出现在 `$FT/write` 中。
-
-### 清理
-
-用 Ctrl-C 停止两个程序，删除 `$FT`。
-
-## 下一步：两台机器，或一台公网服务器
-
-| 步骤 | 指南 |
+| 你想要… | 这样做 |
 |---|---|
-| 1. 在设备能够访问的机器上运行网关。公网 Linux 服务器加域名和证书是其中一个选项（[部署网关](gateway-setup.zh-Hans.md)）；私有或自签名 CA 也可以（[standard-quickstart](standard-quickstart.md)） | [部署网关](gateway-setup.zh-Hans.md) · [standard-quickstart](standard-quickstart.md) |
-| 2. 通过 SSH 隧道创建所有者账号 | [部署网关 § 5](gateway-setup.zh-Hans.md#5-创建所有者账号) |
-| 3. 在设备上安装 `fintetherd`、配对、后台运行 | [fintetherd 使用指南](fintetherd.zh-Hans.md) |
-| 4. 在设备上加上 FinShield（推荐） | [使用 FinShield](finshield.zh-Hans.md) |
-| 5. 登记并接入你的智能体 | [接入智能体](connect-an-agent.zh-Hans.md) |
-| 6. 审批写入、撤销访问、查看审计日志 | [配对与审批](pairing-and-approvals.zh-Hans.md) |
-| 之后：更新 | [更新](updating.zh-Hans.md) |
+| 为同一个智能体添加另一台电脑 | 智能体生成一个绑定码（`POST /v1/device-binding-codes`）。在新电脑上把它输入 `fintetherd install`。智能体一旦已有设备，登录码在那里会被拒绝 |
+| 批准智能体的下一次登录（新会话、丢失刷新令牌） | 在一台已绑定到该智能体的电脑上运行 `fintetherd approve-signin --data-dir ~/.fintether`，输入该智能体登录页面上的码。新会话可以访问该智能体的所有设备，每台设备仍受它自己的 `access.toml` 限制 |
+| 让智能体停止使用某台设备 | 智能体调用 `POST /v1/device-binds/revoke` |
+
+详情：[设备、登录与撤销](pairing-and-approvals.zh-Hans.md)。
 
 ## 出问题时
 
-第一次使用最常见的问题：
-
 | 你看到 | 原因 | 解决 |
 |---|---|---|
-| 网关退出并提示 `FINTETHER_ADMIN_TOKEN must be set` | 启动时没有 `--owner-origin`，于是进入了旧的开发模式 | 加上 `--owner-origin https://你的主机:端口` |
-| 网关日志出现 `host_mismatch` 或 `post_origin_missing_or_mismatch` | 你使用的地址与所有者源地址不完全一致 | 所有地方都用相同的协议、主机名和端口 |
+| 每个请求都显示 **Request refused**；网关日志显示 `owner_not_provisioned` | 还没有完成一次性设置 | 在网关机器上打开 `http://127.0.0.1:8790/setup`，设定设置密码 |
+| 网关退出并提示 `FINTETHER_ADMIN_TOKEN must be set` | 启动时没有 `--owner-origin` | 加上 `--owner-origin https://你的主机:端口` |
+| 网关日志出现 `host_mismatch` 或 `post_origin_missing_or_mismatch` | 使用的地址与网关来源不完全一致 | 所有地方都用相同的协议、主机名和端口 |
 | `forwarded_header_forbidden`（403） | 网关前面有反向代理或 Cloudflare 橙色云 | 直接连接；Cloudflare DNS 设为“仅 DNS”（灰色云） |
-| 设备：TLS / 证书错误 | 私有或测试证书 | 在 `pair` 和 `connect` 时设置 `FINTETHER_TLS_CA_FILE` 指向 CA 文件 |
-| `fintetherd connect` 拒绝策略文件 | `policy.json` 其他用户可读 | `chmod 600 policy.json` |
-| 智能体收到 `device_offline` | `fintetherd connect` 没在运行 | 重新启动它 |
-| 批准失败 | 密码校验已经超过大约 15 分钟 | 在 `/owner` 上点 **Verify password again**（重新验证密码），输入同一个所有者密码。这不会新建账号，也不会改密码。然后重试 |
+| 设备：TLS / 证书错误 | 私有或测试证书 | 在 `install`、`approve-signin` 和 `connect` 时设置 `FINTETHER_TLS_CA_FILE` 指向 CA 文件 |
+| `install` 提示该智能体已经在使用另一台设备 | 你在第二台电脑上输入了登录码 | 向智能体要一个绑定码，或在已绑定的电脑上运行 `approve-signin` |
+| `install` 提示 `already paired` | 该数据文件夹已经绑定 | 使用一个新的空 `--data-dir` |
+| `call_device_tool` 返回 `offline` | 该设备上没有运行 `fintetherd connect` | 重新启动它 |
+| `not_allowed` | 该名称不在这台设备的 `access.toml` 中 | 在设备上添加该条目，或调用列出的名称 |
 
 更多：[部署网关 § 故障排查](gateway-setup.zh-Hans.md#故障排查)。

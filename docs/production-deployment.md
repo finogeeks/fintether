@@ -1,8 +1,6 @@
 # Production deployment
 
-Configure **TLS**, **authentication**, **approval**, and **tool policy** explicitly for any network-exposed deployment.
-
-**Operator path (VPS):** [getting-started.md](getting-started.md). **Advanced:** an older **token-based legacy gateway** exists for development and backward compatibility—**do not use it on a network**. If `fintether-gateway` refuses to start until you set `FINTETHER_ADMIN_TOKEN`, you started it **without** `--owner-origin`. Local dev examples that use `FINTETHER_INSECURE_HTTP` are not safe on a network.
+Maintainer reference for TLS variables, data files and release artifacts. First-time setup is [getting-started.md](getting-started.md) and [gateway-setup.md](gateway-setup.md); what a device may run is its `access.toml` ([standard-contract.md](standard-contract.md)). **Advanced:** an older **token-based legacy gateway** exists for development and backward compatibility—**do not use it on a network**. If `fintether-gateway` refuses to start until you set `FINTETHER_ADMIN_TOKEN`, you started it **without** `--owner-origin`. Local dev examples that use `FINTETHER_INSECURE_HTTP` are not safe on a network.
 
 ## TLS (rustls)
 
@@ -36,9 +34,9 @@ Verify: `fintether-cli audit-verify --audit-log <path>`. Legacy rotation uses ne
 
 Cert/key **reload** via file watcher or `SIGHUP` applies to **legacy** mode only. **Restart** the Standard gateway after TLS certificate renewal.
 
-## Policy reload (device)
+## Allow-list reload (device)
 
-`FINTETHER_POLICY_FILE` is validated and swapped atomically on **file change** (all OS) or `SIGHUP` (Unix). Invalid files keep the previous policy and audit the error. In-flight calls keep the policy they started under.
+A Standard device reads `<data-dir>/access.toml` again on every call. A file that is missing or does not parse makes calls return `access_file_invalid` until it is fixed.
 
 ## Docker Compose test TLS
 
@@ -55,7 +53,7 @@ A manual workflow, [`.github/workflows/release.yml`](../.github/workflows/releas
 
 **Owner Mac (optional, same SHA):** replace the CI macOS archive with `scripts/attach-macos-draft-release.py` if needed.
 
-For production **Standard** gateways on Linux, use the **musl gateway + CLI tarball** (supported operator path). **Standard owner mode in Docker** is documented in [packaging/gateway/README.md](../packaging/gateway/README.md): build the image and optional [docker-compose.yml](../packaging/gateway/docker-compose.yml) from this repository, mount operator TLS, set `FINTETHER_OWNER_ORIGIN`, and publish **`127.0.0.1:8790:8790`** and **`127.0.0.1:8788:8788`** on the host only — not the primary supported install yet. The root `docker-compose.yml` and legacy-token image defaults remain **developer / e2e** paths. Production image build: `packaging/gateway/Dockerfile` (distinct from the root e2e `Dockerfile`).
+No Standard release has been published yet; build from `main` ([build-from-source.md](build-from-source.md)). Once published, production **Standard** gateways on Linux use the **musl gateway + CLI tarball**. **Standard owner mode in Docker** is documented in [packaging/gateway/README.md](../packaging/gateway/README.md): build the image and optional [docker-compose.yml](../packaging/gateway/docker-compose.yml) from this repository, mount operator TLS, set `FINTETHER_OWNER_ORIGIN`, and publish **`127.0.0.1:8790:8790`** and **`127.0.0.1:8788:8788`** on the host only — not the primary supported install yet. The root `docker-compose.yml` and legacy-token image defaults remain **developer / e2e** paths. Production image build: `packaging/gateway/Dockerfile` (distinct from the root e2e `Dockerfile`).
 
 After a version is published on GitHub, the multi-arch gateway image (`linux/amd64` + `linux/arm64`) may be pulled from **GHCR**, **Docker Hub**, or **Alibaba ACR** when operators have run the manual **Publish images** workflow (see [releasing.md](releasing.md#phase-4--multi-arch-ghcr-index-and-mirror-manual-post-publish)). Compare `crane digest` (or `docker buildx imagetools inspect`) across registries to confirm digest equality for a given `<version>` tag.
 

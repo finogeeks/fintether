@@ -42,7 +42,7 @@ The GHCR multi-arch index for a version must exist **before** mirroring (release
 
 [`docker-entrypoint.sh`](docker-entrypoint.sh) starts **Standard owner mode** when `FINTETHER_OWNER_ORIGIN` or `--owner-origin` is set. That path requires **mounted TLS** and a **writable data directory** (`FINTETHER_DATA_DIR`, default `/var/lib/fintether`). The entrypoint creates the directory if needed and sets mode **`0700`** so owner storage checks pass on first start (including Docker named volumes). It does **not** require `FINTETHER_ADMIN_TOKEN` or MCP bearer tokens.
 
-**First-time owner:** on the **Docker host**, open **http://127.0.0.1:8790/setup** (plain HTTP, same URL as the musl/binary docs). After setup, sign in at your `--owner-origin` path `/owner` over HTTPS on the published **8788** mapping.
+**One-time setup:** on the **Docker host**, open **http://127.0.0.1:8790/setup** (plain HTTP, same URL as the binary docs) and choose the setup password. It only lets the gateway start serving; devices and agents are bound on each device with `fintetherd install` ([docs/getting-started.md](../../docs/getting-started.md)). Agents and devices use HTTPS at your `--owner-origin` on the published **8788** mapping.
 
 **Publish to host loopback only** (never `-p 8790:8790` or `-p 0.0.0.0:8790:8790`):
 
@@ -76,7 +76,7 @@ export FINTETHER_OWNER_ORIGIN=https://localhost:8788
 docker compose -f packaging/gateway/docker-compose.yml up -d --build
 ```
 
-On the **Docker host**, open **http://127.0.0.1:8790/setup** for first-time owner setup (plain HTTP). After setup, sign in at `FINTETHER_OWNER_ORIGIN`/owner over HTTPS using the **8788** loopback mapping. For a remote Linux Docker host, use:
+On the **Docker host**, open **http://127.0.0.1:8790/setup** for the one-time setup (plain HTTP). Agents and devices then use `FINTETHER_OWNER_ORIGIN` over HTTPS on the **8788** loopback mapping. For a remote Linux Docker host, use:
 
 ```bash
 ssh -L 127.0.0.1:8790:127.0.0.1:8790 user@gw.example.com
@@ -98,4 +98,4 @@ Set `FINTETHER_OWNER_ORIGIN` to match the host port you publish (for example `ht
 
 If neither `FINTETHER_OWNER_ORIGIN` nor `--owner-origin` is set, the entrypoint enforces **legacy token mode** (`FINTETHER_ADMIN_TOKEN`, `FINTETHER_MCP_TOKENS_JSON` or `FINTETHER_MCP_ACCESS_TOKEN`, plus TLS). Do not use legacy mode on a network.
 
-**Supported production self-host** remains the musl gateway tarball / `install-gateway.sh` flow — see [docs/getting-started.md](../../docs/getting-started.md). Docker Standard mode is documented here for Mac and Linux Docker hosts; calling Docker the primary supported install is deferred until broader Mac validation.
+The Linux gateway binary remains the primary path for a long-running Standard gateway — see [docs/gateway-setup.md](../../docs/gateway-setup.md). Docker is the intended way to run the gateway on a Mac (there is no native macOS gateway binary); it also works on Linux Docker hosts. To reach a Docker gateway from devices on other machines, publish 8788 on the host's network address and keep 8790 on loopback ([docs/gateway-setup.md § Docker](../../docs/gateway-setup.md#run-the-gateway-in-docker-mac)).
