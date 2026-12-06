@@ -29,15 +29,43 @@ pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
         &hex::encode(key.signing.verifying_key().as_bytes()),
     )
     .map_err(|_| anyhow!("pairing identity does not match this device"))?;
+    if let Some(name) = super::device_profile::read_display_name(&dir).ok().flatten() {
+        warn_leftover_device_name(&name);
+    }
     loop {
-        if let Err(err) = connect_once(&access, &pins).await {
+        if let Err(err) = connect_once(&access, &dir, &pins).await {
             eprintln!("device session interrupted: {err:#}");
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
 }
 
-async fn connect_once(access: &std::path::Path, pins: &PairingPins) -> Result<()> {
+fn warns_leftover_device_name(name: &str) -> bool {
+    name == "device"
+}
+
+fn warn_leftover_device_name(name: &str) {
+    if warns_leftover_device_name(name) {
+        eprintln!(
+            "This device still uses the default display name \"device\". Choose a label with: fintetherd rename --name <display_name>"
+        );
+    }
+}
+
+/// JSON body for the first Standard session frame (unit-tested).
+fn standard_hello_frame(device_token: &str, tools: &[Value], display_name: Option<&str>) -> Value {
+    let mut hello = json!({
+        "type": "hello",
+        "device_token": device_token,
+        "tools": tools,
+    });
+    if let Some(name) = display_name {
+        hello["display_name"] = json!(name);
+    }
+    hello
+}
+
+async fn connect_once(access: &std::path::Path, dir: &std::path::Path, pins: &PairingPins) -> Result<()> {
     let file = access::load_path(access)?;
     let tools: Vec<Value> = file
         .entries
@@ -83,13 +111,9 @@ async fn connect_once(access: &std::path::Path, pins: &PairingPins) -> Result<()
             }
         }
     });
+    let display_name = super::device_profile::read_display_name(dir).ok().flatten();
     tx.send(
-        json!({
-            "type": "hello",
-            "device_token": pins.device_token(),
-            "tools": tools,
-        })
-        .to_string(),
+        standard_hello_frame(pins.device_token(), &tools, display_name.as_deref()).to_string(),
     )
     .map_err(|_| anyhow!("session closed"))?;
     let ready = tokio::time::timeout(Duration::from_secs(5), read.next())
@@ -231,6 +255,23 @@ mod tests {
             .iter()
             .all(|p| !p.is_empty() && p.len() <= CHUNK_BYTES));
         assert_eq!(parts.concat(), text);
+    }
+
+    #[test]
+    fn standard_hello_frame_carries_display_name_when_set() {
+        let tools = vec![json!({"name":"t1"})];
+        let without = standard_hello_frame("tok", &tools, None);
+        assert!(without.get("display_name").is_none());
+        let with = standard_hello_frame("tok", &tools, Some("Lab Mac"));
+        assert_eq!(with["display_name"], "Lab Mac");
+        assert_eq!(with["device_token"], "tok");
+    }
+
+    #[test]
+    fn leftover_device_name_is_only_literal_device() {
+        assert!(warns_leftover_device_name("device"));
+        assert!(!warns_leftover_device_name("device "));
+        assert!(!warns_leftover_device_name("my-device"));
     }
 
     #[test]

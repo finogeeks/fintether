@@ -41,9 +41,10 @@ On the Mac or Linux computer:
 
 ```sh
 fintetherd install --data-dir ~/.fintether
+# optional: fintetherd install --data-dir ~/.fintether --name "Office Mac"
 ```
 
-The prompts are the gateway origin (`https://…`), the code (the sign-in code from the agent's page for its first device, or a binding code), and one of three choices:
+The prompts are the gateway origin (`https://…`), a **display name** for this computer (or pass `--name`; required without a TTY), the code (the sign-in code from the agent's page for its first device, or a binding code), and one of three choices:
 
 1. Workspace — any command line, starting in folders you name.
 2. Named commands — one exact argv per entry.

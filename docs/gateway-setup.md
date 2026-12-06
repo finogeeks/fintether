@@ -266,6 +266,7 @@ Then do the one-time setup at **http://127.0.0.1:8790/setup** on the Mac (step 5
 
 | Symptom or log `reason=` | Cause | Fix |
 |---|---|---|
+| `cannot listen on … address already in use` | Default HTTPS port **8788** or setup port **8790** is taken | Pick free ports with `--http-bind` (default `127.0.0.1:8788`) and/or `--owner-setup-bind` (default `127.0.0.1:8790`), and set `--owner-origin` to the same HTTPS port |
 | `FINTETHER_ADMIN_TOKEN must be set` | No `--owner-origin`, so the old developer mode started | Set `--owner-origin` / `FINTETHER_OWNER_ORIGIN` |
 | `owner mode requires direct TLS certificate and key` | Missing `--tls-cert` or `--tls-key` | Pass both PEM files |
 | `owner setup must bind an explicit loopback address` | `--owner-setup-bind` is not loopback on a binary install | Use `127.0.0.1:8790`. In Docker, use the image entrypoint and publish `127.0.0.1:8790:8790` |

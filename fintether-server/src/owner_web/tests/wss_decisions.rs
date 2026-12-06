@@ -218,6 +218,7 @@ async fn actual_daemon_signed_decision_hostile_fields_and_terminal_redelivery() 
                 out.envelope.payload = EnvelopePayload::Heartbeat {
                     seq: 3,
                     policy_version: None,
+                    display_name: None,
                 };
                 gateway_send(&mut ws, signer.as_ref(), copy_frame(&out)).await?;
                 let args = fintether_protocol::owner_read::ReadArguments {

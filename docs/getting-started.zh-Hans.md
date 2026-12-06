@@ -62,19 +62,23 @@ cargo build --release --locked -p fintether-server -p fintetherd -p fintether-cl
 ```sh
 mkdir -p -m 700 ~/.fintether
 fintetherd install --data-dir ~/.fintether
+# 可选：fintetherd install --data-dir ~/.fintether --name "办公室 Mac"
 ```
 
 `fintetherd install` 会询问：
 
 1. **Gateway address**（网关地址）：与网关来源完全一致，例如 `https://gw.example.com:8788`。
-2. **Code**（码）：第 3 步的登录码（输入时不显示）。
-3. **Access**（访问）：`1` 工作区，`2` 命名命令，或 `3` 两者都要。
+2. **设备名称**：你自取的一个标签（1–64 个字符），在 `list_devices` 里显示为 `display_name`。在终端里按 Enter 可接受本机主机名作为默认值。也可以用 `--name` 传入（脚本场景下没有 TTY 时必须带 `--name`）。
+3. **Code**（码）：第 3 步的登录码（输入时不显示）。
+4. **Access**（访问）：`1` 工作区，`2` 命名命令，或 `3` 两者都要。
    - **工作区**让智能体可以运行任何命令行，起始目录是你指定的文件夹，例如 `~/code/app`。适合构建和测试。
    - **命名命令**是一个精确的 argv，例如 `make,build`。这个名字下不会运行其他任何东西。
-4. 如果你选择了工作区，会有一条警告：`in` 是起始目录，不是限制边界。命令仍然可以访问你的用户账号能访问的任何东西。FinShield 是一个独立产品，可以限制命令。回答 `yes` 继续。
-5. **Bind this device to that agent?**（把这台设备绑定到该智能体？）终端会显示智能体的名称和 `client_id`。只有当这次登录是你发起的，才回答 `yes`。
+5. 如果你选择了工作区，会有一条警告：`in` 是起始目录，不是限制边界。命令仍然可以访问你的用户账号能访问的任何东西。FinShield 是一个独立产品，可以限制命令。回答 `yes` 继续。
+6. **Bind this device to that agent?**（把这台设备绑定到该智能体？）终端会显示智能体的名称和 `client_id`。只有当这次登录是你发起的，才回答 `yes`。
 
-这会写出 `~/.fintether/access.toml`（权限 `0600`）并绑定设备。随后智能体的登录页面会自动继续回到智能体，智能体拿到它的令牌。
+这会写出 `~/.fintether/access.toml`（权限 `0600`），在 `device_profile.json` 里保存设备名称，并完成绑定。`device_id` 仍是 `call_device_tool` 用的稳定标识；名称供你和智能体辨认。若要在这台电脑上改标签，运行 `fintetherd rename --name "…" --data-dir ~/.fintether`，然后重启 `fintetherd connect` 以同步到网关。
+
+随后智能体的登录页面会自动继续回到智能体，智能体拿到它的令牌。
 
 私有或自签名 CA：在每条 `fintetherd` 命令前加上 `FINTETHER_TLS_CA_FILE=/path/to/ca.pem`。
 

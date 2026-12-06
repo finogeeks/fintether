@@ -62,19 +62,23 @@ On the Mac or Linux computer, in a real terminal (SSH is fine):
 ```sh
 mkdir -p -m 700 ~/.fintether
 fintetherd install --data-dir ~/.fintether
+# optional: fintetherd install --data-dir ~/.fintether --name "Office Mac"
 ```
 
 `fintetherd install` asks for:
 
 1. **Gateway address** — exactly the gateway's origin, for example `https://gw.example.com:8788`.
-2. **Code** — the sign-in code from step 3 (typing is hidden).
-3. **Access** — `1` workspace, `2` named commands, or `3` both.
+2. **Device name** — a label you choose (1–64 characters) shown as `display_name` in `list_devices`. On a terminal, Enter accepts your machine's hostname as the default. You can pass `--name` instead, including for scripts; without a TTY you must pass `--name`.
+3. **Code** — the sign-in code from step 3 (typing is hidden).
+4. **Access** — `1` workspace, `2` named commands, or `3` both.
    - A **workspace** lets the agent run any command line, starting in folders you name, such as `~/code/app`. Good for builds and tests.
    - A **named command** is one exact argv, such as `make,build`. Nothing else runs under that name.
-4. If you picked a workspace, one warning: `in` is a starting directory, not a confinement wall. A command can still reach anything your user account can reach. FinShield, a separate product, can confine commands. Answer `yes` to continue.
-5. **Bind this device to that agent?** The terminal shows the agent's name and `client_id`. Say `yes` only if you started that sign-in.
+5. If you picked a workspace, one warning: `in` is a starting directory, not a confinement wall. A command can still reach anything your user account can reach. FinShield, a separate product, can confine commands. Answer `yes` to continue.
+6. **Bind this device to that agent?** The terminal shows the agent's name and `client_id`. Say `yes` only if you started that sign-in.
 
-That writes `~/.fintether/access.toml` (mode `0600`) and binds the device. The agent's sign-in page then continues to the agent by itself, and the agent gets its token.
+That writes `~/.fintether/access.toml` (mode `0600`), stores the device name in `device_profile.json`, and binds the device. `device_id` stays the stable identifier for `call_device_tool`; the name is for you and the agent. To change the label later on this computer, run `fintetherd rename --name "…" --data-dir ~/.fintether`, then restart `fintetherd connect` so the next hello publishes it.
+
+The agent's sign-in page then continues to the agent by itself, and the agent gets its token.
 
 Private or self-signed CA: put `FINTETHER_TLS_CA_FILE=/path/to/ca.pem` in front of each `fintetherd` command.
 

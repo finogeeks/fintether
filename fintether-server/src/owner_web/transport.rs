@@ -16,6 +16,18 @@ use tokio::net::TcpListener;
 use tokio::sync::{watch, Semaphore};
 use tokio::task::JoinSet;
 
+async fn bind_listener(addr: SocketAddr, flag: &str) -> anyhow::Result<TcpListener> {
+    TcpListener::bind(addr).await.map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AddrInUse {
+            anyhow::anyhow!(
+                "cannot listen on {addr}: address already in use; pass a different address with {flag} (defaults include 127.0.0.1:8788 for --http-bind and 127.0.0.1:8790 for --owner-setup-bind)"
+            )
+        } else {
+            error.into()
+        }
+    })
+}
+
 /// Loopback by default; production Docker entrypoint may bind `0.0.0.0:8790` with
 /// `FINTETHER_OWNER_SETUP_CONFIRM_CONTAINER_BIND=1` so host `127.0.0.1:8790:8790` publish works.
 pub fn ensure_owner_setup_bind(addr: SocketAddr) -> anyhow::Result<()> {
@@ -67,8 +79,8 @@ pub async fn run_with_operator(
     ensure_owner_setup_bind(setup_bind)?;
     #[cfg(unix)]
     let _console_lock = crate::owner_recovery::lock(data_dir, origin)?;
-    let setup = TcpListener::bind(setup_bind).await?;
-    let public = TcpListener::bind(public_bind).await?;
+    let setup = bind_listener(setup_bind, "--owner-setup-bind").await?;
+    let public = bind_listener(public_bind, "--http-bind").await?;
     let setup_origin = setup_origin_for_bind(setup_bind, setup.local_addr()?);
     let owner_path = data_dir.join("owner.sqlite3");
     let app = Arc::new(match signer {
@@ -389,6 +401,19 @@ mod tests {
         .unwrap();
         String::from_utf8(bytes).unwrap()
     }
+    #[tokio::test]
+    async fn bind_refuses_taken_port_with_flag_hint() {
+        let _held = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let taken = _held.local_addr().unwrap();
+        let err = super::bind_listener(taken, "--http-bind")
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(&taken.to_string()), "{err}");
+        assert!(err.contains("--http-bind"), "{err}");
+        assert!(err.contains("8788"), "{err}");
+    }
+
     #[tokio::test]
     async fn actual_loopback_and_tls_are_distinct_failclosed_listeners() {
         let dir = tempfile::TempDir::new().unwrap();

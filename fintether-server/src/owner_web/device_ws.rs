@@ -510,7 +510,12 @@ pub(super) async fn session<T: AsyncRead + AsyncWrite + Unpin>(
                         let end=removed.or_else(||app.daemon_policy.lock().admit(&hello.daemon).err().map(|_|SessionEnd::UpgradeRequired));
                         if let Some(end)=end {send(&app,&mut ws,&hello,tx_seq,&nonce,end.payload()).await?;return Err(anyhow::Error::new(end));}
                         match frame.envelope.payload {
-                            EnvelopePayload::Heartbeat{seq,..} if seq==frame.envelope.seq=>{send(&app,&mut ws,&hello,tx_seq,&nonce,EnvelopePayload::Heartbeat{seq:tx_seq,policy_version:None}).await?;tx_seq=tx_seq.checked_add(1).ok_or_else(||anyhow::anyhow!("sequence exhausted"))?;},
+                            EnvelopePayload::Heartbeat{seq,display_name,..} if seq==frame.envelope.seq=>{
+                                if let Some(name) = display_name {
+                                    publish_standard_display_name(&app, &hello.envelope.device_id, &name);
+                                }
+                                send(&app,&mut ws,&hello,tx_seq,&nonce,EnvelopePayload::Heartbeat{seq:tx_seq,policy_version:None,display_name:None}).await?;tx_seq=tx_seq.checked_add(1).ok_or_else(||anyhow::anyhow!("sequence exhausted"))?;
+                            },
                             EnvelopePayload::Mcp(m)=>{
                                 if m.method.as_deref()==Some("owner/environment_result") {
                                     let job=environment_pending.take().ok_or_else(||anyhow::anyhow!("unsolicited environment result"))?;
@@ -650,6 +655,17 @@ pub(super) async fn session<T: AsyncRead + AsyncWrite + Unpin>(
     )
     .await;
 }
+fn publish_standard_display_name(app: &OwnerApp, device_id: &str, raw: &str) {
+    let Ok(name) = fintether_protocol::device_name::validate_display_name(raw) else {
+        return;
+    };
+    let now = app.clock.now_ms();
+    let _ = app
+        .pairing_store
+        .lock()
+        .standard_set_display_name(device_id, &name, now);
+}
+
 async fn authenticate<T: AsyncRead + AsyncWrite + Unpin>(
     app: &OwnerApp,
     ws: &mut WebSocketStream<T>,
@@ -838,6 +854,11 @@ async fn authenticate<T: AsyncRead + AsyncWrite + Unpin>(
     })
     .await
     .map_err(|_| anyhow::anyhow!("authenticated device admission refused"))?;
+    if let EnvelopePayload::Hello(h) = &hello.envelope.payload {
+        if let Some(name) = &h.display_name {
+            publish_standard_display_name(app, &id, name);
+        }
+    }
     let paused = match &hello.envelope.payload {
         EnvelopePayload::Hello(h) => h.paused_request_ids.clone(),
         _ => vec![],

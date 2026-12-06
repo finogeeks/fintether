@@ -37,6 +37,7 @@ async fn token_without_enrolled_key_rejected() -> anyhow::Result<()> {
         policy_version: None,
         paused_request_ids: vec![],
         workspace_roots: None,
+        display_name: None,
     };
     let env_out = Envelope {
         v: PROTOCOL_VERSION,
@@ -72,6 +73,7 @@ async fn bad_auth_signature_rejected() -> anyhow::Result<()> {
         policy_version: None,
         paused_request_ids: vec![],
         workspace_roots: None,
+        display_name: None,
     };
     let env_out = Envelope {
         v: PROTOCOL_VERSION,
@@ -143,6 +145,7 @@ async fn replayed_auth_nonce_rejected() -> anyhow::Result<()> {
         policy_version: None,
         paused_request_ids: vec![],
         workspace_roots: None,
+        display_name: None,
     };
     ws.send(tokio_tungstenite::tungstenite::Message::Text(
         serde_json::to_string(&Envelope {

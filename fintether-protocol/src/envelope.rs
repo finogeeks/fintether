@@ -27,6 +27,8 @@ pub enum EnvelopePayload {
         seq: u64,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         policy_version: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        display_name: Option<String>,
     },
     Mcp(McpFrame),
     TaskProgress(crate::task::TaskProgress),

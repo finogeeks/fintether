@@ -397,6 +397,7 @@ async fn signed_read_queue_deadline_disconnect_retains_and_reclaims_permits() {
         hb.envelope.payload = EnvelopePayload::Heartbeat {
             seq: 3,
             policy_version: None,
+            display_name: None,
         };
         f.send(&mut ws, hb).await?;
         let ack = Fixture::read(&mut ws).await?;
@@ -584,6 +585,7 @@ async fn actual_daemon_signed_read_hostile_command_binding_and_replay_oracles() 
                 out.envelope.payload = EnvelopePayload::Heartbeat {
                     seq: 3,
                     policy_version: None,
+                    display_name: None,
                 };
                 gateway_send(&mut ws, signer.as_ref(), copy_frame(&out)).await?;
                 let args = fintether_protocol::owner_read::ReadArguments {

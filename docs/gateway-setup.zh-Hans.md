@@ -266,6 +266,7 @@ docker run -d --name fintether-gateway \
 
 | 现象或日志 `reason=` | 原因 | 解决 |
 |---|---|---|
+| `cannot listen on … address already in use` | 默认 HTTPS 端口 **8788** 或设置端口 **8790** 已被占用 | 用 `--http-bind`（默认 `127.0.0.1:8788`）和/或 `--owner-setup-bind`（默认 `127.0.0.1:8790`）换成空闲端口，并让 `--owner-origin` 使用相同的 HTTPS 端口 |
 | `FINTETHER_ADMIN_TOKEN must be set` | 没有 `--owner-origin`，于是启动了旧的开发模式 | 设置 `--owner-origin` / `FINTETHER_OWNER_ORIGIN` |
 | `owner mode requires direct TLS certificate and key` | 缺少 `--tls-cert` 或 `--tls-key` | 传入两个 PEM 文件 |
 | `owner setup must bind an explicit loopback address` | 二进制安装时 `--owner-setup-bind` 不是环回地址 | 使用 `127.0.0.1:8790`。在 Docker 中，使用镜像的入口脚本，并发布 `127.0.0.1:8790:8790` |
