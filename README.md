@@ -197,6 +197,7 @@ Device **pairing** and the ongoing **outbound WebSocket** are separate from **ag
 
 | Doc | Contents |
 |---|---|
+| [standard-contract.md](docs/standard-contract.md) | Device allow-list, binding code, and MCP behaviour |
 | [http-api.md](docs/http-api.md) | Every HTTP and MCP route and how it is authorized |
 | [developer-guide.md](docs/developer-guide.md) | Crates, protocol, `tools.toml`, embedding, test harness |
 | [coding-agents.md](docs/coding-agents.md) | Tested MCP setup for dsh, Codex, Hermes, OpenCode and pi |

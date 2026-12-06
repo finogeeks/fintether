@@ -196,6 +196,7 @@ FinTether 尚處於 1.0 之前。最新發布是 **v0.1.2**，在 [Releases 頁�
 
 | 文件 | 內容 |
 |---|---|
+| [standard-contract.zh-Hant.md](docs/standard-contract.zh-Hant.md) | 裝置允許清單、綁定碼和 MCP 行為 |
 | [http-api.md](docs/http-api.md) | 所有 HTTP 和 MCP 路由及其鑑權方式（英文） |
 | [developer-guide.md](docs/developer-guide.md) | crate、協定、`tools.toml`、嵌入、測試環境（英文） |
 | [coding-agents.zh-Hans.md](docs/coding-agents.zh-Hans.md) | dsh、Codex、Hermes、OpenCode、pi 的已測試 MCP 設定（簡體中文） |
