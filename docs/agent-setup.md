@@ -8,6 +8,7 @@ You can hand most of the setup to an AI agent working on each machine. Pass the 
 |---|---|
 | **Gateway machine** | [`skills/fintether-gateway-setup/SKILL.md`](https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintether-gateway-setup/SKILL.md) |
 | **Device** | [`skills/fintetherd-setup/SKILL.md`](https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintetherd-setup/SKILL.md) |
+| **Device access** (`access.toml`) | [`skills/fintetherd-access/SKILL.md`](https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintetherd-access/SKILL.md) |
 
 Two steps stay with you: choosing the gateway's setup password, and running `fintetherd install` on each device, where you type the code and choose what the agent may run.
 
@@ -15,6 +16,7 @@ Two steps stay with you: choosing the gateway's setup password, and running `fin
 |---|---|---|
 | **Gateway machine** | Runs `fintether-gateway`. Linux, or Docker on a Mac. Can be the same computer as the device, or another machine the device can reach | [`skills/fintether-gateway-setup/SKILL.md`](../skills/fintether-gateway-setup/SKILL.md) |
 | **Device** | Runs `fintetherd` (your files and tools). macOS or Linux | [`skills/fintetherd-setup/SKILL.md`](../skills/fintetherd-setup/SKILL.md) |
+| **Device access** | Interview and edit what the remote agent may run (`access.toml`) on a device | [`skills/fintetherd-access/SKILL.md`](../skills/fintetherd-access/SKILL.md) |
 
 Give each skill to the agent working **on that machine** (an SSH session on the gateway host, a local agent on your Mac, and so on).
 

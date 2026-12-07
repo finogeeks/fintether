@@ -43,11 +43,13 @@ Always pass `--data-dir "$FINTETHER_DATA_DIR"`.
 
 ## 3. Help the human decide what the agent may run
 
-Before install, ask the human which of these they want, and which folders or commands:
+Load [skills/fintetherd-access/SKILL.md](../fintetherd-access/SKILL.md) and interview the human **before** install: which jobs the remote agent should do on this computer, which folders, which exact commands, and whether workspace access is really needed. Map their answers to install choices:
 
-- **Workspace** (`1`): any command line, starting in folders they name (for example `~/code/app`). Good for builds and tests. Tell them plainly: `in` is a starting directory, not a confinement wall; a command can reach anything their user account can. FinShield, a separate product, can confine commands.
+- **Workspace** (`1`): any command line, starting in folders they name (for example `~/code/app`). Good for builds and tests when named commands are not enough.
 - **Named commands** (`2`): one exact argv each, for example `make,build`.
 - **Both** (`3`).
+
+Use the access skill for risks, `access.toml` examples, and field rules grounded in the parser.
 
 ## 4. Install (must pause: the human runs it)
 
@@ -82,7 +84,7 @@ Keep it running. For a background service, print the systemd user unit or launch
 
 ## Later
 
-- Change what the agent may run: edit `$FINTETHER_DATA_DIR/access.toml` (with the human). The next call reads it again.
+- Change what the agent may run: follow [skills/fintetherd-access/SKILL.md](../fintetherd-access/SKILL.md) (draft, owner approval, backup, mode `0600`). The device re-reads `access.toml` on every call.
 - Add another computer for the same agent: mint a binding code with HTTP `POST /v1/device-binding-codes` and the agent's access token; the human runs `fintetherd install` on the new machine with that code. Do not start a new agent sign-in for this ([pairing-and-approvals](../../docs/pairing-and-approvals.md#add-another-computer)).
 - Approve a new OAuth sign-in for the same agent (not a new device): the human runs `fintetherd approve-signin --data-dir "$FINTETHER_DATA_DIR"` on this bound computer and types the sign-in code from the agent's sign-in page.
 

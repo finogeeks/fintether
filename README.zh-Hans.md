@@ -12,6 +12,7 @@
 |---|---|
 | **网关**（Linux 二进制，或 Mac 上 Docker；可以与设备不是同一台电脑） | [`https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintether-gateway-setup/SKILL.md`](https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintether-gateway-setup/SKILL.md) |
 | **设备**（Mac 或 Linux — 你的文件与工具） | [`https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintetherd-setup/SKILL.md`](https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintetherd-setup/SKILL.md) |
+| **设备访问**（`access.toml` — 远程智能体可运行什么） | [`https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintetherd-access/SKILL.md`](https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintetherd-access/SKILL.md) |
 
 仍需你亲自完成的部分（网关一次性安装密码、在 `fintetherd install` 里输入代码）：[智能体安装概述](docs/agent-setup.md)（英文）。手动安装路径：[入门指南](docs/getting-started.zh-Hans.md)。
 
