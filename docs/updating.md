@@ -4,7 +4,7 @@
 
 Updating means replacing the program file and restarting it. Your data folders stay as they are, so **devices stay bound and their `access.toml` stays as you wrote it**.
 
-A Standard release has not been published yet, so an update means pulling current `main` and building again ([build from source](build-from-source.md)). `fintetherd`, the gateway and `fintether-cli` have no `--version` or `update` command yet.
+For a **release install**, update by pinning the new version and re-running the same install script (`install.sh` on devices, `install-gateway.sh` on the gateway). Your data folders stay in place; you do not need to run `fintetherd install` again for a routine version bump ([below](#update-fintetherd-on-a-device)). `fintetherd`, the gateway and `fintether-cli` have no `--version` or `update` command yet. If you build from `main`, pull and rebuild ([build from source](build-from-source.md)).
 
 ## Before you update
 
@@ -12,6 +12,18 @@ A Standard release has not been published yet, so an update means pulling curren
 - Update the gateway first, then the devices.
 
 ## Update the gateway
+
+**Release install (Linux):**
+
+```sh
+sudo systemctl stop fintether-gateway
+sudo cp -a /var/lib/fintether/gateway-data /var/lib/fintether/gateway-data.bak   # backup
+sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh   # script from the target release tag
+sudo systemctl start fintether-gateway
+journalctl -u fintether-gateway -n 20
+```
+
+**Build from source:**
 
 ```sh
 git pull && cargo build --release --locked -p fintether-server -p fintether-cli --bins
@@ -22,11 +34,20 @@ sudo systemctl start fintether-gateway
 journalctl -u fintether-gateway -n 20
 ```
 
-Docker on a Mac: `docker compose -f packaging/gateway/docker-compose.yml up -d --build` after `git pull` rebuilds and restarts it, keeping the data volume.
+Docker on a Mac: load the newer release `*.docker.tar`, or `docker compose -f packaging/gateway/docker-compose.yml up -d --build` after `git pull`, keeping the data volume.
 
 Connected devices drop for a moment and reconnect by themselves.
 
 ## Update fintetherd on a device
+
+**Release install:**
+
+```sh
+VER=0.2.0
+curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
+```
+
+**Build from source:**
 
 ```sh
 git pull && cargo build --release --locked -p fintetherd --bins

@@ -63,21 +63,23 @@ FinTether 面向的是另一種情況：AI 代理執行在別處（雲端 AI 代
 - **一臺能執行閘道器、且裝置能夠存取的機器。**它可以和裝置是同一臺電腦，也可以是任何其他機器。官方閘道器二進位適用於 Linux（x64 或 arm64）；在 Mac 上用 Docker 執行閘道器。閘道器使用自己的 TLS 憑證（私有或自簽 CA 即可）。公開網域名稱是可選的。
 - **裝置：**一臺 Mac 或 Linux 電腦，AI 代理工作期間必須在線。如果裝置休眠或 `fintetherd connect` 沒在執行，這次工具呼叫會立即失敗，沒有離線佇列。
 - **自備 AI 代理和模型。**FinTether 不帶聊天介面，也不帶大模型，也不負責執行你的 AI 代理或讓它保持執行。
-- **Rust**，目前需要。Standard 版本尚未發布，所以你要從本倉庫建置閘道器和 `fintetherd`（[從原始碼建置](docs/build-from-source.zh-Hans.md)（簡體中文））。
+- **Rust** 僅在你[從原始碼建置](docs/build-from-source.zh-Hans.md)時需要。發布安裝請用下方的腳本。
 - **規劃好限制。**每台裝置上的允許清單，以及可選的 FinShield，是你收緊 AI 代理能力範圍的手段。把兩臺機器連起來，本身並不提供任何保護。
 
 ## 開始使用
 
-**Standard 版本尚未發布。**請從目前的 `main` 建置。[Releases 頁面](https://github.com/finogeeks/fintether/releases)上的二進位和安裝腳本與本頁的安裝流程不一致；不要用它們來按本頁安裝。
+**Standard [v0.2.0](https://github.com/finogeeks/fintether/releases/tag/v0.2.0)** 已發布。推薦從發布頁安裝；若你在開發 FinTether，可改為[從原始碼建置](docs/build-from-source.zh-Hans.md)。
+
+**裝置（macOS arm64 或 Linux x64）：**
 
 ```sh
-git clone https://github.com/finogeeks/fintether.git
-cd fintether
-cargo build --release --locked -p fintether-server -p fintetherd -p fintether-cli --bins
-# Programs are in target/release/: fintether-gateway, fintetherd, fintether-cli
+VER=0.2.0
+curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 
-在每一種要執行 `fintetherd` 的電腦上分別建置它（Mac 上用 Mac 建置的版本）。如果要在 Mac 上執行閘道器，請改為從本倉庫建置它的 Docker 映像：[部署閘道器 § Docker](docs/gateway-setup.zh-Hans.md#在-docker-中运行网关mac)（簡體中文）。
+**Linux 上閘道器（x64 或 arm64）：** 從同一標籤下載 `install-gateway.sh`，閱讀後執行 `sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh`。
+
+**Mac 上閘道器：** 從發布頁載入 `fintether-gateway-v0.2.0-linux-amd64.docker.tar` 或 arm64 歸檔，或從本倉庫建置映像 — [部署閘道器 § Docker](docs/gateway-setup.zh-Hans.md#在-docker-中运行网关mac)。
 
 ### 五個步驟
 
@@ -139,11 +141,11 @@ FinTether 決定 AI 代理可以在裝置上呼叫*哪些*命令。FinShield 用
 
 ## 發布狀態與平台
 
-FinTether 尚處於 1.0 之前。**Standard 版本尚未發布**；請使用目前的 `main` 並從原始碼建置。
+FinTether 尚處於 1.0 之前。**Standard v0.2.0** 已發布；生產環境請固定 `FINTETHER_VERSION=0.2.0`。
 
 ### 平台
 
-| | 目前 `main` | 尚未支援 / 已知限制 |
+| | Standard v0.2.0 | 尚未支援 / 已知限制 |
 |---|---|---|
 | **裝置**（`fintetherd install`、`connect`、`approve-signin`） | macOS 和 Linux | Windows 尚不屬於 Standard |
 | **閘道器** | Linux（x64 或 arm64）。在 Mac 上用 Docker | 沒有原生的 macOS 閘道器二進位，這是有意的設計 |

@@ -11,12 +11,12 @@ You can hand most of the setup to an AI agent working on each machine. Two steps
 
 Give each skill to the agent working **on that machine** (an SSH session on the gateway host, a local agent on your Mac, and so on).
 
-**A Standard release has not been published yet.** The skills build from current `main` with Rust. They do not use the installers or archives on the Releases page.
+**Standard v0.2.0** is published. The skills install from the v0.2.0 release scripts (or load the release gateway Docker image on a Mac). Pin `FINTETHER_VERSION=0.2.0`.
 
 ## Order of work
 
-1. **Gateway machine.** The agent builds the gateway (or its Docker image on a Mac), prepares a TLS certificate (a private or self-signed CA is fine; a public domain is optional), and starts it. **You** open `http://127.0.0.1:8790/setup` on that machine (through an SSH tunnel if it is remote) and choose the setup password. The agent checks `/.well-known/oauth-protected-resource`.
-2. **Device.** The agent builds `fintetherd` and prepares the data folder. **You** run `fintetherd install` in a real terminal on the device, type the gateway address and the code from your agent's sign-in page, and choose workspace access, named commands, or both. Then the agent (or you) keeps `fintetherd connect` running, for example as a service.
+1. **Gateway machine.** The agent installs the gateway from the v0.2.0 release (or loads the release Docker image on a Mac), prepares a TLS certificate (a private or self-signed CA is fine; a public domain is optional), and starts it. **You** open `http://127.0.0.1:8790/setup` on that machine (through an SSH tunnel if it is remote) and choose the setup password. The agent checks `/.well-known/oauth-protected-resource`.
+2. **Device.** The agent installs `fintetherd` from the v0.2.0 release and prepares the data folder. **You** run `fintetherd install` in a real terminal on the device, type the gateway address and the code from your agent's sign-in page, and choose workspace access, named commands, or both. Then the agent (or you) keeps `fintetherd connect` running, for example as a service.
 3. **Your agent.** Point it at `https://<gateway>/mcp` ([Connect an agent](connect-an-agent.md)). Its sign-in page shows the code you type in step 2.
 
 Tell the agent working on the device the gateway origin (for example `https://gw.example.com:8788`) and, for a private CA, where `ca.pem` is.

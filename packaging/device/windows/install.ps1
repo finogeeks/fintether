@@ -2,7 +2,7 @@
 # From an extracted release folder:
 #   pwsh -NoProfile -File install.ps1
 # From a .zip on disk (install.ps1 must be next to uninstall.ps1, typically after unzip):
-#   pwsh -NoProfile -File install.ps1 -ArchivePath C:\path\fintetherd-v0.1.2-windows-x64.zip
+#   pwsh -NoProfile -File install.ps1 -ArchivePath C:\path\fintetherd-v0.2.0-windows-x64.zip
 param(
     [string] $ArchivePath = ""
 )

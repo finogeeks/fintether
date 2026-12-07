@@ -12,7 +12,7 @@ You are on the **device**: the Mac or Linux computer whose files and tools the h
 
 Human overview: [docs/agent-setup.md](../../docs/agent-setup.md). Detail: [docs/fintetherd.md](../../docs/fintetherd.md).
 
-A Standard release has not been published yet. Build from current `main`. Do not use the installers or archives on the Releases page.
+Standard **v0.2.0** is published. Install with the release `install.sh`; pin `FINTETHER_VERSION=0.2.0` and script tag `v0.2.0`.
 
 ## Forbidden
 
@@ -23,14 +23,14 @@ A Standard release has not been published yet. Build from current `main`. Do not
 - Editing shell rc files, LaunchAgents, or system paths without the human's consent.
 - Windows: not part of Standard. Stop and say so.
 
-## 1. Build
+## 1. Install
 
 ```sh
-git clone https://github.com/finogeeks/fintether.git && cd fintether
-cargo build --release --locked -p fintetherd --bins
+VER=0.2.0
+curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 
-If Rust is missing, ask the human before installing it ([docs/build-from-source.md](../../docs/build-from-source.md)). Put the binary on `PATH` only with consent, for example `~/.local/bin/fintetherd`.
+The installer places `fintetherd` on the user's PATH (`~/.local/bin` on Linux, Application Support on macOS).
 
 ## 2. Data folder
 

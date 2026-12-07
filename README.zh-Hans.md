@@ -63,21 +63,23 @@ FinTether 面向的是另一种情况：智能体运行在别处（云端智能�
 - **一台能运行网关、且设备能够访问的机器。**它可以和设备是同一台电脑，也可以是任何其他机器。官方网关二进制适用于 Linux（x64 或 arm64）；在 Mac 上用 Docker 运行网关。网关使用自己的 TLS 证书（私有或自签名 CA 即可）。公有域名是可选的。
 - **设备：**一台 Mac 或 Linux 电脑，智能体工作期间必须在线。如果设备休眠或 `fintetherd connect` 没在运行，这次工具调用会立即失败，没有离线队列。
 - **自备智能体和模型。**FinTether 不带聊天界面，也不带大模型，也不负责运行你的智能体或让它保持运行。
-- **Rust**，目前需要。Standard 版本尚未发布，所以你要从本仓库构建网关和 `fintetherd`（[从源码构建](docs/build-from-source.zh-Hans.md)）。
+- **Rust** 仅在你[从源码构建](docs/build-from-source.zh-Hans.md)时需要。发布安装请用下方的脚本。
 - **规划好限制。**每台设备上的允许清单，以及可选的 FinShield，是你收紧智能体能力范围的手段。把两台机器连起来，本身并不提供任何保护。
 
 ## 开始使用
 
-**Standard 版本尚未发布。**请从当前的 `main` 构建。[Releases 页面](https://github.com/finogeeks/fintether/releases)上的二进制和安装脚本与本页的安装流程不一致；不要用它们来按本页安装。
+**Standard [v0.2.0](https://github.com/finogeeks/fintether/releases/tag/v0.2.0)** 已发布。推荐从发布页安装；若你在开发 FinTether，可改为[从源码构建](docs/build-from-source.zh-Hans.md)。
+
+**设备（macOS arm64 或 Linux x64）：**
 
 ```sh
-git clone https://github.com/finogeeks/fintether.git
-cd fintether
-cargo build --release --locked -p fintether-server -p fintetherd -p fintether-cli --bins
-# Programs are in target/release/: fintether-gateway, fintetherd, fintether-cli
+VER=0.2.0
+curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 
-在每一种要运行 `fintetherd` 的电脑上分别构建它（Mac 上用 Mac 构建的版本）。如果要在 Mac 上运行网关，请改为从本仓库构建它的 Docker 镜像：[部署网关 § Docker](docs/gateway-setup.zh-Hans.md#在-docker-中运行网关mac)。
+**Linux 上网关（x64 或 arm64）：** 从同一标签下载 `install-gateway.sh`，阅读后执行 `sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh`。
+
+**Mac 上网关：** 从发布页加载 `fintether-gateway-v0.2.0-linux-amd64.docker.tar` 或 arm64 归档，或从本仓库构建镜像 — [部署网关 § Docker](docs/gateway-setup.zh-Hans.md#在-docker-中运行网关mac)。
 
 ### 五个步骤
 
@@ -139,11 +141,11 @@ FinTether 决定智能体可以在设备上调用*哪些*命令。FinShield 用�
 
 ## 发布状态与平台
 
-FinTether 尚处于 1.0 之前。**Standard 版本尚未发布**；请使用当前的 `main` 并从源码构建。
+FinTether 尚处于 1.0 之前。**Standard v0.2.0** 已发布；生产环境请固定 `FINTETHER_VERSION=0.2.0`。
 
 ### 平台
 
-| | 当前 `main` | 尚未支持 / 已知限制 |
+| | Standard v0.2.0 | 尚未支持 / 已知限制 |
 |---|---|---|
 | **设备**（`fintetherd install`、`connect`、`approve-signin`） | macOS 和 Linux | Windows 尚不属于 Standard |
 | **网关** | Linux（x64 或 arm64）。在 Mac 上用 Docker | 没有原生的 macOS 网关二进制，这是有意的设计 |

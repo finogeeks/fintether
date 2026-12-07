@@ -2,7 +2,7 @@
 
 # Build from source
 
-A Standard release has not been published yet, so building from current `main` is how you get `fintether-gateway` and `fintetherd` today. The binaries and installers on the Releases page do not follow the Standard setup.
+**Standard v0.2.0** is published; use `install.sh` and `install-gateway.sh` ([getting started](getting-started.md)) unless you are developing FinTether. This page is for building from current `main`.
 
 ## Linux (Debian/Ubuntu)
 

@@ -8,16 +8,14 @@
 
 ## 1. Get `fintetherd`
 
-A Standard release has not been published yet. Build `fintetherd` from current `main` on the computer you will run it on (or one of the same kind):
+Install from **Standard v0.2.0** (macOS arm64 or Linux x64):
 
 ```sh
-git clone https://github.com/finogeeks/fintether.git
-cd fintether
-cargo build --release --locked -p fintetherd --bins
-install -m 755 target/release/fintetherd ~/.local/bin/    # or anywhere on your PATH
+VER=0.2.0
+curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 
-Details and toolchains: [build from source](build-from-source.md). The release archives and `install.sh` on the Releases page do not follow this setup.
+The installer verifies the archive against `SHA256SUMS` from the same tag. To build from source instead: [build from source](build-from-source.md).
 
 ## 2. Pick a data folder
 

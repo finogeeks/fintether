@@ -8,16 +8,14 @@
 
 ## 1. 获取 `fintetherd`
 
-Standard 版本还没有发布。请在你要运行它的电脑（或同类电脑）上，从当前 `main` 构建 `fintetherd`：
+从 **Standard v0.2.0** 安装（macOS arm64 或 Linux x64）：
 
 ```sh
-git clone https://github.com/finogeeks/fintether.git
-cd fintether
-cargo build --release --locked -p fintetherd --bins
-install -m 755 target/release/fintetherd ~/.local/bin/    # 或 PATH 中的任意位置
+VER=0.2.0
+curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 
-细节和工具链：[从源码构建](build-from-source.zh-Hans.md)。Releases 页面上的发布压缩包和 `install.sh` 不适用于这套设置。
+安装程序会用同一标签下的 `SHA256SUMS` 校验压缩包。若要从源码构建：[从源码构建](build-from-source.zh-Hans.md)。
 
 ## 2. 选择数据目录
 

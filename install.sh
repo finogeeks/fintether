@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 # Install fintetherd from GitHub releases (finogeeks/fintether).
 # Intended usage (pin the script to a release tag; main tracks development):
-#   VER=0.1.2
+#   VER=0.2.0
 #   curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 # Convenience (tracks main, not recommended for production):
 #   curl -fsSL https://raw.githubusercontent.com/finogeeks/fintether/main/install.sh | sh

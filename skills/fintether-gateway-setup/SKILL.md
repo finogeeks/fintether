@@ -13,7 +13,7 @@ You are on the **gateway machine**. It may also be the device, or the device may
 
 Human overview: [docs/agent-setup.md](../../docs/agent-setup.md). Operator detail: [docs/gateway-setup.md](../../docs/gateway-setup.md).
 
-A Standard release has not been published yet. Build from current `main`. Do not use the installers or archives on the Releases page, and do not invent a version number.
+Standard **v0.2.0** is published. Install from the release; pin `FINTETHER_VERSION=0.2.0` and the matching script URL tag (`v0.2.0`). Do not invent a version number.
 
 ## Forbidden
 
@@ -24,18 +24,15 @@ A Standard release has not been published yet. Build from current `main`. Do not
 - Overwriting an existing `/etc/fintether/gateway.env` or TLS files from another install.
 - Putting a reverse proxy (nginx, Caddy, Traefik, Cloudflare orange cloud) in front of the gateway.
 
-## 1. Build
+## 1. Install
 
-Linux:
+Linux (x64 or arm64): download `install-gateway.sh` from tag `v0.2.0`, have the human read it, then:
 
 ```sh
-git clone https://github.com/finogeeks/fintether.git && cd fintether
-cargo build --release --locked -p fintether-server -p fintether-cli --bins
+sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh
 ```
 
-If Rust is missing, ask the human before installing it ([docs/build-from-source.md](../../docs/build-from-source.md)).
-
-macOS: there is no native gateway binary. Build the Docker image instead (step 4b).
+macOS: there is no native gateway binary. Load `fintether-gateway-v0.2.0-linux-amd64.docker.tar` from the release (or arm64 on Apple silicon hosts), then step 4b.
 
 ## 2. TLS (human-in-the-loop)
 
@@ -55,7 +52,7 @@ Use a private, absolute data folder: `/var/lib/fintether/gateway-data` for a ser
 Foreground first:
 
 ```sh
-target/release/fintether-gateway \
+fintether-gateway \
   --owner-origin "$ORIGIN" --http-bind 0.0.0.0:8788 --owner-setup-bind 127.0.0.1:8790 \
   --data-dir "$DATA" --tls-cert "$TLS/fullchain.pem" --tls-key "$TLS/privkey.pem"
 ```
