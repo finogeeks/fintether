@@ -48,7 +48,7 @@ The agent sends you to the gateway's `/oauth/authorize` page with PKCE (`S256`),
 
 > Agent **My agent** (`agent_…`) wants to sign in. On the computer you want it to use, run `fintetherd install` and enter this code: **`XXXX-XXXX-XXXX-XXXX`**
 
-The code works once and expires in 10 minutes. Leave the page open; it continues by itself. Run `fintetherd install` or `approve-signin` on a device within about one minute while the page stays open.
+The code works once and **expires in 10 minutes**. Leave the page open; it continues by itself. While the page stays open, finish **`fintetherd install`** (first device) or **`fintetherd approve-signin`** (later sign-ins) on a device **within about one minute** — that is a separate, shorter window from the 10-minute code lifetime.
 
 The page also says how the gateway knows the client. A metadata URL is labelled **unverified, self-asserted metadata** and shows its host. An `agent_…` ID is labelled **self-registered** and shows its ID and redirect URI. The client name shown on the page is not a trust signal.
 

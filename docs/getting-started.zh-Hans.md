@@ -62,7 +62,7 @@ Mac 上网关主机请从发布页加载 `fintether-gateway-v0.2.0-linux-amd64.d
 
 把智能体指向 `https://<你的网关>/mcp`（[接入智能体](connect-an-agent.zh-Hans.md)）。优先使用公网 HTTPS 客户端元数据文档（Client ID Metadata Document）的 URL 作为 `client_id`；否则用 `POST /oauth/register` 登记。然后在浏览器中打开登录页面（`/oauth/authorize`）。
 
-该页面显示智能体的名称和一个登录码，例如 `0JR2-VPCY-81P2-GZFD`。登录码只能使用一次，10 分钟后过期。页面会等待；请保持打开。它不是用来授予工具的页面。页面打开后请在约一分钟内在设备上完成 `fintetherd install`（Hermes 等 OAuth 客户端对时间更敏感）。
+该页面显示智能体的名称和一个登录码，例如 `0JR2-VPCY-81P2-GZFD`。登录码只能使用一次，**10 分钟后过期**。页面会等待；请保持打开。它不是用来授予工具的页面。在页面保持打开期间，请在**约一分钟内**完成设备上的 **`fintetherd install`**（第一台设备）或 **`fintetherd approve-signin`**（之后的登录）——这是与 10 分钟登录码有效期不同的较短窗口（Hermes 等 OAuth 客户端对时间更敏感）。
 
 ## 4. 在设备上安装 `fintetherd`
 

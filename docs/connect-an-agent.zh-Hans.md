@@ -48,7 +48,7 @@ curl -sS -X POST https://gw.example.com:8788/oauth/register \
 
 > Agent **My agent** (`agent_…`) wants to sign in. On the computer you want it to use, run `fintetherd install` and enter this code: **`XXXX-XXXX-XXXX-XXXX`**
 
-登录码只能用一次，10 分钟后过期。让页面保持打开，它会自己继续。请在页面保持打开的约一分钟内在设备上完成 `fintetherd install` 或 `approve-signin`。
+登录码只能用一次，**10 分钟后过期**。让页面保持打开，它会自己继续。在页面保持打开期间，请在**约一分钟内**完成设备上的 **`fintetherd install`**（第一台设备）或 **`fintetherd approve-signin`**（之后的登录）——这是与 10 分钟登录码有效期不同的较短窗口。
 
 页面还会说明网关如何识别这个客户端。元数据 URL 会被标为**未经验证、自我声明的元数据**，并显示其主机名；`agent_…` ID 会被标为**自行登记**，并显示其 ID 和 redirect URI。页面上显示的客户端名称不是信任依据。
 

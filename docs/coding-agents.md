@@ -8,7 +8,9 @@ Every agent here talks to the same address, `https://<your-gateway>/mcp`. It can
 
 ## What was tested
 
-Tested on 2026-12-06 against an earlier gateway build (commit `b09f7b1`), before the device allow-list (`access.toml`) and the device-approved sign-in. The gateway, one device, and the agent ran on one Linux x86_64 machine with a private test CA and certificate checks on. The model provider was an OpenAI-compatible endpoint (TeleAI `Xing4.1-Preview`). Each agent ran one headless prompt that listed devices and called one device tool, authenticated with a 1-hour static bearer token (see [Authentication](#authentication)). The client settings below are what each agent needed to reach the gateway's MCP endpoint. These runs have not been repeated against current `main`.
+Tested on 2026-12-06 against an earlier gateway build (commit `b09f7b1`), before the device allow-list (`access.toml`) and the device-approved sign-in. The gateway, one device, and the agent ran on one Linux x86_64 machine with a private test CA and certificate checks on. The model provider was an OpenAI-compatible endpoint (TeleAI `Xing4.1-Preview`). Each agent ran one headless prompt that listed devices and called one device tool, authenticated with a 1-hour **static bearer** token (see [Authentication](#authentication)). The client settings below are what each agent needed to reach the gateway's MCP endpoint for those **static-bearer** runs. These runs have not been repeated against current `main`.
+
+Separately, **v0.2.0 default-CIMD OAuth QA** on a Mac Docker gateway used **Hermes v0.21.0** (OAuth sign-in + `fintetherd install`); that path is not covered by the table below.
 
 | Agent | Version tested | Install | Result |
 |---|---|---|---|

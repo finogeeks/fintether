@@ -1,6 +1,6 @@
 ---
 name: fintether-gateway-setup
-description: Build and start the FinTether Standard gateway from current main, on Linux (binary) or a Mac (Docker image built from this repository). Pauses for the human to choose the one-time setup password and to run privileged commands.
+description: Install and start the FinTether Standard gateway from the published v0.2.0 release, on Linux (binary) or a Mac (release Docker image or image built from this repository). Pauses for the human to choose the one-time setup password and to run privileged commands.
 platforms:
   - linux-x64
   - linux-arm64

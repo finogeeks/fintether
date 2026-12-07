@@ -118,7 +118,7 @@ curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/instal
 
 | 我想… | 去這裡 |
 |---|---|
-| 更新 fintetherd 或閘道器 | [更新](docs/updating.zh-Hans.md)（簡體中文） |
+| 更新 fintetherd 或閘道器 | [更新](docs/updating.zh-Hans.md)（簡體中文）· [變更記錄](docs/changelog.md) |
 | 建置選項和工具鏈 | [從原始碼建置](docs/build-from-source.zh-Hans.md)（簡體中文） |
 
 ## 安全概覽
