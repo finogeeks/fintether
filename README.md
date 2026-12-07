@@ -12,6 +12,7 @@ You do not have to read every guide below by hand. On each machine, give your ow
 |---|---|
 | **Gateway** (Linux binary, or Docker on a Mac — can be a different computer from the device) | [`https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintether-gateway-setup/SKILL.md`](https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintether-gateway-setup/SKILL.md) |
 | **Device** (Mac or Linux — your files and tools) | [`https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintetherd-setup/SKILL.md`](https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintetherd-setup/SKILL.md) |
+| **Device access** (`access.toml` — what the remote agent may run) | [`https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintetherd-access/SKILL.md`](https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintetherd-access/SKILL.md) |
 
 Human overview of what stays on you (setup password, typing codes in `fintetherd install`): [Agent setup](docs/agent-setup.md). Manual path: [getting started](docs/getting-started.md).
 

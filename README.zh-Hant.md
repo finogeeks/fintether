@@ -12,6 +12,7 @@
 |---|---|
 | **閘道器**（Linux 二進位，或 Mac 上 Docker；可以與裝置不是同一臺電腦） | [`https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintether-gateway-setup/SKILL.md`](https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintether-gateway-setup/SKILL.md) |
 | **裝置**（Mac 或 Linux — 你的檔案與工具） | [`https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintetherd-setup/SKILL.md`](https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintetherd-setup/SKILL.md) |
+| **裝置存取**（`access.toml` — 遠端 AI 代理可執行什麼） | [`https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintetherd-access/SKILL.md`](https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintetherd-access/SKILL.md) |
 
 仍需你親自完成的部分（閘道器一次性安裝密碼、在 `fintetherd install` 裡輸入代碼）：[AI 代理安裝概述](docs/agent-setup.md)（英文）。手動安裝路徑：[入門指南](docs/getting-started.zh-Hans.md)（簡體中文）。
 
