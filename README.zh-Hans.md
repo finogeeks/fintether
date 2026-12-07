@@ -4,7 +4,7 @@
 
 **智能体运行在云端，你的文件、代码仓库和命令行工具在你自己的电脑上。FinTether 把两者连起来，而且从不在你的家庭或办公网络上开放端口。**
 
-可以把 FinTether 看作给你的 AI 智能体的一个遥控器。通过它，智能体可以调用你某一台电脑上的工具、在那里执行命令。你在安装守护进程时把允许清单写进那台电脑上的 `access.toml`，由此决定它可以运行哪些命令。列出的条目在智能体调用时运行。没有列出的任何东西都会在设备上被拒绝。你还可以在那台电脑上加上 FinShield 来限制命令的活动范围。
+可以把 FinTether 看作给你的 AI 智能体的一个遥控器。通过它，智能体几乎可以调用你某一台电脑上的任意工具、在那里执行命令。你在安装守护进程时把允许清单写进那台电脑上的 `access.toml`，由此决定它可以运行哪些命令。列出的条目在智能体调用时运行。没有列出的任何东西都会在设备上被拒绝。你还可以在那台电脑上加上 FinShield 来限制命令的活动范围。
 
 | 你可以让智能体做的事 | 会发生什么 |
 |---|---|
@@ -77,7 +77,7 @@ VER=0.2.0
 curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 
-**Linux 上网关（x64 或 arm64）：** 从同一标签下载 `install-gateway.sh`，阅读后执行 `sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh`。
+**Linux 上网关（x64 或 arm64）：** 在 [v0.2.0 发布页](https://github.com/finogeeks/fintether/releases/tag/v0.2.0) 下载 `install-gateway.sh` 与 `SHA256SUMS`，核对脚本在 `SHA256SUMS` 中的那一行，阅读脚本后执行 `sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh`（生产环境不要用 `curl` 直接管道进 `sh`）。
 
 **Mac 上网关：** 从发布页加载 `fintether-gateway-v0.2.0-linux-amd64.docker.tar` 或 arm64 归档，或从本仓库构建镜像 — [部署网关 § Docker](docs/gateway-setup.zh-Hans.md#在-docker-中运行网关mac)。
 
@@ -118,7 +118,7 @@ curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/instal
 
 | 我想… | 去这里 |
 |---|---|
-| 更新 fintetherd 或网关 | [更新](docs/updating.zh-Hans.md) |
+| 更新 fintetherd 或网关 | [更新](docs/updating.zh-Hans.md) · [变更记录](docs/changelog.md) |
 | 构建选项和工具链 | [从源码构建](docs/build-from-source.zh-Hans.md) |
 
 ## 安全概览

@@ -48,7 +48,7 @@ curl -sS -X POST https://gw.example.com:8788/oauth/register \
 
 > Agent **My agent** (`agent_…`) wants to sign in. On the computer you want it to use, run `fintetherd install` and enter this code: **`XXXX-XXXX-XXXX-XXXX`**
 
-登录码只能用一次，10 分钟后过期。让页面保持打开，它会自己继续。
+登录码只能用一次，10 分钟后过期。让页面保持打开，它会自己继续。请在页面保持打开的约一分钟内在设备上完成 `fintetherd install` 或 `approve-signin`。
 
 页面还会说明网关如何识别这个客户端。元数据 URL 会被标为**未经验证、自我声明的元数据**，并显示其主机名；`agent_…` ID 会被标为**自行登记**，并显示其 ID 和 redirect URI。页面上显示的客户端名称不是信任依据。
 
@@ -117,7 +117,7 @@ curl -sS -X POST https://gw.example.com:8788/oauth/register \
 3. 登录：CLI 中运行 `agent mcp login fintether`；桌面版在 MCP 设置中使用该服务器的登录控件。浏览器显示登录码后，在设备上批准它（见上面的[第 2 步](#第-2-步登录)）。
 4. 检查：`agent mcp list` 显示 `fintether: ready`。
 
-说明：Cursor 在本机 **8787** 端口监听回调；如果登录卡住，说明有其他程序占用了该端口。私有或测试 CA：用 `NODE_EXTRA_CA_CERTS=/path/to/ca.pem` 启动 Cursor。
+说明：Cursor 在本机 **8787** 端口监听回调；如果登录卡住，说明有其他程序占用了该端口。**私有或测试 CA：**在 OAuth 打开的**浏览器**里信任 CA（把 `ca.pem` 导入系统或浏览器信任库，否则可能出现不受信任证书警告，登录页无法加载）。登录成功后，用 `NODE_EXTRA_CA_CERTS=/path/to/ca.pem` 启动 Cursor 或 CLI，让 MCP 调用网关时也信任该 CA。
 
 ## Cursor Cloud Agents（云端智能体）
 

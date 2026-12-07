@@ -22,7 +22,7 @@ npm 上的 `@mariozechner/pi-coding-agent` 已弃用，由 `@earendil-works/pi-c
 
 ## 认证
 
-**OAuth（日常使用推荐）。**网关支持 OAuth 2.1 授权码 + PKCE、`scope=fintether.device` 和 `resource=https://<你的网关>/mcp`。每个智能体需要一次 client ID：智能体支持时优先使用公网 HTTPS 元数据 URL，否则用 `POST /oauth/register` 登记（见[接入智能体第 1 步](connect-an-agent.zh-Hans.md#第-1-步获得-client-id)）。然后在智能体的配置中填写该 client ID 和确切的回调。登录页面会显示一个一次性登录码，你在设备上批准它（见[接入智能体第 2 步](connect-an-agent.zh-Hans.md#第-2-步登录)）。本页各智能体的 OAuth 登录尚未针对设备批准的登录测试。
+**OAuth（日常使用推荐）。**网关支持 OAuth 2.1 授权码 + PKCE、`scope=fintether.device` 和 `resource=https://<你的网关>/mcp`。每个智能体需要一次 client ID：智能体支持时优先使用公网 HTTPS 元数据 URL，否则用 `POST /oauth/register` 登记（见[接入智能体第 1 步](connect-an-agent.zh-Hans.md#第-1-步获得-client-id)）；若运行框架支持，也可使用 `auth: oauth` 由框架自动 DCR。登录页面会显示一个一次性登录码，你在设备上批准它（见[接入智能体第 2 步](connect-an-agent.zh-Hans.md#第-2-步登录)）；页面保持打开时请在约一分钟内完成 `fintetherd install`。**Hermes** 在 Mac Docker 网关上使用默认 CIMD 的 OAuth + 设备安装已在 v0.2.0 QA 中跑通；本页其他智能体的 OAuth 配置仍标记为针对设备批准登录**未在此复测**。
 
 **静态 bearer（本页测试所用，仅限测试）。**不支持 OAuth 的智能体或无界面测试，可以发送 `Authorization: Bearer <access_token>`。令牌需先通过一次 OAuth 流程获得（[本地试用](standard-quickstart.md#6-finish-the-agents-sign-in-agent-terminal)（英文）的 curl 步骤列出了每个请求）。访问令牌 **1 小时**后过期，所以每次运行前重新获取。把令牌放在环境变量里（例如 `FINTETHER_MCP_TOKEN`），不要写进配置文件，也不要粘贴到聊天中。下面每段配置都在启动时从环境变量读取它。
 
@@ -127,6 +127,8 @@ SSL_CERT_FILE=/path/to/bundle.pem codex exec --skip-git-repo-check --ephemeral \
 
 ## Hermes Agent
 
+### OAuth（Standard，推荐）
+
 `~/.hermes/config.yaml`：
 
 ```yaml
@@ -141,18 +143,35 @@ providers:
 mcp_servers:
   fintether:
     url: https://<your-gateway>/mcp
+    auth: oauth
     headers:
-      Authorization: "Bearer ${FINTETHER_MCP_TOKEN}"
       MCP-Protocol-Version: "2025-06-18"    # required, see notes
     ssl_verify: /path/to/ca.pem
 ```
 
-检查：`hermes mcp test fintether` 应列出网关的工具。运行：`hermes chat --oneshot -q "<提示>"`（加 `--format stream-json` 可看到工具调用）。
+从 Hermes 登录（`hermes mcp login fintether` 或你平常的 OAuth 流程）。网关登录页显示登录码后，在设备上运行 `fintetherd install`，并在页面保持打开的约一分钟内完成。除非另有兼容性原因，**不要**添加 `cimd: false`；v0.2.0 支持 Hermes 默认的 CIMD/DCR 行为。
+
+检查：登录后 `hermes mcp test fintether` 应列出网关的工具。运行：`hermes chat --oneshot -q "<提示>"`（加 `--format stream-json` 可看到工具调用）。
+
+### 静态 bearer（仅限测试）
+
+无界面测试可继续使用 bearer 请求头，而不是 `auth: oauth`：
+
+```yaml
+mcp_servers:
+  fintether:
+    url: https://<your-gateway>/mcp
+    headers:
+      Authorization: "Bearer ${FINTETHER_MCP_TOKEN}"
+      MCP-Protocol-Version: "2025-06-18"
+    ssl_verify: /path/to/ca.pem
+```
 
 说明：
 
 - **`MCP-Protocol-Version` 请求头：**Hermes 在第一个请求上发送 `MCP-Protocol-Version: 2025-11-25`。网关只接受 `2025-06-18`、`2025-03-26` 和 `2024-11-05`，所以没有这一行时连接会以 `unsupported_protocol_version` 失败。你在配置中设置的请求头会取代 Hermes 的默认值。
-- Hermes 在连接时解析 `headers` 中的 `${VAR}`，令牌始终留在环境变量里。
+- 使用 OAuth 时 Hermes 会执行 DCR；除非你选择手工登记，否则不必自行注册 `client_id`。
+- Hermes 在连接时解析 `headers` 中的 `${VAR}`（仅静态 bearer）。
 - Hermes 可能先调用 `tool_search` / `tool_describe`，再调用 FinTether 工具，这是正常的。
 
 ## OpenCode

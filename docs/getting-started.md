@@ -38,7 +38,7 @@ VER=0.2.0
 curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 
-**Gateway and CLI** on Linux x64 or arm64: download `install-gateway.sh` from the [v0.2.0 release](https://github.com/finogeeks/fintether/releases/tag/v0.2.0), read it, then:
+**Gateway and CLI** on Linux x64 or arm64: on the [v0.2.0 release](https://github.com/finogeeks/fintether/releases/tag/v0.2.0), download `install-gateway.sh` and `SHA256SUMS`, verify the script line, read the script, then:
 
 ```sh
 sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh
@@ -62,7 +62,7 @@ On first start, open the gateway's setup page **on the gateway machine** (`http:
 
 Point your agent at `https://<your-gateway>/mcp` ([Connect an agent](connect-an-agent.md)). Prefer a public HTTPS Client ID Metadata Document URL as `client_id`; otherwise register with `POST /oauth/register`. Open the sign-in page (`/oauth/authorize`) in a browser.
 
-That page shows the agent's name and a sign-in code such as `0JR2-VPCY-81P2-GZFD`. The code works once and expires in 10 minutes. The page waits; leave it open. It is not a page for granting tools.
+That page shows the agent's name and a sign-in code such as `0JR2-VPCY-81P2-GZFD`. The code works once and expires in 10 minutes. The page waits; leave it open. It is not a page for granting tools. Finish `fintetherd install` on the device within about one minute while the page stays open (Hermes and other OAuth clients are especially timing-sensitive).
 
 ## 4. Install `fintetherd` on the device
 

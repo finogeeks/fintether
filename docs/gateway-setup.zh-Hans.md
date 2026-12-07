@@ -72,11 +72,13 @@ certbot 会保存 `/etc/letsencrypt/live/gw.example.com/fullchain.pem`（证书�
 
 ## 3. 在 Linux 上安装网关
 
-**从 v0.2.0 发布安装（推荐）：** 从 [v0.2.0 标签](https://github.com/finogeeks/fintether/releases/tag/v0.2.0) 下载 `install-gateway.sh`，阅读后执行：
+**从 v0.2.0 发布安装（推荐）：** 在 [v0.2.0 发布页](https://github.com/finogeeks/fintether/releases/tag/v0.2.0) 下载 **`install-gateway.sh`** 资源与 **`SHA256SUMS`**，核对脚本对应行，阅读脚本后执行（生产网关不要用 `curl` 管道进 `sh`）：
 
 ```sh
 sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh
 ```
+
+脚本会从同一标签下载网关压缩包，并用 `SHA256SUMS` 校验。
 
 **从构建产物安装：** 把你构建好的 `fintether-gateway`（以及可选的 `fintether-cli`）复制到服务器，然后为它准备独立的用户和私有文件夹：
 
@@ -100,7 +102,7 @@ sudo chmod 600 /etc/fintether/tls/*.pem
 |---|---|---|
 | `--owner-origin`（`FINTETHER_OWNER_ORIGIN`） | 第 1 步中网关的来源：`https://` + 主机 + `:端口`，后面不带任何内容。设备和智能体都必须使用完全相同的这个地址。设置它就会开启 Standard 模式。 | `https://gw.example.com:8788` |
 | `--http-bind`（`FINTETHER_HTTP_BIND`） | HTTPS 监听的地址和端口（名字是历史遗留）。OAuth、`/mcp` 和设备连接都用它。默认 `127.0.0.1:8788`，只有本机能访问。 | `0.0.0.0:8788` |
-| `--owner-setup-bind`（`FINTETHER_OWNER_SETUP_BIND`） | 一次性设置页面（明文 HTTP）。二进制安装时必须是环回地址。默认 `127.0.0.1:8790`。 | `127.0.0.1:8790` |
+| `--owner-setup-bind`（`FINTETHER_OWNER_SETUP_BIND`） | 一次性设置页面（明文 HTTP）。二进制安装时必须是环回地址。默认 `127.0.0.1:8790`。与 8788 不同，**宿主机 8790 端口不可改映射** — 只能打开 **`http://127.0.0.1:8790/setup`**。 | `127.0.0.1:8790` |
 | `--data-dir`（`FINTETHER_DATA_DIR`） | 网关保存数据库和签名密钥的位置。必填。请用绝对路径。 | `/var/lib/fintether/gateway-data` |
 | `--tls-cert`（`FINTETHER_TLS_CERT`） | 证书文件（完整证书链）。必填。 | `/etc/fintether/tls/fullchain.pem` |
 | `--tls-key`（`FINTETHER_TLS_KEY`） | 私钥文件。必填。 | `/etc/fintether/tls/privkey.pem` |
@@ -228,7 +230,7 @@ sudo certbot renew --dry-run
 
 ## 在 Docker 中运行网关（Mac）
 
-在 Mac 上，Docker 是运行网关的预期方式。从 [v0.2.0 发布页](https://github.com/finogeeks/fintether/releases/tag/v0.2.0) 加载 `fintether-gateway-v0.2.0-linux-amd64.docker.tar` 或 arm64 归档，或从本仓库构建镜像（[packaging/gateway](../packaging/gateway/README.md)（英文））。把证书放在一个文件夹中，命名为 `cert.pem` 和 `key.pem`（如果是 `gen-test-tls.sh` 生成的文件夹，把 `fullchain.pem` 复制为 `cert.pem`，把 `privkey.pem` 复制为 `key.pem`）。
+在 Mac 上，Docker 是运行网关的预期方式。从 [v0.2.0 发布页](https://github.com/finogeeks/fintether/releases/tag/v0.2.0) 加载 `fintether-gateway-v0.2.0-linux-amd64.docker.tar` 或 arm64 归档（对照 `SHA256SUMS`），或拉取 `ghcr.io/finogeeks/fintether-gateway:0.2.0`（发布时摘要为 `sha256:bea647ac2aeb64c9ee311d1b0f89d52540715c960cdb674ae65796297c485744`），或从本仓库构建镜像（[packaging/gateway](../packaging/gateway/README.md)（英文））。把证书放在一个文件夹中，命名为 `cert.pem` 和 `key.pem`（如果是 `gen-test-tls.sh` 生成的文件夹，把 `fullchain.pem` 复制为 `cert.pem`，把 `privkey.pem` 复制为 `key.pem`）。
 
 **设备在同一台 Mac 上。**在仓库根目录运行：
 
@@ -256,7 +258,8 @@ docker run -d --name fintether-gateway \
 然后在 Mac 上打开 **http://127.0.0.1:8790/setup** 完成一次性设置（第 5 步）。
 
 - 永远不要在所有接口上发布设置端口（`-p 8790:8790` 或 `0.0.0.0:8790`）。在完成设置之前，任何能访问它的人都可以完成设置。
-- 宿主机端口必须与 `FINTETHER_OWNER_ORIGIN` 一致。如果 8788 已被占用，发布另一个宿主机端口（例如 `38788:8788`），并把来源设为 `https://…:38788`。
+- 设置端口只发布为 **`127.0.0.1:8790:8790`**，并打开 **`http://127.0.0.1:8790/setup`**。与 HTTPS **8788** 不同，**8790** 不能在宿主机上改映射（例如 `-p 127.0.0.1:47790:8790`）；改映射后访问设置页通常会返回 HTTP **403**。若网关机器上 8790 已被占用，请先释放该端口再启动网关。
+- 宿主机 HTTPS 端口必须与 `FINTETHER_OWNER_ORIGIN` 一致。如果 **8788** 已被占用，发布另一个宿主机端口（例如 `38788:8788`），并把来源设为 `https://…:38788`。
 - 命名卷会在重启之间保留网关数据。入口脚本在启动时把它设为 `0700` 权限。
 - 仓库根目录的 `docker-compose.yml` 是开发者测试环境，不是这个网关。
 
@@ -272,7 +275,9 @@ docker run -d --name fintether-gateway \
 
 | 现象或日志 `reason=` | 原因 | 解决 |
 |---|---|---|
-| `cannot listen on … address already in use` | 默认 HTTPS 端口 **8788** 或设置端口 **8790** 已被占用 | 用 `--http-bind`（默认 `127.0.0.1:8788`）和/或 `--owner-setup-bind`（默认 `127.0.0.1:8790`）换成空闲端口，并让 `--owner-origin` 使用相同的 HTTPS 端口 |
+| `cannot listen on … address already in use`（**8788**） | HTTPS 端口已被占用 | 调整 `--http-bind`（或 Docker 发布，例如 `127.0.0.1:38788:8788`），并让 `--owner-origin` 使用相同的宿主机端口 |
+| `cannot listen on … address already in use`（**8790**） | 网关机器上设置端口已被占用 | 释放 **8790**，不要改映射 |
+| Docker 访问 `/setup` 返回 HTTP **403** | 设置端口在宿主机上被改映射（不是 8790） | 使用 `127.0.0.1:8790:8790` 和 `http://127.0.0.1:8790/setup` |
 | `FINTETHER_ADMIN_TOKEN must be set` | 没有 `--owner-origin`，于是启动了旧的开发模式 | 设置 `--owner-origin` / `FINTETHER_OWNER_ORIGIN` |
 | `owner mode requires direct TLS certificate and key` | 缺少 `--tls-cert` 或 `--tls-key` | 传入两个 PEM 文件 |
 | `owner setup must bind an explicit loopback address` | 二进制安装时 `--owner-setup-bind` 不是环回地址 | 使用 `127.0.0.1:8790`。在 Docker 中，使用镜像的入口脚本，并发布 `127.0.0.1:8790:8790` |

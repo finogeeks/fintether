@@ -18,7 +18,7 @@ Standard **v0.2.0** is published. Install from the release; pin `FINTETHER_VERSI
 ## Forbidden
 
 - Any `FINTETHER_INSECURE_*` variable, or turning off certificate checks.
-- Publishing the setup port 8790 on anything but loopback (`-p 8790:8790`, `0.0.0.0:8790`).
+- Publishing the setup port 8790 on anything but loopback (`-p 8790:8790`, `0.0.0.0:8790`) or remapping host port 8790 (for example `-p 127.0.0.1:47790:8790`). Use `127.0.0.1:8790:8790` and `http://127.0.0.1:8790/setup` only.
 - Choosing, printing, or storing the setup password for the human.
 - Silent `sudo` / `ufw` / `certbot`. Print each command and wait for the human.
 - Overwriting an existing `/etc/fintether/gateway.env` or TLS files from another install.
@@ -26,7 +26,7 @@ Standard **v0.2.0** is published. Install from the release; pin `FINTETHER_VERSI
 
 ## 1. Install
 
-Linux (x64 or arm64): download `install-gateway.sh` from tag `v0.2.0`, have the human read it, then:
+Linux (x64 or arm64): on the [v0.2.0 release](https://github.com/finogeeks/fintether/releases/tag/v0.2.0), download the `install-gateway.sh` and `SHA256SUMS` release assets, verify the script line, have the human read the script, then:
 
 ```sh
 sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh
@@ -68,7 +68,7 @@ export FINTETHER_TLS_DIR=/path/to/tls FINTETHER_OWNER_ORIGIN=https://localhost:8
 docker compose -f packaging/gateway/docker-compose.yml up -d --build
 ```
 
-Devices on other machines: use the `docker run` form in [gateway-setup § Docker](../../docs/gateway-setup.md#run-the-gateway-in-docker-mac) (`-p 8788:8788 -p 127.0.0.1:8790:8790`, origin and certificate for the Mac's LAN name or IP).
+Devices on other machines: use the `docker run` form in [gateway-setup § Docker](../../docs/gateway-setup.md#run-the-gateway-in-docker-mac) (`-p 8788:8788 -p 127.0.0.1:8790:8790` — **8790 must stay on host port 8790** — origin and certificate for the Mac's LAN name or IP).
 
 ## 5. One-time setup password (must pause)
 
