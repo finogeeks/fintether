@@ -310,7 +310,6 @@ fn validate_document(id: &str, bytes: &[u8]) -> Result<ValidatedCimd> {
         || d.client_name.len() > 256
         || d.client_name.chars().any(char::is_control)
         || d.redirect_uris.is_empty()
-        || d.redirect_uris.len() > 8
         || d.token_endpoint_auth_method.is_some_and(|m| m != "none")
         || (!d.grant_types.is_empty() && !d.grant_types.iter().any(|g| g == "authorization_code"))
         || (!d.response_types.is_empty() && !d.response_types.iter().any(|r| r == "code"))
@@ -525,6 +524,28 @@ mod tests {
             validate_document(id, &bytes).err(),
             Some(CimdError::ClientIdMismatch)
         );
+    }
+    #[test]
+    fn document_accepts_many_loopback_redirect_uris() {
+        let id = "https://client.example/metadata.json";
+        let redirects: Vec<String> = (0..10)
+            .map(|i| {
+                if i % 2 == 0 {
+                    format!("http://127.0.0.1:{}/oauth/callback", 53000 + i)
+                } else {
+                    format!("http://localhost:{}/oauth/callback", 53000 + i)
+                }
+            })
+            .collect();
+        let body = serde_json::json!({
+            "client_id": id,
+            "client_name": "Multi-port agent",
+            "redirect_uris": redirects,
+        });
+        let bytes = serde_json::to_vec(&body).unwrap();
+        let validated =
+            validate_document(id, &bytes).expect("ten loopback redirects should validate");
+        assert_eq!(validated.registration.redirect_uris.len(), 10);
     }
     #[tokio::test]
     async fn production_resolver_dns_failure_maps_to_invalid() {

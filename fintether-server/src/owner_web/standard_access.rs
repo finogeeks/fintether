@@ -645,10 +645,7 @@ impl OwnerApp {
             .get("redirect_uris")
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or_default();
-        if redirects.is_empty()
-            || redirects.len() > 4
-            || !redirects.iter().all(|u| valid_redirect(u))
-        {
+        if redirects.is_empty() || !redirects.iter().all(|u| valid_redirect(u)) {
             return Ok(json_err(StatusCode::BAD_REQUEST, "invalid_redirect_uri"));
         }
         let name = body

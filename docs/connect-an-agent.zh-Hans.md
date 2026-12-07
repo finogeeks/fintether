@@ -35,7 +35,7 @@ curl -sS -X POST https://gw.example.com:8788/oauth/register \
 # add --cacert /path/to/ca.pem for a private CA
 ```
 
-回复中有一个以 `agent_` 开头的 `client_id`。`redirect_uris`（1 到 4 个）的规则（元数据文档中的 `redirect_uris` 也适用同样的规则）：
+回复中有一个以 `agent_` 开头的 `client_id`。`redirect_uris`（至少一个；元数据文档中的 `redirect_uris` 也适用同样的规则）：
 
 - `https://…`，或回环地址 `http://127.0.0.1:<端口>/…`、`http://[::1]:<端口>/…`、`http://localhost:<端口>/…`。不接受 `myapp://` 这类自定义协议。
 - 智能体登录时发送的 `redirect_uri` 必须与你登记的某一个完全相同，**包括端口**。请登记智能体实际使用的那个回调。
@@ -162,7 +162,7 @@ Cloud Agents 运行在 Cursor 的服务器上，因此你的网关必须能从�
 | 现象 | 原因 | 解决 |
 |---|---|---|
 | 每个请求都显示 **Request refused** | 网关的一次性设置还没完成 | 在网关机器上完成设置（[部署网关 § 5](gateway-setup.zh-Hans.md#5-一次性设置密码)） |
-| 登记时返回 `invalid_redirect_uri` | 自定义协议、非回环的 `http`，或回调超过 4 个 | 使用 `https://` 或回环回调 |
+| 登记时返回 `invalid_redirect_uri` | 自定义协议或非回环的 `http` | 使用 `https://` 或回环回调 |
 | `/oauth/authorize` 返回 `400` | 发送的回调不是你登记的那个（包括端口） | 登记这个确切的回调，或修正客户端的回调设置 |
 | 元数据 URL 的页面显示 `Authorization refused` | 文档不是 443 端口的公网 HTTPS、发生了重定向、对该客户端无效，或其 `client_id` 不是它自己的 URL | 在公网主机上提供有效文档，或改用 `POST /oauth/register` 备选方式 |
 | 元数据 URL 的页面显示 `temporarily unavailable` | 网关未能及时获取该文档 | 确认网关能访问该 URL，然后重试 |

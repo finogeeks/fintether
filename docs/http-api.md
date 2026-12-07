@@ -568,7 +568,7 @@ include at least one `authorization_code` grant and `code` response type when th
 arrays are present; **`client_secret`**, **`client_secret_expires_at`**, and
 `token_endpoint_auth_method` values other than public **`none`** are refused. Client name
 is self-asserted; the host is prominent, identity is Unverified/not first-party and
-strings are escaped. Only public `none` authentication and1..8 validated redirects are
+strings are escaped. Only public `none` authentication and at least one validated redirect are
 supported. Explicit owner consent selects a singleton device and explicit tools; wildcard
 grants remain denied. HTTPS redirect exact matching and native IP-loopback variable-port
 rules are unchanged.

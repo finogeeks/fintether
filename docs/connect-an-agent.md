@@ -35,7 +35,7 @@ curl -sS -X POST https://gw.example.com:8788/oauth/register \
 # add --cacert /path/to/ca.pem for a private CA
 ```
 
-The reply contains a `client_id` that starts with `agent_`. Rules for `redirect_uris` (1 to 4 of them, and the same rules apply to a metadata document):
+The reply contains a `client_id` that starts with `agent_`. Rules for `redirect_uris` (at least one; the same rules apply to a metadata document):
 
 - `https://…`, or a loopback address `http://127.0.0.1:<port>/…`, `http://[::1]:<port>/…`, or `http://localhost:<port>/…`. Custom schemes such as `myapp://` are refused.
 - The `redirect_uri` the agent sends at sign-in must equal one you registered, **including the port**. Register the exact callback your agent uses.
@@ -162,7 +162,7 @@ Private or test CA: run Codex with `SSL_CERT_FILE` pointing to a file that conta
 | Symptom | Cause | Fix |
 |---|---|---|
 | Every request says **Request refused** | The gateway's one-time setup is not done | Do the setup on the gateway machine ([gateway-setup § 5](gateway-setup.md#5-one-time-setup-password)) |
-| `invalid_redirect_uri` at registration | Custom scheme, non-loopback `http`, or more than 4 callbacks | Use `https://` or a loopback callback |
+| `invalid_redirect_uri` at registration | Custom scheme or non-loopback `http` | Use `https://` or a loopback callback |
 | `Authorization refused` page for a metadata URL | The document is not public HTTPS on port 443, redirects, is not valid for this client, or its `client_id` is not its own URL | Serve a valid document from a public host, or use the `POST /oauth/register` fallback |
 | `temporarily unavailable` page for a metadata URL | The gateway could not fetch the document in time | Check that the URL is reachable from the gateway, then try again |
 | `400` from `/oauth/authorize` | The callback sent is not one you registered (port included) | Register that exact callback, or fix the client's callback setting |
