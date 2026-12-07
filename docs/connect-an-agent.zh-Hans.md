@@ -54,14 +54,17 @@ curl -sS -X POST https://gw.example.com:8788/oauth/register \
 
 | 智能体的情况 | 在设备上 |
 |---|---|
-| 还没有设备 | 运行 `fintetherd install`，输入登录码，选择智能体可以运行的内容，然后确认。这样既绑定了设备，也批准了这次登录（[快速开始](getting-started.zh-Hans.md)） |
-| 已有一台或多台设备 | 在已经绑定该智能体的电脑上运行 `fintetherd approve-signin`，输入登录码，然后确认。新会话可以访问该智能体的所有设备，各自受本机 `access.toml` 约束 |
+| 还没有设备 | 运行 `fintetherd install`，输入 **登录码**，选择智能体可以运行的内容，然后确认。这样既绑定了设备，也批准了这次登录（[快速开始](getting-started.zh-Hans.md)） |
+| 已有一台或多台设备，且这是 **同一智能体的一次新 OAuth 登录** | 在已经绑定该智能体的电脑上运行 `fintetherd approve-signin`，输入 **登录码**，然后确认。新会话可以访问该智能体的所有设备，各自受本机 `access.toml` 约束 |
+| 要为同一智能体 **再加一台电脑** | 不要重新登录。用 `POST /v1/device-binding-codes` 和该智能体的访问令牌签发 **绑定码**，在新电脑上运行 `fintetherd install` 并输入该码。不是 MCP 工具——见[添加另一台电脑](pairing-and-approvals.zh-Hans.md#添加另一台电脑) |
 
 确认后，页面带着 `code` 重定向到智能体的回调，智能体用 PKCE verifier 在 `/oauth/token` 兑换。拒绝，或 10 分钟过后，回调会带上 `error=access_denied`。
 
 访问令牌有效期 1 小时。刷新令牌每次使用都会轮换。如果智能体丢了刷新令牌，它重新登录，你用 `approve-signin` 批准。
 
 ## 智能体可以调用什么
+
+网关 MCP 服务器 **只** 暴露下列工具。没有用于签发绑定码或管理设备的 MCP 工具；添加电脑请用访问令牌调用 `POST /v1/device-binding-codes`（[逐步说明](pairing-and-approvals.zh-Hans.md#添加另一台电脑)）。
 
 `tools/list` 公布两个工具：
 
@@ -167,7 +170,7 @@ Cloud Agents 运行在 Cursor 的服务器上，因此你的网关必须能从�
 | 元数据 URL 的页面显示 `Authorization refused` | 文档不是 443 端口的公网 HTTPS、发生了重定向、对该客户端无效，或其 `client_id` 不是它自己的 URL | 在公网主机上提供有效文档，或改用 `POST /oauth/register` 备选方式 |
 | 元数据 URL 的页面显示 `temporarily unavailable` | 网关未能及时获取该文档 | 确认网关能访问该 URL，然后重试 |
 | 登录页面一直不继续 | 还没有人在设备上批准 | 把登录码输入 `fintetherd install` 或 `fintetherd approve-signin` |
-| `install` 提示智能体已经在用另一台设备 | 智能体已经有设备 | 在那台设备上运行 `fintetherd approve-signin`，或向智能体要一个绑定码来添加这台 |
+| `install` 提示智能体已经在用另一台设备 | 你在第二台电脑上输入了登录码 | 用 `POST /v1/device-binding-codes` 和智能体的访问令牌签发绑定码（[添加另一台电脑](pairing-and-approvals.zh-Hans.md#添加另一台电脑)），或仅在已绑定电脑上为新的 OAuth 会话使用 `approve-signin` |
 | 回调带有 `error=access_denied` | 你拒绝了，或登录码过期 | 重新发起登录 |
 | `/oauth/authorize` 返回 `429` | 同一个智能体打开的登录页面超过 32 个 | 关掉旧页面，等它们过期 |
 | `unbound` | 那台设备没有绑定到这个智能体 | 用绑定码绑定它 |

@@ -54,14 +54,17 @@ The page also says how the gateway knows the client. A metadata URL is labelled 
 
 | The agent has… | On the device |
 |---|---|
-| No device yet | Run `fintetherd install`, type the code, choose what the agent may run, and say yes. That binds the device and approves the sign-in ([Getting started § 4](getting-started.md#4-install-fintetherd-on-the-device)) |
-| One or more devices | Run `fintetherd approve-signin` on a computer already bound to that agent, type the code, and say yes. The new session reaches all of that agent's devices, each within its own `access.toml` |
+| No device yet | Run `fintetherd install`, type the **sign-in code**, choose what the agent may run, and say yes. That binds the device and approves the sign-in ([Getting started § 4](getting-started.md#4-install-fintetherd-on-the-device)) |
+| One or more devices, and this is a **new OAuth sign-in** (same agent, new session) | Run `fintetherd approve-signin` on a computer already bound to that agent, type the **sign-in code**, and say yes. The new session reaches all of that agent's devices, each within its own `access.toml` |
+| You want **another computer** for the same agent | Do not sign in again. Mint a **binding code** with `POST /v1/device-binding-codes` and this agent's access token, then run `fintetherd install` on the new computer with that code. Not an MCP tool — see [Add another computer](pairing-and-approvals.md#add-another-computer) |
 
 After a yes, the page redirects to the agent's callback with `code`, and the agent redeems it at `/oauth/token` with its PKCE verifier. After a no, or after 10 minutes, the callback carries `error=access_denied`.
 
 Access tokens last 1 hour. Refresh tokens rotate when used. If the agent loses its refresh token, it signs in again and you approve it with `approve-signin`.
 
 ## What the agent can call
+
+The gateway MCP server exposes **only** these tools. There is no MCP tool to mint binding codes or manage devices; adding another computer uses `POST /v1/device-binding-codes` over HTTP with the access token ([walkthrough](pairing-and-approvals.md#add-another-computer)).
 
 `tools/list` advertises two tools:
 
@@ -167,7 +170,7 @@ Private or test CA: run Codex with `SSL_CERT_FILE` pointing to a file that conta
 | `temporarily unavailable` page for a metadata URL | The gateway could not fetch the document in time | Check that the URL is reachable from the gateway, then try again |
 | `400` from `/oauth/authorize` | The callback sent is not one you registered (port included) | Register that exact callback, or fix the client's callback setting |
 | The sign-in page never continues | Nobody approved it on a device yet | Type the code into `fintetherd install` or `fintetherd approve-signin` |
-| `install` says the agent already uses another device | The agent already has a device | Run `fintetherd approve-signin` on that device, or ask the agent for a binding code to add this one |
+| `install` says the agent already uses another device | You typed a sign-in code on a second computer | Mint a binding code with `POST /v1/device-binding-codes` and the agent's token ([Add another computer](pairing-and-approvals.md#add-another-computer)), or use `approve-signin` only if you meant to approve a new OAuth session on a computer already bound |
 | `error=access_denied` at the callback | Answered no, or the code expired | Start the sign-in again |
 | `429` from `/oauth/authorize` | More than 32 open sign-in pages for one agent | Close old ones and wait for them to expire |
 | `unbound` | That device is not bound to this agent | Bind it with a binding code |

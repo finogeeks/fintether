@@ -51,7 +51,7 @@ Before install, ask the human which of these they want, and which folders or com
 
 ## 4. Install (must pause: the human runs it)
 
-The human needs the code: the **sign-in code** shown on their agent's sign-in page (agent's first device), or a **binding code** the agent minted (a later device). For OAuth clients such as Hermes, they should finish install within about one minute while the sign-in page stays open. Tell the human to run, in a real terminal (SSH is fine):
+The human needs the code: the **sign-in code** shown on their agent's sign-in page (agent's first device only), or a **binding code** for a later device. Binding codes are minted with `POST /v1/device-binding-codes` and the agent's access token (HTTP); there is no MCP tool for minting — do not ask the agent in chat to generate one ([docs/pairing-and-approvals.md](../../docs/pairing-and-approvals.md#add-another-computer)). For OAuth clients such as Hermes on the **first** device, they should finish install within about one minute while the sign-in page stays open. Tell the human to run, in a real terminal (SSH is fine):
 
 ```sh
 fintetherd install --data-dir "$FINTETHER_DATA_DIR"
@@ -60,7 +60,7 @@ fintetherd install --data-dir "$FINTETHER_DATA_DIR"
 
 It asks for the gateway address, the code (hidden), the access choice and its details, the workspace warning (if any), and `Bind this device to that agent? [y/N]`. The human says yes only for their own agent and a sign-in they started. Resume after it prints `Bound. Allow-list written.` and `access.toml` exists.
 
-If install says the agent already uses another device, the human needs a binding code from the agent, or should run `fintetherd approve-signin` on the bound device instead.
+If install says the agent already uses another device, the human used a sign-in code on a second computer. They need a binding code minted with `POST /v1/device-binding-codes` (not MCP chat), or — only for a new OAuth session, not adding a device — `fintetherd approve-signin` on a computer already bound to that agent.
 
 ## 5. Connect
 
@@ -79,7 +79,8 @@ Keep it running. For a background service, print the systemd user unit or launch
 ## Later
 
 - Change what the agent may run: edit `$FINTETHER_DATA_DIR/access.toml` (with the human). The next call reads it again.
-- Approve a new sign-in for the same agent: the human runs `fintetherd approve-signin --data-dir "$FINTETHER_DATA_DIR"` and types the code from the agent's sign-in page.
+- Add another computer for the same agent: mint a binding code with HTTP `POST /v1/device-binding-codes` and the agent's access token; the human runs `fintetherd install` on the new machine with that code. Do not start a new agent sign-in for this ([pairing-and-approvals](../../docs/pairing-and-approvals.md#add-another-computer)).
+- Approve a new OAuth sign-in for the same agent (not a new device): the human runs `fintetherd approve-signin --data-dir "$FINTETHER_DATA_DIR"` on this bound computer and types the sign-in code from the agent's sign-in page.
 
 ## Rollback
 

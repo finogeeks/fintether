@@ -12,25 +12,43 @@ Access in FinTether is decided on the device. The gateway checks who the agent i
 
 ## Bind the first device
 
-The agent opens its sign-in page, which shows a sign-in code. On the device, run `fintetherd install`, type the gateway address and the code, choose workspace access, named commands, or both, and confirm the agent shown on the terminal. That binds the device, writes `access.toml`, and approves the agent's sign-in. Steps: [Getting started § 4](getting-started.md#4-install-fintetherd-on-the-device).
+Start the agent's sign-in so the gateway can show a one-time sign-in code (`XXXX-XXXX-XXXX-XXXX`). On the Mac or Linux computer, run `fintetherd install`, enter the gateway address and that sign-in code, choose workspace folders, named commands, or both, and confirm the agent shown on the terminal. Finishing install is what completes the sign-in. Steps: [Getting started § 4](getting-started.md#4-install-fintetherd-on-the-device).
+
+Leave the sign-in page open while you install. The code expires in **10 minutes**. While the page stays open, finish **`fintetherd install` within about one minute** — a separate, shorter window (Hermes and other OAuth clients are especially timing-sensitive).
 
 ## Add another computer
 
-The signed-in agent mints a binding code:
+After the agent already has at least one device, **do not start a new agent sign-in** and **do not type a sign-in code on the new computer**. A sign-in code is refused there once the agent has a device. Adding a computer uses a **binding code** instead.
 
-```http
-POST /v1/device-binding-codes
-Authorization: Bearer <access_token>
-Content-Type: application/json
+Minting a binding code is **not** an MCP tool. The gateway's MCP surface exposes only `list_devices` and `call_device_tool`. Do not ask the agent in chat to mint a code.
 
-{}
+From any request authenticated with that agent's access token (from the earlier sign-in), mint the code:
+
+```sh
+curl -sS --cacert /path/to/ca.pem -X POST "https://<gateway>/v1/device-binding-codes" \
+  -H "Authorization: Bearer <access_token>" -H 'Content-Type: application/json' -d '{}'
 ```
 
-The code (`XXXX-XXXX-XXXX-XXXX`) works once and lasts 10 minutes. Type it into `fintetherd install` on the new computer. Once an agent has a device, a sign-in code is refused on a new computer; use a binding code.
+(Add `--cacert` only for a private or test CA.) The JSON reply includes `binding_code` in the form `XXXX-XXXX-XXXX-XXXX`. It works once and lasts **10 minutes**.
+
+**Where the token comes from:** if you followed the [local trial](standard-quickstart.md), use `$TOKEN` from the OAuth exchange in that guide. If the agent signed in through an MCP client, that client holds the access token; minting is still this same HTTP call with `Authorization: Bearer`, not a prompt in MCP chat.
+
+**On the new computer:**
+
+1. Install `fintetherd` if needed ([install script](getting-started.md#1-install)).
+2. Run `fintetherd install` (optionally `--data-dir` and `--name`).
+3. Enter the **gateway address** and the **binding code** (not a sign-in code).
+4. Choose workspace access, named commands, or both — this device gets its own `access.toml`.
+5. Confirm the agent when prompted.
+6. Keep `fintetherd connect` running on that computer.
+
+Each bound device keeps its own allow-list. The same agent can call any of them with `list_devices` and `call_device_tool`.
 
 ## Approve a new sign-in
 
-When the agent signs in again (a new session, or after it lost its refresh token), its sign-in page shows a new code. On any computer already bound to that agent:
+**Not for adding a device.** `fintetherd approve-signin` is only when the **same agent** needs a **new sign-in** (a new OAuth session, or after it lost its refresh token). Run it on a computer **already bound** to that agent — not on a fresh computer you are adding.
+
+When that happens, the agent's sign-in page shows a new sign-in code. On any computer already bound to that agent:
 
 ```sh
 fintetherd approve-signin --data-dir ~/.fintether

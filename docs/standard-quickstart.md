@@ -142,14 +142,16 @@ mcp "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\
 
 ## 9. Add a second device, or sign in again
 
-Mint a binding code for another computer (or another empty `--data-dir` on this one):
+**Second device:** do not start a new `/oauth/authorize` flow or type a sign-in code on the other computer. With the agent's existing `$TOKEN`, mint a binding code (HTTP only — not MCP):
 
 ```sh
 curl -sS --cacert "$CA" -X POST "$O/v1/device-binding-codes" \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{}'
 ```
 
-Type that `binding_code` into `fintetherd install` on the other device. To approve a new sign-in for the same agent, open a new authorize URL (repeat the PKCE lines in step 4 with a new `state`) and type its code into `fintetherd approve-signin --data-dir "$FT/device"` on this device.
+On the other Mac or Linux computer, run `fintetherd install`, enter `$O` and the `binding_code` from the reply, choose access for that device, confirm the agent, then keep `fintetherd connect` running. Full walkthrough: [Add another computer](pairing-and-approvals.md#add-another-computer).
+
+**New OAuth session (same agent, not a new device):** open a new authorize URL (repeat the PKCE lines in step 4 with a new `state`) and type its **sign-in code** into `fintetherd approve-signin --data-dir "$FT/device"` on a computer already bound to this agent — not on the machine you are adding.
 
 ## Clean up
 

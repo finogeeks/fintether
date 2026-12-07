@@ -86,7 +86,7 @@ curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/instal
 1. **网关。**以 HTTPS 启动 `fintether-gateway`。然后打开它的本地设置页面一次，选择一个设置密码。这个密码只用来让网关进程开始提供服务。它不是你授予设备、智能体或命令的地方，之后你也不需要用它登录。→ [快速开始](docs/getting-started.zh-Hans.md) · [部署网关](docs/gateway-setup.zh-Hans.md)
 2. **智能体登录。**把你的智能体指向 `https://<gateway>/mcp`。智能体会自行注册（OAuth 2.1 + PKCE），并打开网关的登录页面。该页面显示一个一次性登录码，10 分钟内有效。它不是授予工具的页面。仅凭 `client_id` 拿不到令牌。→ [接入智能体](docs/connect-an-agent.zh-Hans.md)
 3. **设备访问控制。**在 Mac 或 Linux 电脑上运行 `fintetherd install`。输入网关地址和登录码，然后选择工作区、命名命令或两者都要。这会写入 `access.toml`；每个 `[[allow]]` 条目就是智能体可以调用的一个工具。列出的条目在被调用时运行，包括你不在的时候。其他任何东西都会在设备上被拒绝。如果你选择了工作区，install 会提醒你一次：`in` 是起始目录，不是隔离墙。然后让 `fintetherd connect` 持续运行。→ [Standard 路径 § 设备](docs/standard-path.zh-Hans.md#3-设备)
-4. **更多电脑，以及之后的登录。**要加入另一台电脑时，已登录的智能体签发一个绑定码（`POST /v1/device-binding-codes`），你在那台电脑的 `fintetherd install` 中输入它。智能体再次登录时，在一台已绑定到该智能体的电脑上用 `fintetherd approve-signin` 批准。批准后的登录可以访问该智能体的所有设备，每台设备仍受它自己的 `access.toml` 限制。→ [设备与登录](docs/pairing-and-approvals.zh-Hans.md)
+4. **更多电脑，以及之后的登录。**第二台及以后的电脑：**不要**再发起登录，也不要在那台机器上使用登录码。用智能体的访问令牌调用 `POST /v1/device-binding-codes` 签发绑定码（HTTP 请求——不是 MCP 聊天；MCP 服务器只提供 `list_devices` 和 `call_device_tool`），然后在那台电脑的 `fintetherd install` 中输入绑定码。当 **同一** 智能体需要 **新的 OAuth 会话**（不是新设备）时，在一台已绑定该智能体的电脑上用 `fintetherd approve-signin` 批准。批准后的登录可以访问该智能体的所有设备，每台设备仍受它自己的 `access.toml` 限制。→ [设备与登录](docs/pairing-and-approvals.zh-Hans.md)
 5. **开始工作。**让智能体使用一台、几台或每一台设备。它先调用 `list_devices`（列出登记到它名下的每一台设备，包括离线的），再一次对一台设备调用 `call_device_tool`。命令运行期间输出会流式返回；退出码或超时在最后给出。→ [第一个任务](docs/first-task.md)（英文）
 
 ### 安装
