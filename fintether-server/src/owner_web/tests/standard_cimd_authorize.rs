@@ -411,3 +411,55 @@ async fn standard_mcp_authorize_with_stale_owner_cookie_still_shows_device_signi
     );
     f.close().await;
 }
+
+#[tokio::test]
+async fn owner_registered_cimd_mcp_authorize_uses_leftover_consent_not_standard() {
+    use crate::pairing_store::ClientRegistration;
+    let owner_client = "https://owner-reg.example/app.json";
+    let (_dir, app, _) = make();
+    provision(&app).await;
+    let owner = app.state.lock().owner.clone().unwrap();
+    app.pairing_store
+        .lock()
+        .register_oauth_client(
+            &owner,
+            ClientRegistration {
+                client_id: owner_client.into(),
+                client_name: "Owner app".into(),
+                redirect_uris: vec![REDIRECT.into()],
+            },
+        )
+        .unwrap();
+    let (auth, _) = login(&app).await;
+    let registered_page = authorize_query(&app, owner_client, "owner-reg", Some(&auth)).await;
+    assert_eq!(registered_page.status(), 200, "{}", registered_page.body());
+    assert!(
+        registered_page.body().contains("Authorize this client?"),
+        "owner-registered client must use leftover consent"
+    );
+    assert!(
+        !registered_page.body().contains("Approve this agent on a device"),
+        "must not use Standard device sign-in"
+    );
+
+    let unregistered_id = "https://unreg.example/metadata.json";
+    let f = Fixture::new(unregistered_id, "unreg.example").await;
+    f.set_body(cimd_doc(unregistered_id, REDIRECT, "unreg"));
+    let (_dir2, mut app2, _) = make();
+    provision(&app2).await;
+    Arc::get_mut(&mut app2).unwrap().cimd = Arc::new(f.resolver());
+    let (auth2, _) = login(&app2).await;
+    let standard_page = authorize_query(&app2, unregistered_id, "unreg-cookie", Some(&auth2)).await;
+    assert_eq!(standard_page.status(), 200, "{}", standard_page.body());
+    assert!(
+        standard_page
+            .body()
+            .contains("Unverified, self-asserted metadata"),
+        "unregistered CIMD with owner cookie stays on Standard path"
+    );
+    assert!(
+        !standard_page.body().contains("Authorize this client?"),
+        "must not fall through to leftover consent"
+    );
+    f.close().await;
+}
