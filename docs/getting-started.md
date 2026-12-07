@@ -2,7 +2,7 @@
 
 # Getting started
 
-This page walks through the whole setup once, in order. Each step links to a detailed guide. New words are explained in [Concepts and glossary](concepts.md). The field-by-field reference is [Standard path](standard-path.md).
+This page walks through the whole setup once, in order. Each step links to a detailed guide. Prefer to skip the manuals? Pass [`https://github.com/finogeeks/fintether`](https://github.com/finogeeks/fintether) to your AI agent on each machine and load the skills from [Agent setup](agent-setup.md). New words are explained in [Concepts and glossary](concepts.md). The field-by-field reference is [Standard path](standard-path.md).
 
 **Standard release [v0.2.0](https://github.com/finogeeks/fintether/releases/tag/v0.2.0)** is published. Use the install commands below (or [build from source](build-from-source.md) if you are developing FinTether). Pin the script URL to the release tag; the `main` install URL is for convenience only.
 

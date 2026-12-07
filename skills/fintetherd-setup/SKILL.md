@@ -1,6 +1,6 @@
 ---
 name: fintetherd-setup
-description: Build fintetherd from current main on macOS or Linux, have the human run the interactive `fintetherd install` (gateway address, code, workspace and/or named commands), then keep `fintetherd connect` running.
+description: Install fintetherd from the published v0.2.0 release on macOS or Linux, have the human run the interactive `fintetherd install` (gateway address, sign-in or binding code, workspace and/or named commands), then keep `fintetherd connect` running.
 platforms:
   - macos
   - linux
@@ -51,7 +51,11 @@ Before install, ask the human which of these they want, and which folders or com
 
 ## 4. Install (must pause: the human runs it)
 
-The human needs the code: the **sign-in code** shown on their agent's sign-in page (agent's first device only), or a **binding code** for a later device. Binding codes are minted with `POST /v1/device-binding-codes` and the agent's access token (HTTP); there is no MCP tool for minting — do not ask the agent in chat to generate one ([docs/pairing-and-approvals.md](../../docs/pairing-and-approvals.md#add-another-computer)). For OAuth clients such as Hermes on the **first** device, they should finish install within about one minute while the sign-in page stays open. Tell the human to run, in a real terminal (SSH is fine):
+**First device:** the human starts agent sign-in at `https://<gateway>/mcp` first so the sign-in page shows a one-time **sign-in code** (10-minute lifetime). They leave that page open. Finishing `fintetherd install` with that code completes the sign-in and is when the agent receives its access token. While the page stays open, they should finish install within about one minute — a separate, shorter window.
+
+**Second or later device:** do **not** start a new sign-in or use a sign-in code on the new machine. Mint a **binding code** with `POST /v1/device-binding-codes` and `Authorization: Bearer <access_token>` (HTTP / `curl` — not MCP chat; the MCP server only offers `list_devices` and `call_device_tool`). Token source: `$TOKEN` from a local OAuth trial, or the access token held by the MCP client after sign-in — same HTTP call either way ([docs/pairing-and-approvals.md](../../docs/pairing-and-approvals.md#add-another-computer)).
+
+Tell the human to run, in a real terminal (SSH is fine):
 
 ```sh
 fintetherd install --data-dir "$FINTETHER_DATA_DIR"
