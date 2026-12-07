@@ -4,7 +4,7 @@
 
 **AI 代理執行在雲端，你的檔案、程式碼倉庫和命令列工具在你自己的電腦上。FinTether 把兩者連起來，而且從不在你的家庭或辦公網路上開放連接埠。**
 
-可以把 FinTether 看作給你的 AI 代理的一個遙控器。透過它，AI 代理可以呼叫你某一臺電腦上的工具、在那裡執行命令。你在安裝常駐程式時把允許清單寫進那臺電腦上的 `access.toml`，由此決定它可以執行哪些命令。列出的條目在 AI 代理呼叫時執行。沒有列出的任何東西都會在裝置上被拒絕。你還可以在那臺電腦上加上 FinShield 來限制命令的活動範圍。
+可以把 FinTether 看作給你的 AI 代理的一個遙控器。透過它，AI 代理幾乎可以呼叫你某一臺電腦上的任意工具、在那裡執行命令。你在安裝常駐程式時把允許清單寫進那臺電腦上的 `access.toml`，由此決定它可以執行哪些命令。列出的條目在 AI 代理呼叫時執行。沒有列出的任何東西都會在裝置上被拒絕。你還可以在那臺電腦上加上 FinShield 來限制命令的活動範圍。
 
 | 你可以讓 AI 代理做的事 | 會發生什麼 |
 |---|---|
@@ -77,7 +77,7 @@ VER=0.2.0
 curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 
-**Linux 上閘道器（x64 或 arm64）：** 從同一標籤下載 `install-gateway.sh`，閱讀後執行 `sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh`。
+**Linux 上閘道器（x64 或 arm64）：** 在 [v0.2.0 發布頁](https://github.com/finogeeks/fintether/releases/tag/v0.2.0) 下載 `install-gateway.sh` 與 `SHA256SUMS`，核對腳本在 `SHA256SUMS` 中的那一行，閱讀腳本後執行 `sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh`（生產環境不要用 `curl` 直接管線進 `sh`）。
 
 **Mac 上閘道器：** 從發布頁載入 `fintether-gateway-v0.2.0-linux-amd64.docker.tar` 或 arm64 歸檔，或從本倉庫建置映像 — [部署閘道器 § Docker](docs/gateway-setup.zh-Hans.md#在-docker-中运行网关mac)。
 
@@ -118,7 +118,7 @@ curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/instal
 
 | 我想… | 去這裡 |
 |---|---|
-| 更新 fintetherd 或閘道器 | [更新](docs/updating.zh-Hans.md)（簡體中文） |
+| 更新 fintetherd 或閘道器 | [更新](docs/updating.zh-Hans.md)（簡體中文）· [變更記錄](docs/changelog.md) |
 | 建置選項和工具鏈 | [從原始碼建置](docs/build-from-source.zh-Hans.md)（簡體中文） |
 
 ## 安全概覽

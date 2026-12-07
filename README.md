@@ -4,7 +4,7 @@
 
 **Your agent runs in the cloud. Your files, repos and command-line tools are on your computer. FinTether connects the two, and never opens a port on your home or office network.**
 
-Think of FinTether as a remote control for your AI agent. Through it, the agent can use the tools and run commands on one of your computers. You decide which commands it may run by writing `access.toml` on that computer when you install the daemon. Listed entries run when the agent calls them. Anything not listed is refused on the device. You can add FinShield on that computer to confine commands.
+Think of FinTether as a remote control for your AI agent. Through it, the agent can use virtually any tools and run commands on one of your computers. You decide which commands it may run by writing `access.toml` on that computer when you install the daemon. Listed entries run when the agent calls them. Anything not listed is refused on the device. You can add FinShield on that computer to confine commands.
 
 | What you can let the agent do | What happens |
 |---|---|
@@ -77,7 +77,7 @@ VER=0.2.0
 curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 
-**Gateway on Linux (x64 or arm64):** download `install-gateway.sh` from the same tag, read it, then `sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh`.
+**Gateway on Linux (x64 or arm64):** on the [v0.2.0 release](https://github.com/finogeeks/fintether/releases/tag/v0.2.0), download `install-gateway.sh` and `SHA256SUMS`, check the script’s line in `SHA256SUMS`, read the script, then run `sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh` (do not pipe `curl` straight into `sh` for production gateways).
 
 **Gateway on a Mac:** load `fintether-gateway-v0.2.0-linux-amd64.docker.tar` or the arm64 archive from the release, or build the image from this repository — [gateway-setup § Docker](docs/gateway-setup.md#run-the-gateway-in-docker-mac).
 
@@ -118,7 +118,7 @@ curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/instal
 
 | I want to… | Go to |
 |---|---|
-| Update fintetherd or the gateway | [Updating](docs/updating.md) |
+| Update fintetherd or the gateway | [Updating](docs/updating.md) · [Changelog](docs/changelog.md) |
 | Build options and toolchains | [Build from source](docs/build-from-source.md) |
 
 ## Security at a glance

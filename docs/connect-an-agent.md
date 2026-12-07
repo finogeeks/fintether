@@ -48,7 +48,7 @@ The agent sends you to the gateway's `/oauth/authorize` page with PKCE (`S256`),
 
 > Agent **My agent** (`agent_…`) wants to sign in. On the computer you want it to use, run `fintetherd install` and enter this code: **`XXXX-XXXX-XXXX-XXXX`**
 
-The code works once and expires in 10 minutes. Leave the page open; it continues by itself.
+The code works once and **expires in 10 minutes**. Leave the page open; it continues by itself. While the page stays open, finish **`fintetherd install`** (first device) or **`fintetherd approve-signin`** (later sign-ins) on a device **within about one minute** — that is a separate, shorter window from the 10-minute code lifetime.
 
 The page also says how the gateway knows the client. A metadata URL is labelled **unverified, self-asserted metadata** and shows its host. An `agent_…` ID is labelled **self-registered** and shows its ID and redirect URI. The client name shown on the page is not a trust signal.
 
@@ -117,7 +117,7 @@ A public HTTPS metadata URL and an `agent_…` ID both go through the same devic
 3. Sign in: in the CLI run `agent mcp login fintether`; in the desktop app, use the sign-in control for the server in MCP settings. When the browser shows the sign-in code, approve it on a device (Step 2 above).
 4. Check: `agent mcp list` shows `fintether: ready`.
 
-Notes: Cursor listens on local port **8787** for the callback; if sign-in hangs, something else is using that port. Private or test CA: start Cursor with `NODE_EXTRA_CA_CERTS=/path/to/ca.pem`.
+Notes: Cursor listens on local port **8787** for the callback; if sign-in hangs, something else is using that port. **Private or test CA:** trust the CA in the **browser** that opens for OAuth (import `ca.pem` into the system or browser trust store, or you may see an untrusted-certificate warning and the sign-in page may not load). After login, start Cursor or the CLI with `NODE_EXTRA_CA_CERTS=/path/to/ca.pem` so MCP calls to the gateway also trust the CA.
 
 ## Cursor Cloud Agents
 

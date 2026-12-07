@@ -8,7 +8,9 @@ Every agent here talks to the same address, `https://<your-gateway>/mcp`. It can
 
 ## What was tested
 
-Tested on 2026-12-06 against an earlier gateway build (commit `b09f7b1`), before the device allow-list (`access.toml`) and the device-approved sign-in. The gateway, one device, and the agent ran on one Linux x86_64 machine with a private test CA and certificate checks on. The model provider was an OpenAI-compatible endpoint (TeleAI `Xing4.1-Preview`). Each agent ran one headless prompt that listed devices and called one device tool, authenticated with a 1-hour static bearer token (see [Authentication](#authentication)). The client settings below are what each agent needed to reach the gateway's MCP endpoint. These runs have not been repeated against current `main`.
+Tested on 2026-12-06 against an earlier gateway build (commit `b09f7b1`), before the device allow-list (`access.toml`) and the device-approved sign-in. The gateway, one device, and the agent ran on one Linux x86_64 machine with a private test CA and certificate checks on. The model provider was an OpenAI-compatible endpoint (TeleAI `Xing4.1-Preview`). Each agent ran one headless prompt that listed devices and called one device tool, authenticated with a 1-hour **static bearer** token (see [Authentication](#authentication)). The client settings below are what each agent needed to reach the gateway's MCP endpoint for those **static-bearer** runs. These runs have not been repeated against current `main`.
+
+Separately, **v0.2.0 default-CIMD OAuth QA** on a Mac Docker gateway used **Hermes v0.21.0** (OAuth sign-in + `fintetherd install`); that path is not covered by the table below.
 
 | Agent | Version tested | Install | Result |
 |---|---|---|---|
@@ -22,7 +24,7 @@ Tested on 2026-12-06 against an earlier gateway build (commit `b09f7b1`), before
 
 ## Authentication
 
-**OAuth (preferred for daily use).** The gateway supports OAuth 2.1 authorization code with PKCE, `scope=fintether.device`, and `resource=https://<your-gateway>/mcp`. Give each agent a client ID once: a public HTTPS metadata URL where the agent supports it, otherwise register with `POST /oauth/register` ([Connect an agent, step 1](connect-an-agent.md#step-1-give-the-agent-a-client-id)). Set that client ID and the exact callback in the agent's config. The sign-in page shows a one-time code that you approve on a device ([Connect an agent, step 2](connect-an-agent.md#step-2-sign-in)). OAuth sign-in for the agents on this page has not been tested against the device-approved sign-in yet.
+**OAuth (preferred for daily use).** The gateway supports OAuth 2.1 authorization code with PKCE, `scope=fintether.device`, and `resource=https://<your-gateway>/mcp`. Give each agent a client ID once: a public HTTPS metadata URL where the agent supports it, otherwise register with `POST /oauth/register` ([Connect an agent, step 1](connect-an-agent.md#step-1-give-the-agent-a-client-id)). Set that client ID and the exact callback in the agent's config, or use `auth: oauth` where the harness performs DCR for you. The sign-in page shows a one-time code that you approve on a device ([Connect an agent, step 2](connect-an-agent.md#step-2-sign-in)); finish `fintetherd install` within about one minute while the page stays open. **Hermes** with default CIMD on a Mac Docker gateway was exercised end to end in QA against v0.2.0 (OAuth + device install); the other agents' OAuth blocks on this page are still **untested** here against device-approved sign-in.
 
 **Static bearer (tested here, testing only).** Agents that cannot do OAuth, or headless test runs, can send `Authorization: Bearer <access_token>`. Get a token through the OAuth flow once (the curl steps in the [Local trial](standard-quickstart.md#6-finish-the-agents-sign-in-agent-terminal) show every request). Access tokens expire after **1 hour**, so mint a new one before each run. Keep the token in an environment variable such as `FINTETHER_MCP_TOKEN`. Never write it into a config file, and never paste it into chat. Every snippet below reads it from the environment at launch.
 
@@ -127,6 +129,8 @@ Notes:
 
 ## Hermes Agent
 
+### OAuth (Standard, recommended)
+
 `~/.hermes/config.yaml`:
 
 ```yaml
@@ -141,18 +145,35 @@ providers:
 mcp_servers:
   fintether:
     url: https://<your-gateway>/mcp
+    auth: oauth
     headers:
-      Authorization: "Bearer ${FINTETHER_MCP_TOKEN}"
       MCP-Protocol-Version: "2025-06-18"    # required, see notes
     ssl_verify: /path/to/ca.pem
 ```
 
-Check: `hermes mcp test fintether` should list the gateway's tools. Run: `hermes chat --oneshot -q "<prompt>"` (add `--format stream-json` to see tool calls).
+Sign in from Hermes (`hermes mcp login fintether` or your usual OAuth flow). When the gateway sign-in page shows a code, run `fintetherd install` on the device and finish within about one minute while the page stays open. Do **not** add `cimd: false` unless you have a separate compatibility reason; v0.2.0 supports Hermes's default CIMD/DCR behavior.
+
+Check: `hermes mcp test fintether` should list the gateway's tools after login. Run: `hermes chat --oneshot -q "<prompt>"` (add `--format stream-json` to see tool calls).
+
+### Static bearer (testing only)
+
+For headless runs, you can keep a bearer header instead of `auth: oauth`:
+
+```yaml
+mcp_servers:
+  fintether:
+    url: https://<your-gateway>/mcp
+    headers:
+      Authorization: "Bearer ${FINTETHER_MCP_TOKEN}"
+      MCP-Protocol-Version: "2025-06-18"
+    ssl_verify: /path/to/ca.pem
+```
 
 Notes:
 
 - **`MCP-Protocol-Version` header:** Hermes sends `MCP-Protocol-Version: 2025-11-25` on its first request. The gateway accepts only `2025-06-18`, `2025-03-26` and `2024-11-05`, so without the header line the connection fails with `unsupported_protocol_version`. A header you set in the config takes the place of Hermes's default.
-- Hermes resolves `${VAR}` in `headers` when it connects, so the token stays in the environment.
+- With OAuth, Hermes performs DCR; you do not need to register `client_id` by hand unless you choose to.
+- Hermes resolves `${VAR}` in `headers` when it connects (static bearer only).
 - Hermes may call `tool_search` / `tool_describe` before it calls the FinTether tools. That is normal.
 
 ## OpenCode

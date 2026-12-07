@@ -96,6 +96,8 @@ services:
 
 Set `FINTETHER_OWNER_ORIGIN` to match the host port you publish (for example `https://localhost:38788`). The gateway listens on container port 8788; clients must use the origin you configure, not the default `8788` mapping.
 
+**Setup port 8790 is fixed on the host.** Always publish `127.0.0.1:8790:8790` and open `http://127.0.0.1:8790/setup`. Unlike 8788, you cannot remap the host side of 8790; remapped publishes (for example `127.0.0.1:47790:8790`) are expected to return HTTP 403 on setup. Free port 8790 on the Docker host if it is already in use.
+
 If neither `FINTETHER_OWNER_ORIGIN` nor `--owner-origin` is set, the entrypoint enforces **legacy token mode** (`FINTETHER_ADMIN_TOKEN`, `FINTETHER_MCP_TOKENS_JSON` or `FINTETHER_MCP_ACCESS_TOKEN`, plus TLS). Do not use legacy mode on a network.
 
 The Linux gateway binary remains the primary path for a long-running Standard gateway — see [docs/gateway-setup.md](../../docs/gateway-setup.md). Docker is the intended way to run the gateway on a Mac (there is no native macOS gateway binary); it also works on Linux Docker hosts. To reach a Docker gateway from devices on other machines, publish 8788 on the host's network address and keep 8790 on loopback ([docs/gateway-setup.md § Docker](../../docs/gateway-setup.md#run-the-gateway-in-docker-mac)).

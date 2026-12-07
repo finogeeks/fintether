@@ -51,7 +51,7 @@ Before install, ask the human which of these they want, and which folders or com
 
 ## 4. Install (must pause: the human runs it)
 
-The human needs the code: the **sign-in code** shown on their agent's sign-in page (agent's first device), or a **binding code** the agent minted (a later device). Tell the human to run, in a real terminal (SSH is fine):
+The human needs the code: the **sign-in code** shown on their agent's sign-in page (agent's first device), or a **binding code** the agent minted (a later device). For OAuth clients such as Hermes, they should finish install within about one minute while the sign-in page stays open. Tell the human to run, in a real terminal (SSH is fine):
 
 ```sh
 fintetherd install --data-dir "$FINTETHER_DATA_DIR"

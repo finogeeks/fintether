@@ -72,11 +72,13 @@ You need the full chain (your certificate, then the intermediates) in one PEM fi
 
 ## 3. Install the gateway on Linux
 
-**From release v0.2.0 (recommended):** download `install-gateway.sh` from the [v0.2.0 tag](https://github.com/finogeeks/fintether/releases/tag/v0.2.0), read it, then:
+**From release v0.2.0 (recommended):** on the [v0.2.0 release](https://github.com/finogeeks/fintether/releases/tag/v0.2.0), download the **`install-gateway.sh`** asset and **`SHA256SUMS`**, verify the matching line for the script, read the script, then run it (do not pipe `curl` into `sh` on production gateways):
 
 ```sh
 sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh
 ```
+
+The script downloads the gateway tarball from the same tag and checks it against `SHA256SUMS`.
 
 **From a build:** copy the `fintether-gateway` you built (and `fintether-cli`, optional) to the server, then give it its own user and private folders:
 
@@ -100,7 +102,7 @@ Build on the same kind of machine you run on, or build inside a Linux container 
 |---|---|---|
 | `--owner-origin` (`FINTETHER_OWNER_ORIGIN`) | The gateway's origin from step 1: `https://` + host + `:port`, nothing after it. Devices and agents must use exactly this. Setting it turns on Standard mode. | `https://gw.example.com:8788` |
 | `--http-bind` (`FINTETHER_HTTP_BIND`) | Address and port of the HTTPS listener (the name is historical). OAuth, `/mcp` and device connections all use it. Default `127.0.0.1:8788`, reachable only from this machine. | `0.0.0.0:8788` |
-| `--owner-setup-bind` (`FINTETHER_OWNER_SETUP_BIND`) | The one-time setup page (plain HTTP). Must be loopback on a binary install. Default `127.0.0.1:8790`. | `127.0.0.1:8790` |
+| `--owner-setup-bind` (`FINTETHER_OWNER_SETUP_BIND`) | The one-time setup page (plain HTTP). Must be loopback on a binary install. Default `127.0.0.1:8790`. Unlike port 8788, **host port 8790 is not remappable** — open **`http://127.0.0.1:8790/setup`** only. | `127.0.0.1:8790` |
 | `--data-dir` (`FINTETHER_DATA_DIR`) | Where the gateway keeps its database and signing key. Required. Use an absolute path. | `/var/lib/fintether/gateway-data` |
 | `--tls-cert` (`FINTETHER_TLS_CERT`) | Your certificate file (full chain). Required. | `/etc/fintether/tls/fullchain.pem` |
 | `--tls-key` (`FINTETHER_TLS_KEY`) | Your private key file. Required. | `/etc/fintether/tls/privkey.pem` |
@@ -228,7 +230,7 @@ Back up the gateway data folder (`/var/lib/fintether/gateway-data`, including `g
 
 ## Run the gateway in Docker (Mac)
 
-On a Mac, Docker is the intended way to run the gateway. Load `fintether-gateway-v0.2.0-linux-amd64.docker.tar` or the arm64 archive from the [v0.2.0 release](https://github.com/finogeeks/fintether/releases/tag/v0.2.0), or build the image from this repository ([packaging/gateway](../packaging/gateway/README.md)). Put your certificate in a folder as `cert.pem` and `key.pem` (for a `gen-test-tls.sh` folder, copy `fullchain.pem` to `cert.pem` and `privkey.pem` to `key.pem`).
+On a Mac, Docker is the intended way to run the gateway. From the [v0.2.0 release](https://github.com/finogeeks/fintether/releases/tag/v0.2.0), load `fintether-gateway-v0.2.0-linux-amd64.docker.tar` or the arm64 archive (check `SHA256SUMS`), or pull `ghcr.io/finogeeks/fintether-gateway:0.2.0` (digest `sha256:bea647ac2aeb64c9ee311d1b0f89d52540715c960cdb674ae65796297c485744` at publish time), or build the image from this repository ([packaging/gateway](../packaging/gateway/README.md)). Put your certificate in a folder as `cert.pem` and `key.pem` (for a `gen-test-tls.sh` folder, copy `fullchain.pem` to `cert.pem` and `privkey.pem` to `key.pem`).
 
 **Device on the same Mac.** From the repository root:
 
@@ -256,7 +258,8 @@ docker run -d --name fintether-gateway \
 Then do the one-time setup at **http://127.0.0.1:8790/setup** on the Mac (step 5).
 
 - Never publish the setup port on all interfaces (`-p 8790:8790` or `0.0.0.0:8790`). Until setup is done, anyone who reaches it could complete setup.
-- The host port and `FINTETHER_OWNER_ORIGIN` must match. If 8788 is taken, publish another host port (for example `38788:8788`) and set the origin to `https://…:38788`.
+- Publish setup as **`127.0.0.1:8790:8790` only** and open **`http://127.0.0.1:8790/setup`**. Unlike HTTPS **8788**, you cannot remap host port **8790** (for example `-p 127.0.0.1:47790:8790`); remapped publishes are expected to return HTTP **403** on setup. If 8790 is in use on the gateway machine, free it before starting the gateway.
+- The host HTTPS port and `FINTETHER_OWNER_ORIGIN` must match. If **8788** is taken, publish another host port (for example `38788:8788`) and set the origin to `https://…:38788`.
 - The named volume keeps the gateway's data across restarts. The entrypoint sets it to mode `0700` on start.
 - The root `docker-compose.yml` is a developer test harness, not this gateway.
 
@@ -272,7 +275,9 @@ Then do the one-time setup at **http://127.0.0.1:8790/setup** on the Mac (step 5
 
 | Symptom or log `reason=` | Cause | Fix |
 |---|---|---|
-| `cannot listen on … address already in use` | Default HTTPS port **8788** or setup port **8790** is taken | Pick free ports with `--http-bind` (default `127.0.0.1:8788`) and/or `--owner-setup-bind` (default `127.0.0.1:8790`), and set `--owner-origin` to the same HTTPS port |
+| `cannot listen on … address already in use` on **8788** | HTTPS port taken | Change `--http-bind` (or Docker publish, for example `127.0.0.1:38788:8788`) and set `--owner-origin` to the same host port |
+| `cannot listen on … address already in use` on **8790** | Setup port taken on the gateway machine | Free port **8790**. Do not remap it |
+| HTTP **403** on `/setup` through Docker | Setup was published on a remapped host port (not 8790) | Use `127.0.0.1:8790:8790` and `http://127.0.0.1:8790/setup` |
 | `FINTETHER_ADMIN_TOKEN must be set` | No `--owner-origin`, so the old developer mode started | Set `--owner-origin` / `FINTETHER_OWNER_ORIGIN` |
 | `owner mode requires direct TLS certificate and key` | Missing `--tls-cert` or `--tls-key` | Pass both PEM files |
 | `owner setup must bind an explicit loopback address` | `--owner-setup-bind` is not loopback on a binary install | Use `127.0.0.1:8790`. In Docker, use the image entrypoint and publish `127.0.0.1:8790:8790` |

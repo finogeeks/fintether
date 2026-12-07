@@ -165,7 +165,7 @@ export FINTETHER_TLS_DIR="$FT/tls" FINTETHER_OWNER_ORIGIN=https://localhost:8788
 docker compose -f packaging/gateway/docker-compose.yml up -d --build
 ```
 
-The compose file publishes `127.0.0.1:8788` and `127.0.0.1:8790` on the Mac only. Then do step 3 at `http://127.0.0.1:8790/setup` and continue with step 4. More: [gateway-setup § Docker](gateway-setup.md#run-the-gateway-in-docker-mac).
+The compose file publishes `127.0.0.1:8788` and `127.0.0.1:8790` on the Mac only (do not remap host port **8790**). Then do step 3 at `http://127.0.0.1:8790/setup` and continue with step 4. More: [gateway-setup § Docker](gateway-setup.md#run-the-gateway-in-docker-mac).
 
 ## Troubleshooting
 

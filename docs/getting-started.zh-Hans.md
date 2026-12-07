@@ -38,7 +38,7 @@ VER=0.2.0
 curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 
-在 Linux x64 或 arm64 上安装 **网关和 CLI**：从 [v0.2.0 发布页](https://github.com/finogeeks/fintether/releases/tag/v0.2.0) 下载 `install-gateway.sh`，阅读后执行：
+在 Linux x64 或 arm64 上安装 **网关和 CLI**：在 [v0.2.0 发布页](https://github.com/finogeeks/fintether/releases/tag/v0.2.0) 下载 `install-gateway.sh` 与 `SHA256SUMS`，核对脚本行并阅读脚本后执行：
 
 ```sh
 sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh
@@ -62,7 +62,7 @@ Mac 上网关主机请从发布页加载 `fintether-gateway-v0.2.0-linux-amd64.d
 
 把智能体指向 `https://<你的网关>/mcp`（[接入智能体](connect-an-agent.zh-Hans.md)）。优先使用公网 HTTPS 客户端元数据文档（Client ID Metadata Document）的 URL 作为 `client_id`；否则用 `POST /oauth/register` 登记。然后在浏览器中打开登录页面（`/oauth/authorize`）。
 
-该页面显示智能体的名称和一个登录码，例如 `0JR2-VPCY-81P2-GZFD`。登录码只能使用一次，10 分钟后过期。页面会等待；请保持打开。它不是用来授予工具的页面。
+该页面显示智能体的名称和一个登录码，例如 `0JR2-VPCY-81P2-GZFD`。登录码只能使用一次，**10 分钟后过期**。页面会等待；请保持打开。它不是用来授予工具的页面。在页面保持打开期间，请在**约一分钟内**完成设备上的 **`fintetherd install`**（第一台设备）或 **`fintetherd approve-signin`**（之后的登录）——这是与 10 分钟登录码有效期不同的较短窗口（Hermes 等 OAuth 客户端对时间更敏感）。
 
 ## 4. 在设备上安装 `fintetherd`
 
