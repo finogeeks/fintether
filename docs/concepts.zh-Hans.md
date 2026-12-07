@@ -30,7 +30,7 @@ sequenceDiagram
     participant Agent as MCP 智能体
 
     Note over Agent,GW: 智能体登录（OAuth 2.1 + PKCE）
-    Agent->>GW: POST /oauth/register
+    Agent->>GW: client_id: HTTPS metadata URL (preferred), or POST /oauth/register
     Agent->>GW: GET /oauth/authorize (PKCE S256)
     GW->>Agent: 页面显示一次性登录码
 
@@ -99,7 +99,7 @@ sequenceDiagram
 | 术语 | 大白话 |
 |---|---|
 | **OAuth 2.1** | 标准的“用…登录”流程。智能体打开你网关上的一个页面，在设备批准这次登录后拿到令牌。 |
-| **Client ID** | 网关用来识别某个智能体的名字，`agent_…`。智能体通过 `POST /oauth/register` 获得它。只有 client ID 拿不到令牌。 |
+| **Client ID** | 网关用来识别某个智能体的名字。它可以是公网 HTTPS 元数据文档的 URL（首选），也可以是智能体通过 `POST /oauth/register` 获得的 `agent_…`（备选）。仅有 client ID 拿不到令牌。 |
 | **重定向地址（回调）** | 登录后浏览器返回的地址，通常是智能体在本机开启的一个小监听，例如 `http://localhost:8787/callback`。必须与登记的某一个完全一致。 |
 | **PKCE** | 一项额外检查，把登录过程与发起它的智能体绑定。智能体会自动处理。 |
 | **访问令牌 / 刷新令牌** | 智能体的临时钥匙。访问令牌有效 1 小时；刷新令牌每次使用都会轮换。 |

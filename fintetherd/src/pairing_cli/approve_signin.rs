@@ -19,6 +19,45 @@ struct Claim {
 struct Agent {
     client_id: String,
     client_name: String,
+    #[serde(default)]
+    client_kind: Option<String>,
+    #[serde(default)]
+    redirect_uris: Vec<String>,
+}
+
+fn cimd_metadata_host(client_id: &str) -> String {
+    client_id
+        .strip_prefix("https://")
+        .and_then(|rest| rest.split(['/', '?', '#']).next())
+        .and_then(|authority| authority.split('@').next())
+        .and_then(|hostport| hostport.split(':').next())
+        .filter(|h| !h.is_empty())
+        .unwrap_or(client_id)
+        .to_string()
+}
+
+fn registration_label(agent: &Agent) -> String {
+    match agent.client_kind.as_deref() {
+        Some("cimd") => {
+            let host = cimd_metadata_host(&agent.client_id);
+            format!(
+                "Unverified, self-asserted metadata, not first-party (host {}).",
+                inert(&host)
+            )
+        }
+        _ => {
+            let redirect = agent
+                .redirect_uris
+                .first()
+                .map(|u| inert(u))
+                .unwrap_or_else(|| "(unknown redirect)".into());
+            format!(
+                "Self-registered client {} with redirect {}.",
+                inert(&agent.client_id),
+                redirect
+            )
+        }
+    }
 }
 
 pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
@@ -53,9 +92,10 @@ pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
     .map_err(|_| {
         anyhow!("sign-in code refused: it may be wrong, expired, used, or for a different agent")
     })?;
-    if claim.claim_id.len() > 128 || claim.agent.client_id.len() > 128 {
+    if claim.claim_id.len() > 128 || !super::gateway_agent_client_id_valid(&claim.agent.client_id) {
         bail!("invalid sign-in reply");
     }
+    println!("{}", registration_label(&claim.agent));
     println!(
         "Agent {} ({}) is signing in.",
         inert(&claim.agent.client_name),

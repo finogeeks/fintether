@@ -51,7 +51,7 @@ On first start, open the gateway's setup page **on the gateway machine** (`http:
 
 ## 3. Sign the agent in
 
-Point your agent at `https://<your-gateway>/mcp` ([Connect an agent](connect-an-agent.md)). The agent registers itself with the gateway (`POST /oauth/register`) and opens the sign-in page (`/oauth/authorize`) in a browser.
+Point your agent at `https://<your-gateway>/mcp` ([Connect an agent](connect-an-agent.md)). Prefer a public HTTPS Client ID Metadata Document URL as `client_id`; otherwise register with `POST /oauth/register`. Open the sign-in page (`/oauth/authorize`) in a browser.
 
 That page shows the agent's name and a sign-in code such as `0JR2-VPCY-81P2-GZFD`. The code works once and expires in 10 minutes. The page waits; leave it open. It is not a page for granting tools.
 

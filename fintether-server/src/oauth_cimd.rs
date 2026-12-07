@@ -329,6 +329,10 @@ fn validate_document(id: &str, bytes: &[u8]) -> Result<ValidatedCimd> {
         },
     })
 }
+pub(crate) fn looks_like_cimd_client_id(id: &str) -> bool {
+    client_url(id).is_ok()
+}
+
 fn client_url(id: &str) -> Result<url::Url> {
     if id.len() > 2048
         || !id.is_ascii()
@@ -532,6 +536,14 @@ mod tests {
                 .err(),
             Some(CimdError::Invalid)
         );
+    }
+    #[test]
+    fn looks_like_cimd_client_id_matches_https_metadata_urls() {
+        assert!(looks_like_cimd_client_id(
+            "https://client.example/metadata.json"
+        ));
+        assert!(!looks_like_cimd_client_id("agent_abc"));
+        assert!(!looks_like_cimd_client_id("not-a-url"));
     }
     #[test]
     fn client_url_host_literals_and_non_443_ports_are_refused() {

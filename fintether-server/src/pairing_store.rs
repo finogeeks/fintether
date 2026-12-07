@@ -6,6 +6,7 @@ mod mcp_requests;
 mod standard_bind;
 pub(crate) use mcp_requests::McpRequestClaim;
 pub(crate) use standard_bind::SigninState;
+pub(crate) use standard_bind::{StandardClient, StandardClientKind};
 mod defaults;
 mod direct;
 mod grants;

@@ -30,7 +30,7 @@ sequenceDiagram
     participant Agent as MCP agent
 
     Note over Agent,GW: Agent sign-in (OAuth 2.1 + PKCE)
-    Agent->>GW: POST /oauth/register
+    Agent->>GW: client_id: HTTPS metadata URL (preferred), or POST /oauth/register
     Agent->>GW: GET /oauth/authorize (PKCE S256)
     GW->>Agent: Page with a one-time sign-in code
 
@@ -99,7 +99,7 @@ If the device is offline or `fintetherd connect` is not running, the call fails 
 | Term | Plain meaning |
 |---|---|
 | **OAuth 2.1** | The standard "sign in with…" flow. The agent opens a page on your gateway and gets a token after a device approves the sign-in. |
-| **Client ID** | The name your gateway knows an agent by, `agent_…`. The agent gets it from `POST /oauth/register`. A client ID alone gets no token. |
+| **Client ID** | The name your gateway knows an agent by. It is either a public HTTPS metadata URL (preferred), or an `agent_…` ID the agent gets from `POST /oauth/register` (fallback). A client ID alone gets no token. |
 | **Redirect URI (callback)** | The address the browser returns to after the sign-in, usually a small local listener the agent opens, such as `http://localhost:8787/callback`. It must match a registered one exactly. |
 | **PKCE** | An extra check that ties the sign-in to the agent that started it. Agents handle it automatically. |
 | **Access token / refresh token** | The agent's temporary key. Access tokens last 1 hour; refresh tokens rotate when used. |

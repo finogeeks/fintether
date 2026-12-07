@@ -10,7 +10,11 @@ Mac 和 Linux。逐項欄位見 [standard-contract.zh-Hant.md](standard-contract
 
 ## 2. AI 代理
 
-AI 代理先登記，再用帶 PKCE（`S256`）的 OAuth 2.1 登入。資源：`https://<閘道器>/mcp`。範圍：`fintether.device`。
+用帶 PKCE（`S256`）的 OAuth 2.1 登入。資源：`https://<閘道器>/mcp`。範圍：`fintether.device`。
+
+**能發布公網 HTTPS 中繼資料文件時（首選）：** 以該文件 URL 作為 `client_id`。閘道器在 `/oauth/authorize` 時擷取，無需 `POST /oauth/register`。
+
+**否則（後備）：** 動態客戶端登記：
 
 ```http
 POST /oauth/register
@@ -19,7 +23,7 @@ Content-Type: application/json
 {"client_name":"my-agent","redirect_uris":["http://127.0.0.1:9/callback"],"token_endpoint_auth_method":"none","grant_types":["authorization_code","refresh_token"],"response_types":["code"]}
 ```
 
-從 `GET /.well-known/oauth-authorization-server` 發現各個端點。沒有有效存取權杖的請求會被拒絕。
+從 `GET /.well-known/oauth-authorization-server` 可看到 `client_id_metadata_document_supported` 與 `registration_endpoint`。沒有有效存取權杖的請求會被拒絕。
 
 在瀏覽器裡開啟授權網址（`/oauth/authorize`，帶 `client_id`、`redirect_uri`、`resource`、`scope`、`code_challenge`、`code_challenge_method=S256`、`state`）。閘道器此時還不會給出授權碼。頁面顯示一個形如 `XXXX-XXXX-XXXX-XXXX` 的登入碼並等待。裝置主人在裝置上核准這次登入（第 3 步）。之後頁面會繼續跳轉到你的 `redirect_uri` 並帶上 `code`，你再用 PKCE verifier 在 `POST /oauth/token` 兌換。如果主人拒絕，或登入碼在 10 分鐘後過期，重新導向會帶上 `error=access_denied`。
 

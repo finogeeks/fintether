@@ -16,6 +16,13 @@ mod device_profile;
 mod diagnostics;
 mod install;
 mod private_identity;
+
+/// Longest `client_id` accepted from gateway bind/sign-in replies (matches CIMD URL cap).
+pub(super) const MAX_AGENT_CLIENT_ID_LEN: usize = 2048;
+
+pub(super) fn gateway_agent_client_id_valid(client_id: &str) -> bool {
+    !client_id.is_empty() && client_id.len() <= MAX_AGENT_CLIENT_ID_LEN
+}
 mod rename;
 mod standard_session;
 pub(super) async fn diagnose(values: Vec<OsString>) -> anyhow::Result<()> {
@@ -400,5 +407,16 @@ mod tests {
         assert!(!yes(""));
         assert!(!inert("\x1b[2J\r\n\u{202e}").contains('\x1b'));
         assert!(!inert("\x1b[2J\r\n\u{202e}").contains('\u{202e}'));
+    }
+
+    #[test]
+    fn install_and_approve_signin_accept_cimd_sized_client_ids() {
+        let over_128 = format!("https://agent.example/fintether/{}.json", "a".repeat(130));
+        assert!(over_128.len() > 128 && over_128.len() <= MAX_AGENT_CLIENT_ID_LEN);
+        assert!(gateway_agent_client_id_valid(&over_128));
+        assert!(!gateway_agent_client_id_valid(
+            &"a".repeat(MAX_AGENT_CLIENT_ID_LEN + 1)
+        ));
+        assert!(!gateway_agent_client_id_valid(""));
     }
 }

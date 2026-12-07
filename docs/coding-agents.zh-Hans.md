@@ -22,7 +22,7 @@ npm 上的 `@mariozechner/pi-coding-agent` 已弃用，由 `@earendil-works/pi-c
 
 ## 认证
 
-**OAuth（日常使用推荐）。**网关支持 OAuth 2.1 授权码 + PKCE、`scope=fintether.device` 和 `resource=https://<你的网关>/mcp`。每个智能体用 `POST /oauth/register` 登记一次（见[接入智能体第 1 步](connect-an-agent.zh-Hans.md#第-1-步登记智能体)），并在智能体的配置中填写 `agent_…` client ID 和登记时的确切回调。登录页面会显示一个一次性登录码，你在设备上批准它（见[接入智能体第 2 步](connect-an-agent.zh-Hans.md#第-2-步登录)）。本页各智能体的 OAuth 登录尚未针对设备批准的登录测试。
+**OAuth（日常使用推荐）。**网关支持 OAuth 2.1 授权码 + PKCE、`scope=fintether.device` 和 `resource=https://<你的网关>/mcp`。每个智能体需要一次 client ID：智能体支持时优先使用公网 HTTPS 元数据 URL，否则用 `POST /oauth/register` 登记（见[接入智能体第 1 步](connect-an-agent.zh-Hans.md#第-1-步获得-client-id)）。然后在智能体的配置中填写该 client ID 和确切的回调。登录页面会显示一个一次性登录码，你在设备上批准它（见[接入智能体第 2 步](connect-an-agent.zh-Hans.md#第-2-步登录)）。本页各智能体的 OAuth 登录尚未针对设备批准的登录测试。
 
 **静态 bearer（本页测试所用，仅限测试）。**不支持 OAuth 的智能体或无界面测试，可以发送 `Authorization: Bearer <access_token>`。令牌需先通过一次 OAuth 流程获得（[本地试用](standard-quickstart.md#6-finish-the-agents-sign-in-agent-terminal)（英文）的 curl 步骤列出了每个请求）。访问令牌 **1 小时**后过期，所以每次运行前重新获取。把令牌放在环境变量里（例如 `FINTETHER_MCP_TOKEN`），不要写进配置文件，也不要粘贴到聊天中。下面每段配置都在启动时从环境变量读取它。
 
