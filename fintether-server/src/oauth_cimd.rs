@@ -543,7 +543,8 @@ mod tests {
             "redirect_uris": redirects,
         });
         let bytes = serde_json::to_vec(&body).unwrap();
-        let validated = validate_document(id, &bytes).expect("ten loopback redirects should validate");
+        let validated =
+            validate_document(id, &bytes).expect("ten loopback redirects should validate");
         assert_eq!(validated.registration.redirect_uris.len(), 10);
     }
     #[tokio::test]
