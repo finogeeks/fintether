@@ -438,7 +438,9 @@ async fn owner_registered_cimd_mcp_authorize_uses_leftover_consent_not_standard(
         "owner-registered client must use leftover consent"
     );
     assert!(
-        !registered_page.body().contains("Approve this agent on a device"),
+        !registered_page
+            .body()
+            .contains("Approve this agent on a device"),
         "must not use Standard device sign-in"
     );
 
