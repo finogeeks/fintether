@@ -159,7 +159,7 @@ async fn u2_owner_ui_pages_emit_framing_protection_headers() {
         url::form_urlencoded::Serializer::new(String::new())
             .append_pair("response_type", "code")
             .append_pair("client_id", id)
-            .append_pair("redirect_uri", "http://127.0.0.1:23456/callback")
+            .append_pair("redirect_uri", "http://127.0.0.1:1/callback")
             .append_pair("resource", "https://owner.example:8844/mcp")
             .append_pair("scope", "fintether.device")
             .append_pair("code_challenge", &challenge)
