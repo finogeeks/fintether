@@ -45,6 +45,7 @@ def expected_hosted_asset_names(version: str) -> list[str]:
         f"fintetherd-v{ver}-linux-x64.tar.gz",
         f"fintetherd-v{ver}-macos-arm64.tar.gz",
         f"fintetherd-v{ver}-windows-x64.zip",
+        "install-gateway.sh",
         "install-windows.ps1",
         "install-fintetherd.cmd",
         "release-metadata.json",
@@ -60,7 +61,7 @@ def expected_complete_asset_names(version: str) -> list[str]:
 def is_release_payload_file(name: str) -> bool:
     if name == "SHA256SUMS" or name == "release-metadata.json":
         return True
-    if name in ("install-windows.ps1", "install-fintetherd.cmd"):
+    if name in ("install-gateway.sh", "install-windows.ps1", "install-fintetherd.cmd"):
         return True
     return any(name.endswith(s) for s in RELEASE_ARCHIVE_SUFFIXES)
 
@@ -133,6 +134,7 @@ def _deferred_device_and_windows_bootstrap_names(version: str) -> tuple[str, ...
     return (
         f"fintetherd-v{ver}-macos-arm64.tar.gz",
         f"fintetherd-v{ver}-windows-x64.zip",
+        "install-gateway.sh",
         "install-windows.ps1",
         "install-fintetherd.cmd",
     )
@@ -442,7 +444,8 @@ def draft_release_body(version: str, sha: str) -> str:
         f"Draft release v{ver} from commit `{sha}` (hybrid preparation).\n\n"
         "**Hosted (this draft):** gateway Docker images (`docker save`, linux/amd64 and linux/arm64), "
         "standalone gateway + CLI tarballs (musl, linux x64 and arm64), `fintetherd` for Linux x64, "
-        "macOS arm64, and Windows x64 (plus `install-windows.ps1` / `install-fintetherd.cmd` bootstrap), "
+        "macOS arm64, and Windows x64 (plus `install-gateway.sh`, `install-windows.ps1`, and "
+        "`install-fintetherd.cmd` bootstrap scripts), "
         "`release-metadata.json`, and `SHA256SUMS`.\n\n"
         "**Optional:** replace the macOS archive locally with "
         f"`scripts/attach-macos-draft-release.py --upload` (same SHA).\n\n"

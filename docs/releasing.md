@@ -13,6 +13,8 @@ This repository ships **hosted** gateway Docker images (linux/amd64 and linux/ar
 | Linux x64 `fintetherd` tar.gz (musl) | `ubuntu-latest` (Actions) | Yes |
 | Windows x64 `fintetherd` zip | `windows-latest` (Actions) | Yes |
 | macOS ARM64 `fintetherd` tar.gz | `macos-latest` (Actions) | Yes |
+| `install-gateway.sh` (gateway Linux install bootstrap) | Copied from repo root at collect time | Yes |
+| `install-windows.ps1` / `install-fintetherd.cmd` (Windows device bootstrap) | Copied from repo root at collect time | Yes |
 
 The workflow [`.github/workflows/release.yml`](../.github/workflows/release.yml) is **manual dispatch only** and remains **disabled in GitHub** until operators enable it. This document does not authorize enabling it.
 
@@ -27,7 +29,7 @@ The workflow [`.github/workflows/release.yml`](../.github/workflows/release.yml)
    - `fintetherd-v<ver>-macos-arm64.tar.gz` — native Apple silicon (`aarch64-apple-darwin`).
    - `fintetherd-v<ver>-windows-x64.zip` — native Windows x64 (`x86_64-pc-windows-msvc`).
    - `release-metadata.json` with **full 40-character** `source_commit_sha`, `image_archives`, and `gateway_binary_link`
-   - `SHA256SUMS` for hosted files only
+   - `SHA256SUMS` for hosted files only (including `install-gateway.sh` and the Windows bootstrap scripts copied from the repository root)
 4. A **draft** GitHub release `v<ver>` is created at `github.sha`. **No git tag** until publish.
 
 Production images set `FINTETHER_GATEWAY_IN_CONTAINER=1` so published container ports reach the process; prefer host binds to `127.0.0.1`. Operator TLS is always required; legacy admin/MCP tokens apply only without Standard `FINTETHER_OWNER_ORIGIN`. See [`packaging/gateway/README.md`](../packaging/gateway/README.md).

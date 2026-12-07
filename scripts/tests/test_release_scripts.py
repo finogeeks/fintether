@@ -119,6 +119,7 @@ def write_hosted_fixture(d: Path, *, version: str = VER, sha: str = SHA_A) -> No
     write_linux_hosted_fixture(d, version=version, sha=sha)
     (d / f"fintetherd-v{version}-macos-arm64.tar.gz").write_bytes(b"mac-daemon")
     (d / f"fintetherd-v{version}-windows-x64.zip").write_bytes(b"win-daemon")
+    (d / "install-gateway.sh").write_text("#!/bin/sh\n# fixture\n", encoding="utf-8")
     (d / "install-windows.ps1").write_text("# fixture\n", encoding="utf-8")
     (d / "install-fintetherd.cmd").write_text("@echo fixture\n", encoding="utf-8")
     meta = json.loads((d / "release-metadata.json").read_text(encoding="utf-8"))
@@ -183,6 +184,11 @@ class ReleaseCommonTests(unittest.TestCase):
     def test_normalize_sha_requires_40_hex(self):
         with self.assertRaises(ValueError):
             normalize_sha("abc")
+
+    def test_expected_hosted_assets_include_gateway_bootstrap(self):
+        names = expected_hosted_asset_names(VER)
+        self.assertIn("install-gateway.sh", names)
+        self.assertIn("install-windows.ps1", names)
 
     def test_checksum_roundtrip(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1007,6 +1013,7 @@ class DocsAndWiringTests(unittest.TestCase):
         self.assertIn("test-ci-local.sh", text)
         self.assertIn("linux/amd64", text)
         self.assertIn("linux/arm64", text)
+        self.assertIn("install-gateway.sh", text)
 
     def test_gateway_docker_entrypoint_harness(self):
         bash = SCRIPTS / "tests" / "test_gateway_docker_entrypoint.sh"
@@ -1257,6 +1264,45 @@ class WorkflowStaticTests(unittest.TestCase):
             )
             self.assertNotEqual(rc.returncode, 0, msg=rc.stdout + rc.stderr)
             self.assertIn("VIOLATION", rc.stderr + rc.stdout)
+
+    def test_collect_hybrid_release_assets_copies_gateway_bootstrap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            art = root / "artifacts"
+            art.mkdir()
+            out = root / "out"
+            ver = VER
+            sha = SHA_A
+            for name in (
+                f"fintether-gateway-v{ver}-linux-amd64.docker.tar",
+                f"fintether-gateway-v{ver}-linux-arm64.docker.tar",
+                f"fintether-gateway-v{ver}-linux-x64.tar.gz",
+                f"fintether-gateway-v{ver}-linux-arm64.tar.gz",
+                f"fintetherd-v{ver}-linux-x64.tar.gz",
+                f"fintetherd-v{ver}-macos-arm64.tar.gz",
+                f"fintetherd-v{ver}-windows-x64.zip",
+            ):
+                (art / name).write_bytes(b"fixture")
+            rc = subprocess.run(
+                [
+                    "bash",
+                    str(SCRIPTS / "collect-hybrid-release-assets.sh"),
+                    ver,
+                    sha,
+                    str(out),
+                    str(art),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(rc.returncode, 0, msg=rc.stdout + rc.stderr)
+            gateway = out / "install-gateway.sh"
+            self.assertTrue(gateway.is_file(), "install-gateway.sh must be copied from repo root")
+            sums = (out / "SHA256SUMS").read_text(encoding="utf-8")
+            self.assertIn("install-gateway.sh", sums)
+            verify_sha256sums(out)
+            validate_hosted_assets_dir(out, version=ver, sha=sha)
 
     def test_release_workflow_sources_rustflags(self):
         text = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")

@@ -27,12 +27,12 @@ while [[ $# -gt 0 ]]; do
   fi
 done
 
-for bootstrap in install-windows.ps1 install-fintetherd.cmd; do
+for bootstrap in install-gateway.sh install-windows.ps1 install-fintetherd.cmd; do
   src="${ROOT}/${bootstrap}"
   if [[ -f "$src" ]]; then
     cp "$src" "$OUT_DIR/"
   else
-    echo "missing Windows bootstrap: ${src}" >&2
+    echo "missing release bootstrap script: ${src}" >&2
     exit 1
   fi
 done
