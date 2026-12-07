@@ -82,6 +82,7 @@ jobs:
               - 'scripts/**'
               - 'packaging/**'
               - 'install.sh'
+              - 'install-gateway.sh'
               - 'install-windows.ps1'
               - 'install-fintetherd.cmd'
             heavy_e2e:
