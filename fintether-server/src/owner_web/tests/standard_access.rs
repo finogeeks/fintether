@@ -784,3 +784,30 @@ async fn invalid_enroll_display_name_is_rejected() {
         assert_eq!(resp.status(), 400, "name={bad:?} body={}", resp.body());
     }
 }
+
+#[tokio::test]
+async fn dcr_register_accepts_more_than_four_redirect_uris() {
+    let (_dir, app, _) = make();
+    provision(&app).await;
+    let redirects: Vec<String> = (0..5)
+        .map(|i| format!("http://127.0.0.1:{}/callback", 54000 + i))
+        .collect();
+    let body = serde_json::json!({
+        "client_name": "multi-callback",
+        "redirect_uris": redirects,
+        "token_endpoint_auth_method": "none",
+        "grant_types": ["authorization_code", "refresh_token"],
+        "response_types": ["code"],
+    });
+    let register_req = hyper::Request::builder()
+        .method("POST")
+        .uri("/oauth/register")
+        .header("host", "owner.example:8844")
+        .header("content-type", "application/json")
+        .body(body.to_string())
+        .unwrap();
+    let registered = app.route(Context::PublicTls, peer(), register_req).await;
+    assert_eq!(registered.status(), 201, "{}", registered.body());
+    let doc: serde_json::Value = serde_json::from_str(registered.body()).unwrap();
+    assert_eq!(doc["redirect_uris"].as_array().unwrap().len(), 5);
+}
