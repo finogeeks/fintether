@@ -4,6 +4,17 @@
 
 **AI 代理執行在雲端，你的檔案、程式碼倉庫和命令列工具在你自己的電腦上。FinTether 把兩者連起來，而且從不在你的家庭或辦公網路上開放連接埠。**
 
+### 交給 AI 代理安裝（不必通讀下方長篇文件）
+
+你不必自己讀完下面的每一份指南。在每一臺參與的機器上，把本倉庫交給你的 AI 代理 — **[`https://github.com/finogeeks/fintether`](https://github.com/finogeeks/fintether)** — 並依機器角色載入對應的安裝技能。技能只使用已發布的 **v0.2.0** 二進位（日常安裝不需要在本機裝 Rust）。
+
+| 機器 | 技能檔（讓 AI 代理拉取此 URL） |
+|---|---|
+| **閘道器**（Linux 二進位，或 Mac 上 Docker；可以與裝置不是同一臺電腦） | [`https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintether-gateway-setup/SKILL.md`](https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintether-gateway-setup/SKILL.md) |
+| **裝置**（Mac 或 Linux — 你的檔案與工具） | [`https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintetherd-setup/SKILL.md`](https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintetherd-setup/SKILL.md) |
+
+仍需你親自完成的部分（閘道器一次性安裝密碼、在 `fintetherd install` 裡輸入代碼）：[AI 代理安裝概述](docs/agent-setup.md)（英文）。手動安裝路徑：[入門指南](docs/getting-started.zh-Hans.md)（簡體中文）。
+
 可以把 FinTether 看作給你的 AI 代理的一個遙控器。透過它，AI 代理幾乎可以呼叫你某一臺電腦上的任意工具、在那裡執行命令。你在安裝常駐程式時把允許清單寫進那臺電腦上的 `access.toml`，由此決定它可以執行哪些命令。列出的條目在 AI 代理呼叫時執行。沒有列出的任何東西都會在裝置上被拒絕。你還可以在那臺電腦上加上 FinShield 來限制命令的活動範圍。
 
 | 你可以讓 AI 代理做的事 | 會發生什麼 |
@@ -21,7 +32,7 @@ https://github.com/user-attachments/assets/bb398df7-f7fa-46fa-a0a5-3e933f0a02b6
 
 *觀看 47 秒概覽* — 帶旁白的動態示意圖，用程式碼和 SVG 繪製（不是生成的影像，也不是客戶或使用者資料的錄影）。旁白為英文。如果播放器無法載入，可[下載 MP4](docs/media/fintether-explainer.mp4)（[英文字幕](docs/media/fintether-explainer.srt)）。
 
-**下一步：**[瞭解各個組成部分](#運作方式) · [開始安裝](#開始使用) · [執行第一個任務](docs/first-task.md)（英文）
+**下一步：**[AI 代理安裝](#交給-ai-代理安裝不必通讀下方長篇文件) · [瞭解各個組成部分](#運作方式) · [手動開始安裝](#開始使用) · [執行第一個任務](docs/first-task.md)（英文）
 
 ## 遙控器在誰手裡？
 

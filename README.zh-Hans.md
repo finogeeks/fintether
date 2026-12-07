@@ -4,6 +4,17 @@
 
 **智能体运行在云端，你的文件、代码仓库和命令行工具在你自己的电脑上。FinTether 把两者连起来，而且从不在你的家庭或办公网络上开放端口。**
 
+### 交给智能体安装（不必通读下方长篇文档）
+
+你不必自己读完下面的每一份指南。在每一台参与的机器上，把本仓库交给你的智能体 — **[`https://github.com/finogeeks/fintether`](https://github.com/finogeeks/fintether)** — 并按机器角色加载对应的安装技能。技能只使用已发布的 **v0.2.0** 二进制（日常安装不需要在本机装 Rust）。
+
+| 机器 | 技能文件（让智能体拉取此 URL） |
+|---|---|
+| **网关**（Linux 二进制，或 Mac 上 Docker；可以与设备不是同一台电脑） | [`https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintether-gateway-setup/SKILL.md`](https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintether-gateway-setup/SKILL.md) |
+| **设备**（Mac 或 Linux — 你的文件与工具） | [`https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintetherd-setup/SKILL.md`](https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintetherd-setup/SKILL.md) |
+
+仍需你亲自完成的部分（网关一次性安装密码、在 `fintetherd install` 里输入代码）：[智能体安装概述](docs/agent-setup.md)（英文）。手动安装路径：[入门指南](docs/getting-started.zh-Hans.md)。
+
 可以把 FinTether 看作给你的 AI 智能体的一个遥控器。通过它，智能体几乎可以调用你某一台电脑上的任意工具、在那里执行命令。你在安装守护进程时把允许清单写进那台电脑上的 `access.toml`，由此决定它可以运行哪些命令。列出的条目在智能体调用时运行。没有列出的任何东西都会在设备上被拒绝。你还可以在那台电脑上加上 FinShield 来限制命令的活动范围。
 
 | 你可以让智能体做的事 | 会发生什么 |
@@ -21,7 +32,7 @@ https://github.com/user-attachments/assets/bb398df7-f7fa-46fa-a0a5-3e933f0a02b6
 
 *观看 47 秒概览* — 带旁白的动态示意图，用代码和 SVG 绘制（不是生成的图像，也不是客户或用户数据的录屏）。旁白为英文。如果播放器无法加载，可[下载 MP4](docs/media/fintether-explainer.mp4)（[英文字幕](docs/media/fintether-explainer.srt)）。
 
-**下一步：**[了解各个组成部分](#工作原理) · [开始安装](#开始使用) · [运行第一个任务](docs/first-task.md)（英文）
+**下一步：**[智能体安装](#交给智能体安装不必通读下方长篇文档) · [了解各个组成部分](#工作原理) · [手动开始安装](#开始使用) · [运行第一个任务](docs/first-task.md)（英文）
 
 ## 遥控器在谁手里？
 

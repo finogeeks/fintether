@@ -4,6 +4,17 @@
 
 **Your agent runs in the cloud. Your files, repos and command-line tools are on your computer. FinTether connects the two, and never opens a port on your home or office network.**
 
+### Set up with your AI agent (skip the long manuals)
+
+You do not have to read every guide below by hand. On each machine, give your own AI agent this repository — **[`https://github.com/finogeeks/fintether`](https://github.com/finogeeks/fintether)** — and load the setup skill for that machine's role. The skills install published **v0.2.0** binaries only (no Rust on your machines for ordinary setup).
+
+| Machine | Skill file (fetch this URL into your agent) |
+|---|---|
+| **Gateway** (Linux binary, or Docker on a Mac — can be a different computer from the device) | [`https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintether-gateway-setup/SKILL.md`](https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintether-gateway-setup/SKILL.md) |
+| **Device** (Mac or Linux — your files and tools) | [`https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintetherd-setup/SKILL.md`](https://raw.githubusercontent.com/finogeeks/fintether/main/skills/fintetherd-setup/SKILL.md) |
+
+Human overview of what stays on you (setup password, typing codes in `fintetherd install`): [Agent setup](docs/agent-setup.md). Manual path: [getting started](docs/getting-started.md).
+
 Think of FinTether as a remote control for your AI agent. Through it, the agent can use virtually any tools and run commands on one of your computers. You decide which commands it may run by writing `access.toml` on that computer when you install the daemon. Listed entries run when the agent calls them. Anything not listed is refused on the device. You can add FinShield on that computer to confine commands.
 
 | What you can let the agent do | What happens |
@@ -21,7 +32,7 @@ https://github.com/user-attachments/assets/bb398df7-f7fa-46fa-a0a5-3e933f0a02b6
 
 *Watch the 47-second overview* — narrated motion graphic, drawn in code and SVG (not generated images, and not a recording of customer or user data). If the player does not load, [download the MP4](docs/media/fintether-explainer.mp4) ([English captions](docs/media/fintether-explainer.srt)).
 
-**Next:** [understand the pieces](#how-it-works) · [set it up](#get-started) · [run a first task](docs/first-task.md)
+**Next:** [agent setup](#set-up-with-your-ai-agent-skip-the-long-manuals) · [understand the pieces](#how-it-works) · [set it up by hand](#get-started) · [run a first task](docs/first-task.md)
 
 ## Who holds the remote?
 

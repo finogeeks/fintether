@@ -32,7 +32,7 @@ Linux (x64 or arm64): on the [v0.2.0 release](https://github.com/finogeeks/finte
 sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh
 ```
 
-macOS: there is no native gateway binary. Load `fintether-gateway-v0.2.0-linux-amd64.docker.tar` from the release (or arm64 on Apple silicon hosts), then step 4b.
+macOS: there is no native gateway binary. From the release, `docker load` the `fintether-gateway-v0.2.0-linux-amd64.docker.tar` (or arm64 on Apple silicon), or use the release image tag documented in [gateway-setup § Docker](../../docs/gateway-setup.md#run-the-gateway-in-docker-mac). Then step 4b — prefer `docker run` with the loaded or pulled image so setup stays binary-only; `docker compose … --build` compiles inside Docker and needs this repository checked out.
 
 ## 2. TLS (human-in-the-loop)
 
@@ -61,14 +61,23 @@ Use `--http-bind 127.0.0.1:8788` when the device is this same machine. For a ser
 
 ## 4b. Start on a Mac (Docker)
 
-Put `cert.pem` and `key.pem` in a folder. Device on the same Mac:
+Put `cert.pem` and `key.pem` in a folder (for `gen-test-tls.sh` output, copy `fullchain.pem` → `cert.pem`, `privkey.pem` → `key.pem`).
+
+After `docker load` (step 1), run the gateway image from the release (tag shown by `docker images`). Device on the same Mac — publish HTTPS on loopback only:
 
 ```sh
-export FINTETHER_TLS_DIR=/path/to/tls FINTETHER_OWNER_ORIGIN=https://localhost:8788
-docker compose -f packaging/gateway/docker-compose.yml up -d --build
+docker run -d --name fintether-gateway \
+  -p 127.0.0.1:8788:8788 -p 127.0.0.1:8790:8790 \
+  -v fintether-gateway-data:/var/lib/fintether \
+  -v /path/to/tls:/tls:ro \
+  -e FINTETHER_OWNER_ORIGIN=https://localhost:8788 \
+  -e FINTETHER_TLS_CERT=/tls/cert.pem -e FINTETHER_TLS_KEY=/tls/key.pem \
+  <loaded-release-image>
 ```
 
-Devices on other machines: use the `docker run` form in [gateway-setup § Docker](../../docs/gateway-setup.md#run-the-gateway-in-docker-mac) (`-p 8788:8788 -p 127.0.0.1:8790:8790` — **8790 must stay on host port 8790** — origin and certificate for the Mac's LAN name or IP).
+Devices on other machines: same `docker run` shape with `-p 8788:8788` (and still `127.0.0.1:8790:8790` only), and set `FINTETHER_OWNER_ORIGIN` plus the certificate to the Mac's LAN name or IP — full examples in [gateway-setup § Docker](../../docs/gateway-setup.md#run-the-gateway-in-docker-mac). **8790 must stay on host port 8790.**
+
+If this repository is checked out and the human accepts a Docker build, `docker compose -f packaging/gateway/docker-compose.yml up -d --build` from the repo root is an alternative for a same-Mac trial only.
 
 ## 5. One-time setup password (must pause)
 
