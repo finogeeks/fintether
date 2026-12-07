@@ -310,8 +310,39 @@ impl OwnerApp {
                 if query.len() <= BODY_LIMIT {
                     if let Ok((request, broker_grant)) = parse_authorize_query(query) {
                         if broker_grant.is_none() {
-                            if let Some(redirect) = self.standard_mcp_authorize(&request).await? {
-                                return Ok(redirect);
+                            let skip_standard = if let Some(id) = cookie_value(&req, OWNER_COOKIE)?
+                            {
+                                let session_live = self
+                                    .state
+                                    .lock()
+                                    .sessions
+                                    .get(&id, self.clock.now())
+                                    .is_some();
+                                if session_live {
+                                    let lookup_id = request.client_id.clone();
+                                    self.pairing_work(
+                                        Some(OwnerGuard {
+                                            id,
+                                            csrf: None,
+                                            fresh: false,
+                                        }),
+                                        move |store, owner, _| {
+                                            store.has_registered_oauth_client(&owner, &lookup_id)
+                                        },
+                                    )
+                                    .await?
+                                } else {
+                                    false
+                                }
+                            } else {
+                                false
+                            };
+                            if !skip_standard {
+                                if let Some(redirect) =
+                                    self.standard_mcp_authorize(&request).await?
+                                {
+                                    return Ok(redirect);
+                                }
                             }
                         }
                     }
