@@ -109,11 +109,11 @@ To change what the agent may run, edit `access.toml` on the device. The next cal
 
 | You want to… | Do this |
 |---|---|
-| Add another computer for the same agent | The agent mints a binding code (`POST /v1/device-binding-codes`). Type it into `fintetherd install` on the new computer. A sign-in code is refused there once the agent has a device |
-| Approve the agent's next sign-in (new session, lost refresh token) | Run `fintetherd approve-signin --data-dir ~/.fintether` on a computer already bound to that agent and type the code from its sign-in page. The new session reaches all of that agent's devices, each within its own `access.toml` |
-| Stop the agent using a device | The agent calls `POST /v1/device-binds/revoke` |
+| Add another computer for the same agent | **Do not** open a new sign-in. Mint a binding code with `POST /v1/device-binding-codes` and the agent's access token (HTTP, not MCP chat), then run `fintetherd install` on the new computer and enter that binding code. A sign-in code is refused there once the agent has a device |
+| Approve the agent's next sign-in (new session, lost refresh token) | Run `fintetherd approve-signin --data-dir ~/.fintether` on a computer **already bound** to that agent and type the sign-in code from its sign-in page. This is not how you add a device. The new session reaches all of that agent's devices, each within its own `access.toml` |
+| Stop the agent using a device | The agent calls `POST /v1/device-binds/revoke` with its access token |
 
-Details: [Devices, sign-ins and revocation](pairing-and-approvals.md).
+Walkthrough (mint with `curl`, install on the new Mac or Linux, and how this differs from `approve-signin`): [Devices, sign-ins and revocation § Add another computer](pairing-and-approvals.md#add-another-computer).
 
 ## When something goes wrong
 
@@ -124,7 +124,7 @@ Details: [Devices, sign-ins and revocation](pairing-and-approvals.md).
 | `host_mismatch` or `post_origin_missing_or_mismatch` in the gateway log | The address used is not exactly the gateway origin | Use the same scheme, host and port everywhere |
 | `forwarded_header_forbidden` (403) | A reverse proxy or Cloudflare's orange cloud is in front of the gateway | Connect directly; set Cloudflare DNS to "DNS only" (grey cloud) |
 | Device: TLS / certificate error | Private or test certificate | Set `FINTETHER_TLS_CA_FILE` to the CA file on `install`, `approve-signin` and `connect` |
-| `install` says the agent already uses another device | You typed a sign-in code on a second computer | Ask the agent for a binding code, or run `approve-signin` on the bound computer |
+| `install` says the agent already uses another device | You typed a sign-in code on a second computer | Mint a binding code with `POST /v1/device-binding-codes` and the agent's access token ([walkthrough](pairing-and-approvals.md#add-another-computer)), or use `approve-signin` only for a new OAuth session on a bound computer |
 | `already paired` from `install` | That data folder is already bound | Use a new, empty `--data-dir` |
 | `offline` from `call_device_tool` | `fintetherd connect` is not running on that device | Start it again |
 | `not_allowed` | The name is not in that device's `access.toml` | Add the entry on the device, or call a listed name |

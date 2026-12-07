@@ -109,11 +109,11 @@ fintetherd connect --data-dir ~/.fintether
 
 | 你想要… | 这样做 |
 |---|---|
-| 为同一个智能体添加另一台电脑 | 智能体生成一个绑定码（`POST /v1/device-binding-codes`）。在新电脑上把它输入 `fintetherd install`。智能体一旦已有设备，登录码在那里会被拒绝 |
-| 批准智能体的下一次登录（新会话、丢失刷新令牌） | 在一台已绑定到该智能体的电脑上运行 `fintetherd approve-signin --data-dir ~/.fintether`，输入该智能体登录页面上的码。新会话可以访问该智能体的所有设备，每台设备仍受它自己的 `access.toml` 限制 |
-| 让智能体停止使用某台设备 | 智能体调用 `POST /v1/device-binds/revoke` |
+| 为同一个智能体添加另一台电脑 | **不要**再发起一次登录。用智能体的访问令牌通过 `POST /v1/device-binding-codes` 签发绑定码（HTTP 请求，不是 MCP 聊天），在新电脑上运行 `fintetherd install` 并输入该绑定码。智能体一旦已有设备，新电脑上的登录码会被拒绝 |
+| 批准智能体的下一次登录（新会话、丢失刷新令牌） | 在 **已经绑定该智能体** 的电脑上运行 `fintetherd approve-signin --data-dir ~/.fintether`，输入该智能体登录页面上的 **登录码**。这不是添加设备的方式。新会话可以访问该智能体的所有设备，每台设备仍受它自己的 `access.toml` 限制 |
+| 让智能体停止使用某台设备 | 智能体用访问令牌调用 `POST /v1/device-binds/revoke` |
 
-详情：[设备、登录与撤销](pairing-and-approvals.zh-Hans.md)。
+逐步说明（用 `curl` 签发、在新 Mac 或 Linux 上 install、与 `approve-signin` 的区别）：[设备、登录与撤销 § 添加另一台电脑](pairing-and-approvals.zh-Hans.md#添加另一台电脑)。
 
 ## 出问题时
 
@@ -124,7 +124,7 @@ fintetherd connect --data-dir ~/.fintether
 | 网关日志出现 `host_mismatch` 或 `post_origin_missing_or_mismatch` | 使用的地址与网关来源不完全一致 | 所有地方都用相同的协议、主机名和端口 |
 | `forwarded_header_forbidden`（403） | 网关前面有反向代理或 Cloudflare 橙色云 | 直接连接；Cloudflare DNS 设为“仅 DNS”（灰色云） |
 | 设备：TLS / 证书错误 | 私有或测试证书 | 在 `install`、`approve-signin` 和 `connect` 时设置 `FINTETHER_TLS_CA_FILE` 指向 CA 文件 |
-| `install` 提示该智能体已经在使用另一台设备 | 你在第二台电脑上输入了登录码 | 向智能体要一个绑定码，或在已绑定的电脑上运行 `approve-signin` |
+| `install` 提示该智能体已经在使用另一台设备 | 你在第二台电脑上输入了登录码 | 用 `POST /v1/device-binding-codes` 和智能体的访问令牌签发绑定码（[说明](pairing-and-approvals.zh-Hans.md#添加另一台电脑)），或仅在已绑定电脑上为新的 OAuth 会话运行 `approve-signin` |
 | `install` 提示 `already paired` | 该数据文件夹已经绑定 | 使用一个新的空 `--data-dir` |
 | `call_device_tool` 返回 `offline` | 该设备上没有运行 `fintetherd connect` | 重新启动它 |
 | `not_allowed` | 该名称不在这台设备的 `access.toml` 中 | 在设备上添加该条目，或调用列出的名称 |

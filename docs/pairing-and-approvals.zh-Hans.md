@@ -12,25 +12,43 @@
 
 ## 绑定第一台设备
 
-智能体打开它的登录页面，页面上显示一个登录码。在设备上运行 `fintetherd install`，输入网关地址和登录码，选择工作区访问、命名命令或两者都要，然后确认终端上显示的智能体。这样会绑定设备、写入 `access.toml`，并批准智能体的登录。步骤：[快速开始](getting-started.zh-Hans.md)。
+先发起智能体的登录，让网关页面上出现一次性登录码（`XXXX-XXXX-XXXX-XXXX`）。在 Mac 或 Linux 电脑上运行 `fintetherd install`，输入网关地址和这个登录码，选择工作区文件夹、命名命令或两者都要，然后确认终端上显示的智能体。完成 install 才算完成这次登录。步骤：[快速开始](getting-started.zh-Hans.md)。
+
+请保持登录页面打开。登录码 **10 分钟后过期**。在页面保持打开期间，请在 **约一分钟内** 完成 **`fintetherd install`** ——这是与 10 分钟有效期不同的较短窗口（Hermes 等 OAuth 客户端对时间更敏感）。
 
 ## 添加另一台电脑
 
-已登录的智能体签发一个绑定码：
+智能体已经至少有一台设备之后，**不要发起新的智能体登录**，也**不要在新电脑上输入登录码**。智能体一旦已有设备，新电脑上的登录码会被拒绝。添加电脑请改用 **绑定码**。
 
-```http
-POST /v1/device-binding-codes
-Authorization: Bearer <access_token>
-Content-Type: application/json
+签发绑定码 **不是** MCP 工具。网关的 MCP 接口只提供 `list_devices` 和 `call_device_tool`。不要在聊天里让智能体「生成绑定码」。
 
-{}
+用该智能体在先前登录中拿到的访问令牌发起请求即可签发：
+
+```sh
+curl -sS --cacert /path/to/ca.pem -X POST "https://<网关>/v1/device-binding-codes" \
+  -H "Authorization: Bearer <access_token>" -H 'Content-Type: application/json' -d '{}'
 ```
 
-绑定码（`XXXX-XXXX-XXXX-XXXX`）只能用一次，10 分钟内有效。在新电脑上把它输入 `fintetherd install`。智能体有了设备之后，新电脑上的登录码会被拒绝；请使用绑定码。
+（私有或测试 CA 才需要 `--cacert`。）JSON 回复中的 `binding_code` 格式为 `XXXX-XXXX-XXXX-XXXX`，只能用一次，**10 分钟内有效**。
+
+**令牌从哪来：**若你按过[本地试用](standard-quickstart.md)，用该指南里 OAuth 交换得到的 `$TOKEN`。若智能体通过 MCP 客户端登录，令牌由该客户端保管；签发仍然是同样的 HTTP 请求加 `Authorization: Bearer`，不是在 MCP 聊天里提示智能体。
+
+**在新电脑上：**
+
+1. 如未安装，先安装 `fintetherd`（[安装脚本](getting-started.zh-Hans.md#1-安装)）。
+2. 运行 `fintetherd install`（可选 `--data-dir` 和 `--name`）。
+3. 输入 **网关地址** 和 **绑定码**（不是登录码）。
+4. 选择工作区访问、命名命令或两者都要——这台设备会有自己的 `access.toml`。
+5. 按提示确认智能体。
+6. 在这台电脑上保持 `fintetherd connect` 运行。
+
+每台绑定设备各自维护允许清单。同一智能体仍可用 `list_devices` 和 `call_device_tool` 调用任意一台。
 
 ## 批准新的登录
 
-当智能体再次登录（新会话，或丢失刷新令牌之后），它的登录页面会显示一个新的登录码。在任何已经绑定该智能体的电脑上：
+**不是用来加设备的。** `fintetherd approve-signin` 只用于 **同一智能体** 需要 **重新登录**（新的 OAuth 会话，或丢失刷新令牌之后）。在 **已经绑定该智能体** 的电脑上运行——不是在你正要新加的那台电脑上。
+
+此时智能体的登录页面会显示新的登录码。在任何已经绑定该智能体的电脑上：
 
 ```sh
 fintetherd approve-signin --data-dir ~/.fintether

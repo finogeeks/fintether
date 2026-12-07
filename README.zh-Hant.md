@@ -86,7 +86,7 @@ curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/instal
 1. **閘道器。**以 HTTPS 啟動 `fintether-gateway`。然後開啟它的本地設定頁面一次，選擇一個設定密碼。這個密碼只用來讓閘道器行程開始提供服務。它不是你授予裝置、AI 代理或命令的地方，之後你也不需要用它登入。→ [快速開始](docs/getting-started.zh-Hans.md)（簡體中文）· [部署閘道器](docs/gateway-setup.zh-Hans.md)（簡體中文）
 2. **AI 代理登入。**把你的 AI 代理指向 `https://<gateway>/mcp`。AI 代理會自行註冊（OAuth 2.1 + PKCE），並開啟閘道器的登入頁面。該頁面顯示一個一次性登入碼，10 分鐘內有效。它不是授予工具的頁面。僅憑 `client_id` 拿不到權杖。→ [接入 AI 代理](docs/connect-an-agent.zh-Hans.md)（簡體中文）
 3. **裝置存取控制。**在 Mac 或 Linux 電腦上執行 `fintetherd install`。輸入閘道器位址和登入碼，然後選擇工作區、命名命令或兩者都要。這會寫入 `access.toml`；每個 `[[allow]]` 條目就是 AI 代理可以呼叫的一個工具。列出的條目在被呼叫時執行，包括你不在的時候。其他任何東西都會在裝置上被拒絕。如果你選擇了工作區，install 會提醒你一次：`in` 是起始目錄，不是隔離牆。然後讓 `fintetherd connect` 持續執行。→ [Standard 路徑 § 裝置](docs/standard-path.zh-Hant.md#3-裝置)
-4. **更多電腦，以及之後的登入。**要加入另一臺電腦時，已登入的 AI 代理簽發一個綁定碼（`POST /v1/device-binding-codes`），你在那臺電腦的 `fintetherd install` 中輸入它。AI 代理再次登入時，在一臺已綁定到該 AI 代理的電腦上用 `fintetherd approve-signin` 核准。核准後的登入可以存取該 AI 代理的所有裝置，每台裝置仍受它自己的 `access.toml` 限制。→ [裝置與登入](docs/pairing-and-approvals.zh-Hans.md)（簡體中文）
+4. **更多電腦，以及之後的登入。**第二臺及以後的電腦：**不要**再發起登入，也不要在那臺機器上使用登入碼。用 AI 代理的存取權杖呼叫 `POST /v1/device-binding-codes` 簽發綁定碼（HTTP 請求——不是 MCP 聊天；MCP 伺服器只提供 `list_devices` 和 `call_device_tool`），然後在那臺電腦的 `fintetherd install` 中輸入綁定碼。當 **同一** AI 代理需要 **新的 OAuth 工作階段**（不是新裝置）時，在一臺已綁定該 AI 代理的電腦上用 `fintetherd approve-signin` 核准。核准後的登入可以存取該 AI 代理的所有裝置，每台裝置仍受它自己的 `access.toml` 限制。→ [裝置與登入](docs/pairing-and-approvals.zh-Hans.md)（簡體中文）
 5. **開始工作。**讓 AI 代理使用一台、幾台或每一台裝置。它先呼叫 `list_devices`（列出登記到它名下的每一台裝置，包括離線的），再一次對一台裝置呼叫 `call_device_tool`。命令執行期間輸出會串流返回；結束碼或逾時在最後給出。→ [第一個任務](docs/first-task.md)（英文）
 
 ### 安裝
