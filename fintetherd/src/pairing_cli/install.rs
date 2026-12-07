@@ -222,7 +222,7 @@ pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
     .map_err(|_| anyhow::anyhow!("confirmed binding did not match this device"))?;
     pins.publish_new(dir.join("pairing.json"))?;
     write_private(&dir.join("access.toml"), &allow)?;
-    device_profile::write_display_name(&dir, &display_name)?;
+    device_profile::write_display_name_while_locked(&dir, &display_name)?;
     println!("Bound. Allow-list written. Run fintetherd connect to stay available.");
     Ok(())
 }
