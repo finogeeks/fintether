@@ -4,7 +4,7 @@
 
 This page walks through the whole setup once, in order. Each step links to a detailed guide. New words are explained in [Concepts and glossary](concepts.md). The field-by-field reference is [Standard path](standard-path.md).
 
-**A Standard release has not been published yet.** Build from current `main` ([build from source](build-from-source.md)). The binaries and installers on the Releases page do not follow this setup.
+**Standard release [v0.2.0](https://github.com/finogeeks/fintether/releases/tag/v0.2.0)** is published. Use the install commands below (or [build from source](build-from-source.md) if you are developing FinTether). Pin the script URL to the release tag; the `main` install URL is for convenience only.
 
 ![FinTether architecture](architecture.png)
 
@@ -24,20 +24,29 @@ You never open a gateway page to grant tools, devices, or calls. Access is decid
 | Domain name | Not needed (`localhost`) | Optional. A private IP or LAN name works if your certificate covers it |
 | TLS certificate | A test CA from `scripts/gen-test-tls.sh` | A private or self-signed CA, or a public certificate ([options](gateway-setup.md#2-get-a-tls-certificate)) |
 | Device | Mac or Linux | Mac or Linux. Windows is not part of Standard yet |
-| Programs | `fintether-gateway`, `fintetherd`, built from this repository | Same. On a Mac gateway, a Docker image built from this repository |
+| Programs | `fintetherd` from the release install script; gateway from `install-gateway.sh` (Linux) or a release gateway Docker image (Mac) | Same |
 | Agent | Any MCP client that can do OAuth 2.1 + PKCE, or `curl` | Same |
 
 The official gateway binary is Linux. There is no native macOS gateway binary; on a Mac, run the gateway in Docker.
 
-## 1. Build
+## 1. Install
+
+**fintetherd** on each Mac (Apple silicon) or Linux x64 device:
 
 ```sh
-git clone https://github.com/finogeeks/fintether.git
-cd fintether
-cargo build --release --locked -p fintether-server -p fintetherd -p fintether-cli --bins
+VER=0.2.0
+curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 
-The programs are in `target/release/`. Build `fintetherd` on each kind of computer you will run it on. Details: [build from source](build-from-source.md).
+**Gateway and CLI** on Linux x64 or arm64: download `install-gateway.sh` from the [v0.2.0 release](https://github.com/finogeeks/fintether/releases/tag/v0.2.0), read it, then:
+
+```sh
+sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh
+```
+
+On a Mac gateway host, load `fintether-gateway-v0.2.0-linux-amd64.docker.tar` or the arm64 archive from the release (or build the image from this repository). See [run the gateway in Docker](gateway-setup.md#run-the-gateway-in-docker-mac).
+
+Installers verify each archive against one line in `SHA256SUMS` from the same tag. Binaries are unsigned. Details: [fintetherd](fintetherd.md), [gateway setup](gateway-setup.md), [build from source](build-from-source.md).
 
 ## 2. Start the gateway
 

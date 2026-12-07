@@ -8,7 +8,7 @@
 
 官方网关二进制适用于 Linux（x64 或 arm64）。没有原生的 macOS 网关二进制；在 Mac 上请[在 Docker 中运行网关](#在-docker-中运行网关mac)。长期运行的网关以 Linux 二进制为主要方式。
 
-**Standard 版本尚未发布。**请从当前 `main` 构建 `fintether-gateway`（[从源码构建](build-from-source.zh-Hans.md)）。Releases 页面上的网关安装脚本和压缩包不遵循本设置流程。
+**Standard v0.2.0** 提供适用于 Linux 的 musl 网关压缩包和 `install-gateway.sh`（[发布页](https://github.com/finogeeks/fintether/releases/tag/v0.2.0)）。在 Mac 上请使用发布的网关 Docker 镜像，或从本仓库构建（[Docker](#在-docker-中运行网关mac)）。开发 FinTether 时请[从源码构建](build-from-source.zh-Hans.md)。
 
 ## 1. 选择地址
 
@@ -72,7 +72,13 @@ certbot 会保存 `/etc/letsencrypt/live/gw.example.com/fullchain.pem`（证书�
 
 ## 3. 在 Linux 上安装网关
 
-把你构建好的 `fintether-gateway`（以及可选的 `fintether-cli`）复制到服务器，然后为它准备独立的用户和私有文件夹：
+**从 v0.2.0 发布安装（推荐）：** 从 [v0.2.0 标签](https://github.com/finogeeks/fintether/releases/tag/v0.2.0) 下载 `install-gateway.sh`，阅读后执行：
+
+```sh
+sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh
+```
+
+**从构建产物安装：** 把你构建好的 `fintether-gateway`（以及可选的 `fintether-cli`）复制到服务器，然后为它准备独立的用户和私有文件夹：
 
 ```sh
 sudo install -m 755 fintether-gateway fintether-cli /usr/local/bin/
@@ -222,7 +228,7 @@ sudo certbot renew --dry-run
 
 ## 在 Docker 中运行网关（Mac）
 
-在 Mac 上，Docker 是运行网关的预期方式。镜像从本仓库构建（[packaging/gateway](../packaging/gateway/README.md)（英文））；不需要已发布的镜像。把证书放在一个文件夹中，命名为 `cert.pem` 和 `key.pem`（如果是 `gen-test-tls.sh` 生成的文件夹，把 `fullchain.pem` 复制为 `cert.pem`，把 `privkey.pem` 复制为 `key.pem`）。
+在 Mac 上，Docker 是运行网关的预期方式。从 [v0.2.0 发布页](https://github.com/finogeeks/fintether/releases/tag/v0.2.0) 加载 `fintether-gateway-v0.2.0-linux-amd64.docker.tar` 或 arm64 归档，或从本仓库构建镜像（[packaging/gateway](../packaging/gateway/README.md)（英文））。把证书放在一个文件夹中，命名为 `cert.pem` 和 `key.pem`（如果是 `gen-test-tls.sh` 生成的文件夹，把 `fullchain.pem` 复制为 `cert.pem`，把 `privkey.pem` 复制为 `key.pem`）。
 
 **设备在同一台 Mac 上。**在仓库根目录运行：
 

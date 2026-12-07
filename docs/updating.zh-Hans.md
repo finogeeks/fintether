@@ -4,7 +4,7 @@
 
 更新就是替换程序文件并重启。你的数据文件夹保持不变，所以**设备保持绑定，它们的 `access.toml` 也保持你写的样子**。
 
-Standard 版本尚未发布，所以更新就是拉取当前 `main` 并重新构建（[从源码构建](build-from-source.zh-Hans.md)）。`fintetherd`、网关和 `fintether-cli` 目前都还没有 `--version` 或 `update` 命令。
+**发布安装**的更新方式：固定新版本号并重新运行相同的安装脚本（设备上用 `install.sh`，网关上用 `install-gateway.sh`）。数据目录保持不变；常规版本升级不需要再次运行 `fintetherd install`（见下文）。`fintetherd`、网关和 `fintether-cli` 目前还没有 `--version` 或 `update` 命令。若从 `main` 构建，请拉取并重新构建（[从源码构建](build-from-source.zh-Hans.md)）。
 
 ## 更新之前
 

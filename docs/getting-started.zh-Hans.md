@@ -4,7 +4,7 @@
 
 本页按顺序把整个设置流程走一遍，每一步都链接到详细指南。新词的解释见[概念与术语](concepts.zh-Hans.md)。逐字段的参考见 [Standard 路径](standard-path.zh-Hans.md)。
 
-**Standard 版本尚未发布。**请从当前 `main` 构建（[从源码构建](build-from-source.zh-Hans.md)）。Releases 页面上的二进制和安装脚本不遵循本设置流程。
+**Standard [v0.2.0](https://github.com/finogeeks/fintether/releases/tag/v0.2.0)** 已发布。请使用下方的安装命令（若你在开发 FinTether，可改为[从源码构建](build-from-source.zh-Hans.md)）。请将安装脚本 URL 固定到发布标签；`main` 上的安装 URL 仅作方便之用。
 
 ![FinTether 架构](architecture.png)
 
@@ -24,20 +24,29 @@
 | 域名 | 不需要（`localhost`） | 可选。只要证书包含它，私有 IP 或局域网名称都可以 |
 | TLS 证书 | 用 `scripts/gen-test-tls.sh` 生成的测试 CA | 私有或自签名 CA，或公共证书（[方式](gateway-setup.zh-Hans.md#2-获取-tls-证书)） |
 | 设备 | Mac 或 Linux | Mac 或 Linux。Windows 暂不属于 Standard |
-| 程序 | 从本仓库构建的 `fintether-gateway`、`fintetherd` | 同左。Mac 上的网关用从本仓库构建的 Docker 镜像 |
+| 程序 | 发布安装脚本安装的 `fintetherd`；Linux 上网关用 `install-gateway.sh`，Mac 上用发布的网关 Docker 镜像 | 同左 |
 | 智能体 | 任何支持 OAuth 2.1 + PKCE 的 MCP 客户端，或 `curl` | 同左 |
 
 官方网关二进制适用于 Linux。没有原生的 macOS 网关二进制；在 Mac 上请用 Docker 运行网关。
 
-## 1. 构建
+## 1. 安装
+
+在每台 Mac（Apple silicon）或 Linux x64 设备上安装 **fintetherd**：
 
 ```sh
-git clone https://github.com/finogeeks/fintether.git
-cd fintether
-cargo build --release --locked -p fintether-server -p fintetherd -p fintether-cli --bins
+VER=0.2.0
+curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 
-程序位于 `target/release/`。在每一种要运行 `fintetherd` 的电脑上分别构建它。详情：[从源码构建](build-from-source.zh-Hans.md)。
+在 Linux x64 或 arm64 上安装 **网关和 CLI**：从 [v0.2.0 发布页](https://github.com/finogeeks/fintether/releases/tag/v0.2.0) 下载 `install-gateway.sh`，阅读后执行：
+
+```sh
+sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh
+```
+
+Mac 上网关主机请从发布页加载 `fintether-gateway-v0.2.0-linux-amd64.docker.tar` 或 arm64 归档（或从本仓库构建镜像）。见 [在 Docker 中运行网关](gateway-setup.zh-Hans.md#在-docker-中运行网关mac)。
+
+安装程序会用同一标签下的 `SHA256SUMS` 校验压缩包。二进制未签名。详情：[fintetherd](fintetherd.zh-Hans.md)、[网关部署](gateway-setup.zh-Hans.md)、[从源码构建](build-from-source.zh-Hans.md)。
 
 ## 2. 启动网关
 

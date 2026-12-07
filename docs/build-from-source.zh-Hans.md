@@ -2,7 +2,7 @@
 
 # 从源码构建
 
-Standard 版本尚未发布，所以目前获取 `fintether-gateway` 和 `fintetherd` 的方式是从当前 `main` 构建。Releases 页面上的二进制和安装脚本不遵循 Standard 设置流程。
+**Standard v0.2.0** 已发布；除非你在开发 FinTether，请使用 `install.sh` 和 `install-gateway.sh`（[快速开始](getting-started.zh-Hans.md)）。本页说明如何从当前 `main` 构建。
 
 ## Linux（Debian/Ubuntu）
 

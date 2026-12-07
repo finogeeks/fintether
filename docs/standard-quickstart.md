@@ -4,7 +4,7 @@ This trial runs the whole Standard setup on one Mac or Linux computer with a thr
 
 On a Mac, the gateway runs in Docker (there is no native macOS gateway binary); see the [Mac note](#on-a-mac) below. Everything else is the same.
 
-**A Standard release has not been published yet.** These steps use a build of current `main`.
+**Standard v0.2.0** is published for production installs ([getting started](getting-started.md)). This optional one-computer trial builds from a clone of `main` so you can follow every command in one tree.
 
 You need: Rust ([rustup](https://rustup.rs/)), `git`, `openssl`, `curl` and `python3`. Use three terminals: **gateway**, **device**, and **agent**. Run everything from the root of your clone.
 

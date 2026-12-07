@@ -63,21 +63,23 @@ How a request travels: the agent calls your gateway's MCP address → the gatewa
 - **A machine that can run the gateway**, and that the device can reach. It can be the same computer as the device, or any other machine. The official gateway binary is Linux (x64 or arm64); on a Mac, run the gateway in Docker. The gateway presents its own TLS certificate (a private or self-signed CA is fine). A public domain is optional.
 - **The device:** a Mac or Linux computer, which has to be online while the agent works. If it is asleep or `fintetherd connect` is not running, that tool call fails right away; there is no offline queue.
 - **Your own agent and model.** FinTether does not ship a chat UI or a model, and it does not run or keep your agent running.
-- **Rust**, for now. A Standard release has not been published yet, so you build the gateway and `fintetherd` from this repository ([build from source](docs/build-from-source.md)).
+- **Rust** only if you [build from source](docs/build-from-source.md). Release installs use the scripts below.
 - **A plan for the limits.** The allow-list on each device, and optional FinShield, are how you keep the agent's reach small. Connecting two machines does not by itself protect anything.
 
 ## Get started
 
-**A Standard release is not published yet.** Build from current `main`. The binaries and installers on the [Releases page](https://github.com/finogeeks/fintether/releases) do not follow the setup on this page; do not use them for it.
+**Standard [v0.2.0](https://github.com/finogeeks/fintether/releases/tag/v0.2.0)** is published. Install from the release (recommended), or [build from source](docs/build-from-source.md) if you are developing FinTether.
+
+**Device (macOS arm64 or Linux x64):**
 
 ```sh
-git clone https://github.com/finogeeks/fintether.git
-cd fintether
-cargo build --release --locked -p fintether-server -p fintetherd -p fintether-cli --bins
-# Programs are in target/release/: fintether-gateway, fintetherd, fintether-cli
+VER=0.2.0
+curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 
-Build `fintetherd` on each kind of computer you will run it on (a Mac build for a Mac). To run the gateway on a Mac, build its Docker image from this repository instead: [gateway-setup § Docker](docs/gateway-setup.md#run-the-gateway-in-docker-mac).
+**Gateway on Linux (x64 or arm64):** download `install-gateway.sh` from the same tag, read it, then `sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh`.
+
+**Gateway on a Mac:** load `fintether-gateway-v0.2.0-linux-amd64.docker.tar` or the arm64 archive from the release, or build the image from this repository — [gateway-setup § Docker](docs/gateway-setup.md#run-the-gateway-in-docker-mac).
 
 ### The five steps
 
@@ -139,11 +141,11 @@ FinTether decides *which* commands an agent may call on a device. FinShield conf
 
 ## Release status and platforms
 
-FinTether is pre-1.0. **A Standard release has not been published yet**; use current `main` and build from source.
+FinTether is pre-1.0. **Standard v0.2.0** is published; pin `FINTETHER_VERSION=0.2.0` in production.
 
 ### Platforms
 
-| | On current `main` | Not yet / known limits |
+| | In Standard v0.2.0 | Not yet / known limits |
 |---|---|---|
 | **Device** (`fintetherd install`, `connect`, `approve-signin`) | macOS and Linux | Windows is not part of Standard yet |
 | **Gateway** | Linux (x64 or arm64). On a Mac, Docker | No native macOS gateway binary, by design |

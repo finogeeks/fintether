@@ -26,7 +26,7 @@ Not supported as device installs: macOS Intel (x86_64), Windows ARM64, **Linux a
 
 ```bash
 # curl|sh (release)
-curl -fsSL https://raw.githubusercontent.com/finogeeks/fintether/main/install.sh | env FINTETHER_VERSION=0.1.0 sh
+curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v0.2.0/install.sh" | env FINTETHER_VERSION=0.2.0 sh
 
 # local archive (macOS)
 bash packaging/device/macos/install.sh /path/to/fintetherd-v<ver>-macos-arm64.tar.gz
@@ -35,7 +35,7 @@ bash "$HOME/Library/Application Support/FinTether/uninstall-macos.sh"
 
 ```powershell
 # Windows x64 — download installer (recommended; like curl|sh on Unix):
-pwsh -NoProfile -File https://raw.githubusercontent.com/finogeeks/fintether/v0.1.2/install-windows.ps1
+pwsh -NoProfile -File https://raw.githubusercontent.com/finogeeks/fintether/v0.2.0/install-windows.ps1
 # Or double-click install-fintetherd.cmd from the release page.
 
 # After you have the zip: unzip, then:
