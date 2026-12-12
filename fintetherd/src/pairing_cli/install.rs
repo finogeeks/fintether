@@ -5,7 +5,8 @@ use crate::pairing_cli::private_identity;
 use crate::pairing_cli::terminal::Cancellation;
 use anyhow::{bail, Result};
 use fintether_agent::access::{
-    render_install, write_private, CommandDraft, InstallSelection, WorkspaceDraft, SHELL_WARNING,
+    approve, render_install, write_private, CommandDraft, InstallSelection, WorkspaceDraft,
+    SHELL_WARNING,
 };
 use fintether_agent::pairing_state::PairingPins;
 use fintether_protocol::pairing::{
@@ -222,8 +223,13 @@ pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
     .map_err(|_| anyhow::anyhow!("confirmed binding did not match this device"))?;
     pins.publish_new(dir.join("pairing.json"))?;
     write_private(&dir.join("access.toml"), &allow)?;
+    // The owner just chose these entries at this terminal.
+    approve(&dir.join("access.toml"))?;
     device_profile::write_display_name_while_locked(&dir, &display_name)?;
     println!("Bound. Allow-list written. Run fintetherd connect to stay available.");
+    println!(
+        "If you edit access.toml later, run fintetherd approve-access before it takes effect."
+    );
     Ok(())
 }
 

@@ -1,23 +1,37 @@
 //! Outbound session for a device that has an access.toml allow-list.
 use super::private_identity;
+use crate::owner_backend::{self, OwnerBackendKind, OwnerBackendSelection};
 use anyhow::{anyhow, Result};
-use fintether_agent::access::{self, AllowKind, Stream};
+use fintether_agent::access::{self, AccessError, AllowKind, Confinement, Exec, Stream};
 use fintether_agent::pairing_state::PairingPins;
+use fintether_audit::{hash_json, ChainedJsonl, JsonlOptions};
 use futures::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::{tungstenite::protocol::WebSocketConfig, tungstenite::Message, Connector};
 
-pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
+const USAGE: &str = "usage: fintetherd connect [--data-dir PATH] [--execution-backend builtin|finsafe] [--finsafe-bin PATH] [--finsafe-policy-dir PATH]";
+/// How often an idle session looks for a newly approved allow-list.
+const APPROVAL_POLL: Duration = Duration::from_secs(5);
+
+/// What every call on this device shares.
+struct Device {
+    dir: PathBuf,
+    access: PathBuf,
+    confinement: Arc<dyn Confinement>,
+    audit: ChainedJsonl,
+}
+
+pub(super) async fn run(values: Vec<OsString>, selection: OwnerBackendSelection) -> Result<()> {
     let dir = match values.as_slice() {
         [] => PathBuf::from("./fintetherd-data"),
         [flag, path] if flag == "--data-dir" && !path.is_empty() => PathBuf::from(path),
-        _ => anyhow::bail!("usage: fintetherd connect [--data-dir PATH]"),
+        _ => anyhow::bail!(USAGE),
     };
     let access = dir.join("access.toml");
     if !access.is_file() {
@@ -29,18 +43,81 @@ pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
         &hex::encode(key.signing.verifying_key().as_bytes()),
     )
     .map_err(|_| anyhow!("pairing identity does not match this device"))?;
+    let (_, digest) = access::load_approved(&access).map_err(|e| match e {
+        AccessError::NotApproved => anyhow!(
+            "access.toml does not match the allow-list you approved. Review it, then run `fintetherd approve-access --data-dir {}`",
+            dir.display()
+        ),
+        other => anyhow!("access.toml cannot be used: {other}"),
+    })?;
+    let confinement = confinement(&selection, &dir, &access).await?;
+    let audit = ChainedJsonl::open(
+        dir.join("standard-audit").join("events.jsonl"),
+        JsonlOptions::default(),
+    )
+    .map_err(|_| anyhow!("device audit log unavailable"))?;
+    audit
+        .append(
+            "standard_start",
+            json!({
+                "confinement": confinement.label(),
+                "finshield_version": selection.finsafe_cli_version,
+                "access_digest": digest,
+            }),
+        )
+        .map_err(|_| anyhow!("device audit log unavailable"))?;
     if let Some(name) = super::device_profile::read_display_name(&dir)
         .ok()
         .flatten()
     {
         warn_leftover_device_name(&name);
     }
+    let device = Device {
+        dir,
+        access,
+        confinement,
+        audit,
+    };
     loop {
-        if let Err(err) = connect_once(&access, &dir, &pins).await {
+        if let Err(err) = connect_once(&device, &pins).await {
             eprintln!("device session interrupted: {err:#}");
         }
         tokio::time::sleep(Duration::from_secs(2)).await;
     }
+}
+
+/// `--execution-backend finsafe` must confine every entry or the device does
+/// not start. There is no fallback to unconfined commands.
+async fn confinement(
+    selection: &OwnerBackendSelection,
+    dir: &Path,
+    access: &Path,
+) -> Result<Arc<dyn Confinement>> {
+    if selection.kind == OwnerBackendKind::Builtin {
+        println!(
+            "Commands run without FinShield. Add --execution-backend finsafe to confine them."
+        );
+        return Ok(Arc::new(access::Unconfined));
+    }
+    let bin = selection
+        .finsafe_bin
+        .clone()
+        .ok_or_else(|| anyhow!(owner_backend::REFUSAL))?;
+    let policy_dir = selection
+        .finsafe_policy_dir
+        .clone()
+        .unwrap_or_else(|| dir.join("finsafe-policies"));
+    let policy_dir = owner_backend::validate_finsafe_policy_dir(&policy_dir)
+        .map_err(|()| anyhow!("FinShield policy folder must be a private folder you own"))?;
+    let confinement = crate::finsafe::StandardConfinement::open(bin, policy_dir, dir);
+    confinement.self_test(access).await.map_err(|why| {
+        anyhow!("FinShield could not confine a test command, so this device will not start: {why}")
+    })?;
+    println!(
+        "Commands run confined by FinShield {}.",
+        selection.finsafe_cli_version.as_deref().unwrap_or("")
+    );
+    Ok(Arc::new(confinement))
 }
 
 fn warns_leftover_device_name(name: &str) -> bool {
@@ -68,24 +145,32 @@ fn standard_hello_frame(device_token: &str, tools: &[Value], display_name: Optio
     hello
 }
 
-async fn connect_once(
-    access: &std::path::Path,
-    dir: &std::path::Path,
-    pins: &PairingPins,
-) -> Result<()> {
-    let file = access::load_path(access)?;
-    let tools: Vec<Value> = file
-        .entries
+/// What the agent sees for each entry. `confined` and `network` tell it
+/// whether FinShield wraps the command and whether the network is open.
+fn advertised_tools(file: &access::AccessFile, confined: bool) -> Vec<Value> {
+    file.entries
         .iter()
         .map(|entry| {
-            json!({
+            let mut tool = json!({
                 "name": entry.name,
                 "description": entry.description,
                 "input_schema": access::input_schema(entry),
                 "shell": matches!(entry.kind, AllowKind::Workspace { .. }),
-            })
+                "confined": confined,
+            });
+            if confined {
+                tool["network"] = json!(entry.network);
+            }
+            tool
         })
-        .collect();
+        .collect()
+}
+
+async fn connect_once(device: &Device, pins: &PairingPins) -> Result<()> {
+    let access = device.access.as_path();
+    let dir = device.dir.as_path();
+    let (file, session_digest) = access::load_approved(access)?;
+    let tools = advertised_tools(&file, device.confinement.label() != "none");
     let mut url = reqwest::Url::parse(pins.gateway_origin())?;
     let host = url.host_str().ok_or_else(|| anyhow!("host"))?.to_owned();
     let port = url.port_or_known_default().ok_or_else(|| anyhow!("port"))?;
@@ -131,7 +216,21 @@ async fn connect_once(
     if ready.get("type").and_then(|v| v.as_str()) != Some("ready") {
         anyhow::bail!("session refused");
     }
-    while let Some(msg) = read.next().await {
+    let mut poll = tokio::time::interval(APPROVAL_POLL);
+    poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        let msg = tokio::select! {
+            msg = read.next() => msg,
+            _ = poll.tick() => {
+                // A newly approved allow-list has new entries to advertise.
+                if access::load_approved(access).is_ok_and(|(_, digest)| digest != session_digest) {
+                    println!("The approved allow-list changed; reconnecting to publish it.");
+                    break;
+                }
+                continue;
+            }
+        };
+        let Some(msg) = msg else { break };
         let Message::Text(text) = msg? else { continue };
         let frame: Value = serde_json::from_str(text.as_ref())?;
         if frame.get("type").and_then(|v| v.as_str()) != Some("call") {
@@ -148,12 +247,29 @@ async fn connect_once(
             .unwrap_or("")
             .to_string();
         let args = frame.get("args").cloned().unwrap_or(json!({}));
-        let tx_chunks = tx.clone();
-        let call_for_chunks = call_id.clone();
-        let output = if access::load_path(access).is_err() {
-            Err("access_file_invalid")
+        let started = Instant::now();
+        let audited = device.audit.append(
+            "standard_call_started",
+            json!({
+                "call_id": call_id,
+                "tool": tool,
+                "args_digest": hash_json(&args),
+                "confinement": device.confinement.label(),
+            }),
+        );
+        let (stop, cancel) = watch::channel(false);
+        let mut session_open = true;
+        let output = if audited.is_err() {
+            Err("audit_unavailable")
         } else {
-            access::execute(access, &tool, &args, move |stream, chunk| {
+            let tx_chunks = tx.clone();
+            let call_for_chunks = call_id.clone();
+            let exec = Exec {
+                confinement: device.confinement.as_ref(),
+                cancel: Some(cancel),
+                require_approval: true,
+            };
+            let run = access::execute_with(access, &tool, &args, exec, move |stream, chunk| {
                 let name = match stream {
                     Stream::Stdout => "stdout",
                     Stream::Stderr => "stderr",
@@ -169,16 +285,87 @@ async fn connect_once(
                         .to_string(),
                     );
                 }
-            })
-            .await
-            .map_err(|_| "invalid_args")
+            });
+            tokio::pin!(run);
+            // The gateway sends `cancel` when the agent stops waiting or the
+            // bind is revoked. A closed session stops the command as well.
+            loop {
+                tokio::select! {
+                    out = &mut run => break out.map_err(|e| match e {
+                        AccessError::Invalid(_) if access::load_approved(access).is_ok() => "invalid_args",
+                        _ => "access_file_invalid",
+                    }),
+                    msg = read.next(), if session_open => match msg {
+                        Some(Ok(Message::Text(text))) => {
+                            if is_cancel_for(text.as_ref(), &call_id) {
+                                let _ = stop.send(true);
+                            }
+                        }
+                        Some(Ok(_)) => {}
+                        Some(Err(_)) | None => {
+                            session_open = false;
+                            let _ = stop.send(true);
+                        }
+                    },
+                }
+            }
         };
+        if let Ok(out) = &output {
+            if let Some(detail) = &out.detail {
+                eprintln!("call {tool} refused: {detail}");
+            }
+            if out.error_code.as_deref() == Some("access_file_changed") {
+                eprintln!(
+                    "access.toml does not match the allow-list you approved; nothing runs until you run `fintetherd approve-access --data-dir {}`",
+                    dir.display()
+                );
+            }
+        }
+        let _ = device.audit.append(
+            "standard_call_finished",
+            finished_record(&call_id, &tool, &output, started.elapsed()),
+        );
+        if !session_open {
+            anyhow::bail!("session closed during a call; the command was stopped");
+        }
         tx.send(result_frame(&call_id, output).to_string())
             .map_err(|_| anyhow!("session closed"))?;
     }
     drop(tx);
     let _ = writer.await;
     Ok(())
+}
+
+fn is_cancel_for(text: &str, call_id: &str) -> bool {
+    serde_json::from_str::<Value>(text).is_ok_and(|frame| {
+        frame.get("type").and_then(|v| v.as_str()) == Some("cancel")
+            && frame.get("call_id").and_then(|v| v.as_str()) == Some(call_id)
+    })
+}
+
+/// Audit fields for a finished call. Output and argument values stay out.
+fn finished_record(
+    call_id: &str,
+    tool: &str,
+    output: &Result<access::RunOutput, &str>,
+    elapsed: Duration,
+) -> Value {
+    let mut record = json!({
+        "call_id": call_id,
+        "tool": tool,
+        "duration_ms": elapsed.as_millis() as u64,
+    });
+    match output {
+        Ok(out) => {
+            record["exit_code"] = json!(out.exit_code);
+            record["timed_out"] = json!(out.timed_out);
+            record["error_code"] = json!(out.error_code);
+            record["stdout_bytes"] = json!(out.stdout.len());
+            record["stderr_bytes"] = json!(out.stderr.len());
+        }
+        Err(code) => record["error_code"] = json!(code),
+    }
+    record
 }
 
 /// Raw bytes per `output` frame. JSON escaping can grow a chunk about six
@@ -288,6 +475,7 @@ mod tests {
             stdout: "x".repeat(1_000_000),
             stderr: "y".repeat(1_000_000),
             timeout_label: "30m".into(),
+            detail: None,
         };
         let frame = result_frame("c1", Ok(output)).to_string();
         assert!(frame.len() < 512, "{frame}");

@@ -140,6 +140,7 @@ async fn main() -> anyhow::Result<()> {
             || value == "connect"
             || value == "install"
             || value == "approve-signin"
+            || value == "approve-access"
             || value == "bootstrap-proof"
             || value == "diagnose"
             || value == "rename"
@@ -170,8 +171,10 @@ async fn main() -> anyhow::Result<()> {
                 .map_err(|()| anyhow::anyhow!(owner_backend::REFUSAL))?;
             if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("connect")) {
                 if let Some(dir) = access_list_dir(&rest) {
+                    // The selection is not dropped here: `finsafe` confines every
+                    // access.toml entry or the device refuses to start.
                     let args = vec![std::ffi::OsString::from("--data-dir"), dir.into()];
-                    return pairing_cli::standard_connect(args).await;
+                    return pairing_cli::standard_connect(args, selection).await;
                 }
                 return pairing_cli::connect(rest, selection).await;
             }
@@ -184,6 +187,10 @@ async fn main() -> anyhow::Result<()> {
             if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("approve-signin"))
             {
                 return pairing_cli::approve_signin(rest).await;
+            }
+            if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("approve-access"))
+            {
+                return pairing_cli::approve_access(rest).await;
             }
             if std::env::args_os().nth(1).as_deref()
                 == Some(std::ffi::OsStr::new("bootstrap-proof"))

@@ -2,6 +2,8 @@ mod host_fs;
 mod invoker;
 mod output;
 mod policy;
+#[cfg(unix)]
+mod standard;
 
 pub use host_fs::FinSafeFsContext;
 
@@ -17,3 +19,5 @@ pub use policy::{
     policy_for_environment_https_fetch, policy_for_environment_prep, policy_for_mcp_server,
     policy_for_workspace_task, write_policy_file, PolicyRoots,
 };
+#[cfg(unix)]
+pub use standard::StandardConfinement;

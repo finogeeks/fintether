@@ -1,5 +1,6 @@
 //! Device allow-list (`access.toml`). The device re-reads the file on every call.
-//! A name that is not listed does not run.
+//! A name that is not listed does not run. A file the owner has not approved
+//! does not run either when the caller asks for the approval check.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -15,6 +16,16 @@ const MAX_OUTPUT: usize = 1_048_576;
 
 pub const SHELL_WARNING: &str = "`in` is the starting directory for this shell or workspace entry, not a confinement wall. A command can still reach anything this user account can reach. FinShield, a separate product, can confine commands.";
 
+/// Written beside `access.toml`. Holds the digest of the file the owner approved.
+pub const APPROVAL_FILE: &str = "access.approved";
+const MAX_EXTRA_DIRS: usize = 16;
+const MAX_ENV_NAMES: usize = 16;
+/// Variables every command receives from the daemon's environment. Anything
+/// else needs the entry's `env` list.
+const BASE_ENV: &[&str] = &[
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TZ", "TERM", "TMPDIR",
+];
+
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum AccessError {
     #[error("{0}")]
@@ -23,6 +34,8 @@ pub enum AccessError {
     Insecure,
     #[error("access file unavailable")]
     Unavailable,
+    #[error("access.toml does not match the approved allow-list; review it and run `fintetherd approve-access`")]
+    NotApproved,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -44,6 +57,14 @@ pub struct AllowEntry {
     pub kind: AllowKind,
     pub timeout: Duration,
     pub timeout_label: String,
+    /// Used when the device confines commands. The network stays off unless this is set.
+    pub network: bool,
+    /// Used when the device confines commands. Extra folders the command may read.
+    pub read: Vec<PathBuf>,
+    /// Used when the device confines commands. Extra folders the command may write.
+    pub write: Vec<PathBuf>,
+    /// Names copied from the daemon's environment in addition to the base set.
+    pub env: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +86,74 @@ pub struct RunOutput {
     pub stdout: String,
     pub stderr: String,
     pub timeout_label: String,
+    /// Device-side explanation of a refusal. It stays on the device.
+    pub detail: Option<String>,
+}
+
+/// What `execute_with` starts: a program, its arguments, a starting
+/// directory and the complete environment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Launch {
+    pub program: String,
+    pub args: Vec<String>,
+    pub cwd: Option<PathBuf>,
+    pub env: Vec<(String, String)>,
+}
+
+/// How the device confines an allowed command before it starts.
+pub trait Confinement: Send + Sync {
+    /// Recorded in audit lines.
+    fn label(&self) -> &'static str;
+    /// Rewrites the launch so it runs confined. An error refuses the call;
+    /// the command never runs unconfined instead.
+    fn wrap(&self, entry: &AllowEntry, launch: Launch) -> Result<Confined, String>;
+}
+
+pub struct Confined {
+    pub launch: Launch,
+    pub monitor: Option<Box<dyn Monitor>>,
+}
+
+/// Follows a confining wrapper that shares the command's stderr and reports
+/// the command's exit code separately from its own.
+pub trait Monitor: Send {
+    fn started(&mut self, _pid: Option<u32>) {}
+    /// The part of one stderr line that belongs to the command. An empty
+    /// result drops the line.
+    fn command_part<'a>(&mut self, line: &'a str) -> &'a str;
+    fn verdict(&mut self, wrapper_exit: Option<i32>) -> Verdict;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verdict {
+    Exited(Option<i32>),
+    TimedOut,
+    /// The wrapper did not confirm that the command ran confined.
+    Failed(String),
+}
+
+/// Starts the command as it is. This is the path without FinShield.
+pub struct Unconfined;
+
+impl Confinement for Unconfined {
+    fn label(&self) -> &'static str {
+        "none"
+    }
+    fn wrap(&self, _entry: &AllowEntry, launch: Launch) -> Result<Confined, String> {
+        Ok(Confined {
+            launch,
+            monitor: None,
+        })
+    }
+}
+
+/// Options for [`execute_with`].
+pub struct Exec<'a> {
+    pub confinement: &'a dyn Confinement,
+    /// Stops the command and its process group when the value becomes true.
+    pub cancel: Option<tokio::sync::watch::Receiver<bool>>,
+    /// Refuse a file that does not match the owner's approval record.
+    pub require_approval: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -126,6 +215,14 @@ struct RawEntry {
     timeout: Option<String>,
     #[serde(default)]
     args: BTreeMap<String, String>,
+    #[serde(default)]
+    network: bool,
+    #[serde(default)]
+    read: Vec<String>,
+    #[serde(default)]
+    write: Vec<String>,
+    #[serde(default)]
+    env: Vec<String>,
 }
 
 pub fn parse_timeout(raw: &str) -> Result<Duration, AccessError> {
@@ -230,6 +327,45 @@ fn dirs_of(value: &Option<OneOrMany>) -> Result<Vec<PathBuf>, AccessError> {
     raws.iter().map(|s| expand_path(s)).collect()
 }
 
+fn extra_dirs(entry: &str, field: &str, raws: &[String]) -> Result<Vec<PathBuf>, AccessError> {
+    if raws.len() > MAX_EXTRA_DIRS {
+        return Err(AccessError::Invalid(format!(
+            "{entry}: {field} lists at most {MAX_EXTRA_DIRS} folders"
+        )));
+    }
+    raws.iter()
+        .map(|raw| {
+            let path = expand_path(raw)?;
+            if !path.is_absolute() {
+                return Err(AccessError::Invalid(format!(
+                    "{entry}: {field} needs absolute or ~/ paths"
+                )));
+            }
+            Ok(path)
+        })
+        .collect()
+}
+
+fn env_names(entry: &str, raws: Vec<String>) -> Result<Vec<String>, AccessError> {
+    if raws.len() > MAX_ENV_NAMES {
+        return Err(AccessError::Invalid(format!(
+            "{entry}: env lists at most {MAX_ENV_NAMES} names"
+        )));
+    }
+    for name in &raws {
+        let b = name.as_bytes();
+        let ok = (1..=64).contains(&b.len())
+            && (b[0].is_ascii_alphabetic() || b[0] == b'_')
+            && b.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_');
+        if !ok {
+            return Err(AccessError::Invalid(format!(
+                "{entry}: bad env name {name}"
+            )));
+        }
+    }
+    Ok(raws)
+}
+
 pub fn load_str(text: &str) -> Result<AccessFile, AccessError> {
     let doc: FileDoc = toml::from_str(text).map_err(|e| AccessError::Invalid(e.to_string()))?;
     if doc.allow.is_empty() || doc.allow.len() > MAX_ENTRIES {
@@ -313,12 +449,19 @@ pub fn load_str(text: &str) -> Result<AccessFile, AccessError> {
                 cwd: dirs.into_iter().next(),
             }
         };
+        let read = extra_dirs(&raw.name, "read", &raw.read)?;
+        let write = extra_dirs(&raw.name, "write", &raw.write)?;
+        let env = env_names(&raw.name, raw.env)?;
         entries.push(AllowEntry {
             name: raw.name,
             description: raw.description,
             kind,
             timeout,
             timeout_label: label.to_string(),
+            network: raw.network,
+            read,
+            write,
+            env,
         });
     }
     Ok(AccessFile { entries })
@@ -328,6 +471,66 @@ pub fn load_path(path: &Path) -> Result<AccessFile, AccessError> {
     secure(path)?;
     let text = std::fs::read_to_string(path).map_err(|_| AccessError::Unavailable)?;
     load_str(&text)
+}
+
+/// Digest of the allow-list text, as stored in the approval record.
+pub fn digest_of(text: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("sha256:{}", hex::encode(Sha256::digest(text)))
+}
+
+fn approval_path(access: &Path) -> PathBuf {
+    access.with_file_name(APPROVAL_FILE)
+}
+
+/// The digest the owner approved, if a readable private record exists.
+pub fn approved_digest(access: &Path) -> Option<String> {
+    let record = approval_path(access);
+    secure(&record).ok()?;
+    let text = std::fs::read_to_string(&record).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    let digest = value.get("access_sha256")?.as_str()?;
+    (digest.len() == 71 && digest.starts_with("sha256:")).then(|| digest.to_string())
+}
+
+/// Record the current `access.toml` as the allow-list the owner approved.
+/// Callers show the entries to the owner at a terminal first.
+pub fn approve(access: &Path) -> Result<String, AccessError> {
+    secure(access)?;
+    let text = std::fs::read(access).map_err(|_| AccessError::Unavailable)?;
+    load_str(std::str::from_utf8(&text).map_err(|_| AccessError::Invalid("not UTF-8".into()))?)?;
+    let digest = digest_of(&text);
+    let approved_unix_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let record = json!({
+        "version": 1,
+        "access_sha256": digest,
+        "approved_unix_ms": approved_unix_ms,
+    });
+    let target = approval_path(access);
+    let staged = access.with_file_name(format!("{APPROVAL_FILE}.{}", std::process::id()));
+    let _ = std::fs::remove_file(&staged);
+    write_bytes_private(&staged, format!("{record}\n").as_bytes())?;
+    std::fs::rename(&staged, &target).map_err(|_| {
+        let _ = std::fs::remove_file(&staged);
+        AccessError::Unavailable
+    })?;
+    Ok(digest)
+}
+
+/// Load the allow-list only if it is the text the owner approved. The text
+/// is read once, so the digest and the parsed entries describe the same bytes.
+pub fn load_approved(access: &Path) -> Result<(AccessFile, String), AccessError> {
+    secure(access)?;
+    let text = std::fs::read(access).map_err(|_| AccessError::Unavailable)?;
+    let digest = digest_of(&text);
+    if approved_digest(access).as_deref() != Some(digest.as_str()) {
+        return Err(AccessError::NotApproved);
+    }
+    let text = std::str::from_utf8(&text).map_err(|_| AccessError::Invalid("not UTF-8".into()))?;
+    Ok((load_str(text)?, digest))
 }
 
 fn secure(path: &Path) -> Result<(), AccessError> {
@@ -436,6 +639,10 @@ pub fn render_install(selection: &InstallSelection) -> Result<String, AccessErro
 
 pub fn write_private(path: &Path, text: &str) -> Result<(), AccessError> {
     load_str(text)?;
+    write_bytes_private(path, text.as_bytes())
+}
+
+fn write_bytes_private(path: &Path, bytes: &[u8]) -> Result<(), AccessError> {
     #[cfg(unix)]
     {
         use std::io::Write;
@@ -447,46 +654,103 @@ pub fn write_private(path: &Path, text: &str) -> Result<(), AccessError> {
             .mode(0o600)
             .open(path)
             .map_err(|_| AccessError::Unavailable)?;
-        file.write_all(text.as_bytes())
+        file.write_all(bytes)
             .map_err(|_| AccessError::Unavailable)?;
     }
     #[cfg(not(unix))]
     {
-        std::fs::write(path, text).map_err(|_| AccessError::Unavailable)?;
+        std::fs::write(path, bytes).map_err(|_| AccessError::Unavailable)?;
     }
     Ok(())
 }
 
-/// Run one listed entry. Unlisted names return `not_allowed` and do not start a process.
+/// Run one listed entry without confinement, cancellation or the approval
+/// check. Unlisted names return `not_allowed` and do not start a process.
 /// The gateway is not consulted.
 pub async fn execute<F>(
     path: &Path,
     tool: &str,
     args: &Value,
+    on_chunk: F,
+) -> Result<RunOutput, AccessError>
+where
+    F: FnMut(Stream, &str) + Send,
+{
+    let exec = Exec {
+        confinement: &Unconfined,
+        cancel: None,
+        require_approval: false,
+    };
+    execute_with(path, tool, args, exec, on_chunk).await
+}
+
+/// Run one listed entry. The file is read again on every call. With
+/// `require_approval`, a file that differs from the approved one returns
+/// `access_file_changed` and starts nothing.
+pub async fn execute_with<F>(
+    path: &Path,
+    tool: &str,
+    args: &Value,
+    exec: Exec<'_>,
     mut on_chunk: F,
 ) -> Result<RunOutput, AccessError>
 where
     F: FnMut(Stream, &str) + Send,
 {
-    let file = load_path(path)?;
+    let file = if exec.require_approval {
+        match load_approved(path) {
+            Ok((file, _)) => file,
+            Err(AccessError::NotApproved) => return Ok(blocked("access_file_changed")),
+            Err(e) => return Err(e),
+        }
+    } else {
+        load_path(path)?
+    };
     let Some(entry) = file.entries.iter().find(|e| e.name == tool) else {
-        return Ok(RunOutput {
-            exit_code: None,
-            timed_out: false,
-            error_code: Some("not_allowed".into()),
-            stdout: String::new(),
-            stderr: String::new(),
-            timeout_label: DEFAULT_TIMEOUT.into(),
-        });
+        return Ok(blocked("not_allowed"));
     };
     #[cfg(not(unix))]
     {
-        let _ = (args, &mut on_chunk);
+        let _ = (args, &mut on_chunk, exec);
         return Ok(refused(entry, "unavailable"));
     }
     #[cfg(unix)]
     {
-        run_unix(entry, args, &mut on_chunk).await
+        run_unix(entry, args, exec, &mut on_chunk).await
+    }
+}
+
+/// Run an entry that did not come from the file. The device uses this to
+/// test its confinement with a command of its own before it accepts calls.
+pub async fn run_entry<F>(
+    entry: &AllowEntry,
+    args: &Value,
+    exec: Exec<'_>,
+    mut on_chunk: F,
+) -> Result<RunOutput, AccessError>
+where
+    F: FnMut(Stream, &str) + Send,
+{
+    #[cfg(not(unix))]
+    {
+        let _ = (args, &mut on_chunk, exec);
+        return Ok(refused(entry, "unavailable"));
+    }
+    #[cfg(unix)]
+    {
+        run_unix(entry, args, exec, &mut on_chunk).await
+    }
+}
+
+fn blocked(code: &str) -> RunOutput {
+    RunOutput {
+        exit_code: None,
+        timed_out: false,
+        error_code: Some(code.into()),
+        stdout: String::new(),
+        stderr: String::new(),
+        timeout_label: DEFAULT_TIMEOUT.into(),
+        detail: None,
     }
 }
 
@@ -498,13 +762,50 @@ fn refused(entry: &AllowEntry, code: &str) -> RunOutput {
         stdout: String::new(),
         stderr: String::new(),
         timeout_label: entry.timeout_label.clone(),
+        detail: None,
     }
+}
+
+/// The environment a command starts with. The daemon's own environment is
+/// not inherited; only the base names, `LC_*` and the entry's `env` list are copied.
+pub fn launch_env(entry: &AllowEntry) -> Vec<(String, String)> {
+    let mut names: BTreeSet<String> = BASE_ENV.iter().map(|n| n.to_string()).collect();
+    names.extend(entry.env.iter().cloned());
+    let mut out = Vec::new();
+    for (name, value) in std::env::vars_os() {
+        let (Some(name), Some(value)) = (name.to_str(), value.to_str()) else {
+            continue;
+        };
+        if names.contains(name) || name.starts_with("LC_") {
+            out.push((name.to_string(), value.to_string()));
+        }
+    }
+    out.sort();
+    out
+}
+
+/// A placeholder value that starts with `-` at the start of an argument
+/// would be read by the program as one of its own options.
+#[cfg(unix)]
+fn starts_an_option(run: &[String], values: &BTreeMap<String, String>) -> bool {
+    run.iter().any(|part| {
+        let Some(rest) = part.strip_prefix('{') else {
+            return false;
+        };
+        let Some(end) = rest.find('}') else {
+            return false;
+        };
+        values
+            .get(&rest[..end])
+            .is_some_and(|value| value.starts_with('-'))
+    })
 }
 
 #[cfg(unix)]
 async fn run_unix<F>(
     entry: &AllowEntry,
     args: &Value,
+    exec: Exec<'_>,
     on_chunk: &mut F,
 ) -> Result<RunOutput, AccessError>
 where
@@ -531,6 +832,9 @@ where
                     return Ok(refused(entry, "invalid_args"));
                 }
                 values.insert(key.clone(), text.to_string());
+            }
+            if starts_an_option(run, &values) {
+                return Ok(refused(entry, "invalid_args"));
             }
             let argv = run
                 .iter()
@@ -572,7 +876,56 @@ where
             )
         }
     };
-    spawn(entry, &program, &argv, cwd.as_deref(), on_chunk).await
+    let launch = Launch {
+        program,
+        args: argv.into_iter().skip(1).collect(),
+        cwd,
+        env: launch_env(entry),
+    };
+    let confined = match exec.confinement.wrap(entry, launch) {
+        Ok(confined) => confined,
+        Err(detail) => {
+            let mut out = refused(entry, "confinement_failed");
+            out.detail = Some(detail);
+            return Ok(out);
+        }
+    };
+    spawn(
+        entry,
+        confined.launch,
+        confined.monitor,
+        exec.cancel,
+        on_chunk,
+    )
+    .await
+}
+
+/// Splits stderr into lines and keeps the part of each that the command wrote.
+#[cfg(unix)]
+fn command_stderr(
+    pending: &mut String,
+    text: &str,
+    monitor: &mut dyn Monitor,
+    flush: bool,
+) -> String {
+    const LONGEST_LINE: usize = 16 * 1024;
+    pending.push_str(text);
+    let mut out = String::new();
+    while let Some(pos) = pending.find('\n') {
+        let line: String = pending.drain(..=pos).collect();
+        let body = line.trim_end_matches(['\n', '\r']);
+        let kept = monitor.command_part(body);
+        if kept.len() == body.len() {
+            out.push_str(&line);
+        } else {
+            out.push_str(kept);
+        }
+    }
+    if flush || pending.len() > LONGEST_LINE {
+        let rest = std::mem::take(pending);
+        out.push_str(monitor.command_part(&rest));
+    }
+    out
 }
 
 fn substitute(part: &str, values: &BTreeMap<String, String>) -> Result<String, ()> {
@@ -650,9 +1003,9 @@ impl Drop for Group {
 #[cfg(unix)]
 async fn spawn<F>(
     entry: &AllowEntry,
-    program: &str,
-    argv: &[String],
-    cwd: Option<&Path>,
+    launch: Launch,
+    mut monitor: Option<Box<dyn Monitor>>,
+    mut cancel: Option<tokio::sync::watch::Receiver<bool>>,
     on_chunk: &mut F,
 ) -> Result<RunOutput, AccessError>
 where
@@ -661,22 +1014,35 @@ where
     use std::process::Stdio;
     use tokio::process::Command;
 
-    let mut cmd = Command::new(program);
-    if argv.len() > 1 {
-        cmd.args(&argv[1..]);
-    }
-    if let Some(cwd) = cwd {
+    let mut cmd = Command::new(&launch.program);
+    cmd.args(&launch.args);
+    if let Some(cwd) = &launch.cwd {
         cmd.current_dir(cwd);
     }
-    cmd.stdin(Stdio::null())
+    cmd.env_clear()
+        .envs(launch.env.iter().map(|(k, v)| (k, v)))
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true)
         .process_group(0);
+    if cancel.as_ref().is_some_and(|c| *c.borrow()) {
+        return Ok(refused(entry, "cancelled"));
+    }
     let mut child = match cmd.spawn() {
         Ok(child) => child,
-        Err(_) => return Ok(refused(entry, "unavailable")),
+        Err(_) => {
+            let code = if monitor.is_some() {
+                "confinement_failed"
+            } else {
+                "unavailable"
+            };
+            return Ok(refused(entry, code));
+        }
     };
+    if let Some(monitor) = monitor.as_mut() {
+        monitor.started(child.id());
+    }
     let mut group = Group(child.id().and_then(|id| i32::try_from(id).ok()));
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
@@ -690,7 +1056,28 @@ where
     let mut err = String::new();
     let mut timed_out = false;
     let mut limit = false;
+    let mut cancelled = false;
     let mut pipes_open = true;
+    let mut err_pending = String::new();
+    let mut take = |stream: Stream,
+                    text: String,
+                    out: &mut String,
+                    err: &mut String,
+                    monitor: &mut Option<Box<dyn Monitor>>,
+                    flush: bool| {
+        match stream {
+            Stream::Stdout => take_chunk(out, stream, &text, on_chunk),
+            Stream::Stderr => {
+                let text = match monitor.as_mut() {
+                    Some(monitor) => {
+                        command_stderr(&mut err_pending, &text, monitor.as_mut(), flush)
+                    }
+                    None => text,
+                };
+                take_chunk(err, stream, &text, on_chunk)
+            }
+        }
+    };
     let status = loop {
         tokio::select! {
             biased;
@@ -699,12 +1086,22 @@ where
                     pipes_open = false;
                     continue;
                 };
-                let hit = match stream {
-                    Stream::Stdout => take_chunk(&mut out, stream, &text, on_chunk),
-                    Stream::Stderr => take_chunk(&mut err, stream, &text, on_chunk),
-                };
-                if hit {
+                if take(stream, text, &mut out, &mut err, &mut monitor, false) {
                     limit = true;
+                    group.kill();
+                    break child.wait().await.ok();
+                }
+            }
+            changed = async {
+                match cancel.as_mut() {
+                    Some(cancel) => cancel.changed().await.is_ok(),
+                    None => std::future::pending().await,
+                }
+            } => {
+                if !changed {
+                    cancel = None;
+                } else if cancel.as_ref().is_some_and(|c| *c.borrow()) {
+                    cancelled = true;
                     group.kill();
                     break child.wait().await.ok();
                 }
@@ -723,11 +1120,7 @@ where
     // A process that left the group can still hold a pipe open.
     let drained = tokio::time::timeout(Duration::from_secs(2), async {
         while let Some((stream, text)) = rx.recv().await {
-            let hit = match stream {
-                Stream::Stdout => take_chunk(&mut out, stream, &text, on_chunk),
-                Stream::Stderr => take_chunk(&mut err, stream, &text, on_chunk),
-            };
-            if hit {
+            if take(stream, text, &mut out, &mut err, &mut monitor, false) {
                 limit = true;
             }
         }
@@ -737,21 +1130,50 @@ where
         stdout_task.abort();
         stderr_task.abort();
     }
-    let exit_code = status.and_then(|s| s.code());
-    let error_code = if limit {
-        Some("output_limit".into())
+    if take(
+        Stream::Stderr,
+        String::new(),
+        &mut out,
+        &mut err,
+        &mut monitor,
+        true,
+    ) {
+        limit = true;
+    }
+    let wrapper_exit = status.and_then(|s| s.code());
+    let stopped = limit || timed_out || cancelled;
+    let verdict = match monitor.as_mut() {
+        Some(monitor) if !stopped => monitor.verdict(wrapper_exit),
+        _ => Verdict::Exited(wrapper_exit),
+    };
+    let mut detail = None;
+    let (exit_code, error_code) = if limit {
+        (None, Some("output_limit"))
     } else if timed_out {
-        Some("timed_out".into())
+        (None, Some("timed_out"))
+    } else if cancelled {
+        (None, Some("cancelled"))
     } else {
-        None
+        match verdict {
+            Verdict::Exited(code) => (code, None),
+            Verdict::TimedOut => {
+                timed_out = true;
+                (None, Some("timed_out"))
+            }
+            Verdict::Failed(why) => {
+                detail = Some(why);
+                (None, Some("confinement_failed"))
+            }
+        }
     };
     Ok(RunOutput {
-        exit_code: if timed_out || limit { None } else { exit_code },
+        exit_code,
         timed_out,
-        error_code,
+        error_code: error_code.map(str::to_string),
         stdout: out,
         stderr: err,
         timeout_label: entry.timeout_label.clone(),
+        detail,
     })
 }
 
@@ -1090,6 +1512,309 @@ in = ["~/code/app", "~/code/other"]
         assert_eq!(out, "aé€😀");
         let mut bad = vec![b'x', 0xff, b'y'];
         assert_eq!(take_utf8(&mut bad), "x\u{FFFD}y");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn confinement_fields_parse_and_reject_bad_values() {
+        std::env::set_var("HOME", "/home/owner");
+        let file = load_str(
+            "[[allow]]\nname=\"w\"\ndescription=\"d\"\nshell=true\nin=\"/srv/app\"\nnetwork=true\nread=[\"~/.cargo\"]\nwrite=[\"/var/cache/app\"]\nenv=[\"CARGO_HOME\"]\n",
+        )
+        .unwrap();
+        let entry = &file.entries[0];
+        assert!(entry.network);
+        assert_eq!(entry.read, vec![PathBuf::from("/home/owner/.cargo")]);
+        assert_eq!(entry.write, vec![PathBuf::from("/var/cache/app")]);
+        assert_eq!(entry.env, vec!["CARGO_HOME".to_string()]);
+        let plain = load_str("[[allow]]\nname=\"t\"\ndescription=\"d\"\nrun=[\"true\"]\n").unwrap();
+        assert!(!plain.entries[0].network);
+        assert!(plain.entries[0].read.is_empty());
+        for bad in [
+            "read=[\"relative/dir\"]",
+            "write=[\"\"]",
+            "env=[\"1BAD\"]",
+            "env=[\"A=B\"]",
+            "network=\"yes\"",
+        ] {
+            let text = format!("[[allow]]\nname=\"t\"\ndescription=\"d\"\nrun=[\"true\"]\n{bad}\n");
+            assert!(load_str(&text).is_err(), "{bad}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn commands_start_with_a_cleared_environment() {
+        let dir = tempfile::tempdir().unwrap();
+        std::env::set_var("FINTETHER_TEST_SECRET", "do-not-leak");
+        std::env::set_var("FINTETHER_TEST_PASSED", "passed-on");
+        let path = write_sample(
+            dir.path(),
+            "[[allow]]\nname=\"w\"\ndescription=\"d\"\nshell=true\nin=[\"/tmp\"]\ntimeout=\"10s\"\nenv=[\"FINTETHER_TEST_PASSED\"]\n",
+        );
+        let out = execute(&path, "w", &json!({"command": "env"}), |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(out.exit_code, Some(0));
+        assert!(!out.stdout.contains("do-not-leak"), "{}", out.stdout);
+        assert!(out.stdout.contains("FINTETHER_TEST_PASSED=passed-on"));
+        assert!(out.stdout.contains("PATH="));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn placeholder_value_cannot_become_an_option() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_sample(
+            dir.path(),
+            "[[allow]]\nname=\"show\"\ndescription=\"d\"\nrun=[\"/bin/echo\",\"{text}\",\"--tag={tag}\"]\ntimeout=\"5s\"\nargs={text=\"text\",tag=\"tag\"}\n",
+        );
+        let refused = execute(
+            &path,
+            "show",
+            &json!({"text": "--help", "tag": "x"}),
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(refused.error_code.as_deref(), Some("invalid_args"));
+        assert!(refused.stdout.is_empty());
+        let ok = execute(
+            &path,
+            "show",
+            &json!({"text": "a-b", "tag": "-inside"}),
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(ok.exit_code, Some(0));
+        assert_eq!(ok.stdout, "a-b --tag=-inside\n");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn changed_allow_list_does_not_run_until_approved_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = "[[allow]]\nname=\"echo_ok\"\ndescription=\"Echo\"\nrun=[\"/bin/echo\",\"hi\"]\ntimeout=\"5s\"\n";
+        let path = write_sample(dir.path(), body);
+        let exec = || Exec {
+            confinement: &Unconfined,
+            cancel: None,
+            require_approval: true,
+        };
+        let before = execute_with(&path, "echo_ok", &json!({}), exec(), |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(before.error_code.as_deref(), Some("access_file_changed"));
+        assert_eq!(load_approved(&path).unwrap_err(), AccessError::NotApproved);
+
+        let digest = approve(&path).unwrap();
+        assert_eq!(digest, digest_of(body.as_bytes()));
+        assert_eq!(approved_digest(&path), Some(digest.clone()));
+        let ok = execute_with(&path, "echo_ok", &json!({}), exec(), |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(ok.exit_code, Some(0));
+
+        let widened = format!(
+            "{body}\n[[allow]]\nname=\"anything\"\ndescription=\"Shell\"\nshell=true\nin=[\"/tmp\"]\n"
+        );
+        write_sample(dir.path(), &widened);
+        let mut chunks = 0;
+        for tool in ["anything", "echo_ok"] {
+            let args = if tool == "anything" {
+                json!({"command": "echo pwned"})
+            } else {
+                json!({})
+            };
+            let out = execute_with(&path, tool, &args, exec(), |_, _| chunks += 1)
+                .await
+                .unwrap();
+            assert_eq!(out.error_code.as_deref(), Some("access_file_changed"));
+        }
+        assert_eq!(chunks, 0);
+
+        approve(&path).unwrap();
+        let out = execute_with(
+            &path,
+            "anything",
+            &json!({"command": "echo fine"}),
+            exec(),
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(out.stdout, "fine\n");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn approval_record_must_be_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = write_sample(
+            dir.path(),
+            "[[allow]]\nname=\"t\"\ndescription=\"d\"\nrun=[\"true\"]\n",
+        );
+        approve(&path).unwrap();
+        let record = dir.path().join(APPROVAL_FILE);
+        assert_eq!(
+            std::fs::metadata(&record).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        std::fs::set_permissions(&record, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(approved_digest(&path), None);
+        assert_eq!(load_approved(&path).unwrap_err(), AccessError::NotApproved);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancel_stops_the_whole_process_tree() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = workspace_file(dir.path(), "30m");
+        let pid_file = dir.path().join("pid");
+        let args = json!({
+            "command": format!("sleep 30 & echo $! > {}; echo ready; wait", pid_file.display())
+        });
+        let (stop, cancel) = tokio::sync::watch::channel(false);
+        let exec = Exec {
+            confinement: &Unconfined,
+            cancel: Some(cancel),
+            require_approval: false,
+        };
+        let started = std::time::Instant::now();
+        let out = execute_with(&path, "w", &args, exec, move |_, chunk| {
+            if chunk.contains("ready") {
+                let _ = stop.send(true);
+            }
+        })
+        .await
+        .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(out.error_code.as_deref(), Some("cancelled"));
+        assert!(out.exit_code.is_none());
+        assert!(!out.timed_out);
+        let pid: i32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(!alive(pid), "background child survived the cancel");
+    }
+
+    /// Stands in for a confining wrapper: `/bin/sh` prints wrapper lines on
+    /// stderr around the command and always exits 0 itself.
+    #[cfg(unix)]
+    struct FakeWrapper {
+        trailer: &'static str,
+    }
+
+    #[cfg(unix)]
+    struct FakeMonitor {
+        seen: Option<i32>,
+    }
+
+    #[cfg(unix)]
+    impl Monitor for FakeMonitor {
+        fn command_part<'a>(&mut self, line: &'a str) -> &'a str {
+            match line.find("wrapper: ") {
+                Some(at) => {
+                    if let Some(code) = line[at..].strip_prefix("wrapper: exit=") {
+                        self.seen = code.parse().ok();
+                    }
+                    &line[..at]
+                }
+                None => line,
+            }
+        }
+        fn verdict(&mut self, wrapper_exit: Option<i32>) -> Verdict {
+            match (wrapper_exit, self.seen) {
+                (Some(0), Some(code)) => Verdict::Exited(Some(code)),
+                _ => Verdict::Failed("no wrapper result".into()),
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    impl Confinement for FakeWrapper {
+        fn label(&self) -> &'static str {
+            "fake"
+        }
+        fn wrap(&self, _entry: &AllowEntry, launch: Launch) -> Result<Confined, String> {
+            if launch.args.iter().any(|a| a.contains("refuse-me")) {
+                return Err("policy refused".into());
+            }
+            let script = format!(
+                "echo 'wrapper: starting' >&2; \"$@\"; code=$?; printf '{}' \"$code\" >&2; exit 0",
+                self.trailer
+            );
+            let mut args = vec!["-c".to_string(), script, "sh".to_string(), launch.program];
+            args.extend(launch.args);
+            Ok(Confined {
+                launch: Launch {
+                    program: "/bin/sh".into(),
+                    args,
+                    ..launch
+                },
+                monitor: Some(Box::new(FakeMonitor { seen: None })),
+            })
+        }
+    }
+
+    #[cfg(unix)]
+    async fn run_wrapped(wrapper: &FakeWrapper, command: &str) -> RunOutput {
+        let dir = tempfile::tempdir().unwrap();
+        let path = workspace_file(dir.path(), "10s");
+        let exec = Exec {
+            confinement: wrapper,
+            cancel: None,
+            require_approval: false,
+        };
+        execute_with(&path, "w", &json!({"command": command}), exec, |_, _| {})
+            .await
+            .unwrap()
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn wrapped_command_reports_its_own_exit_code_and_clean_stderr() {
+        let wrapper = FakeWrapper {
+            trailer: "wrapper: exit=%s\\n",
+        };
+        let out = run_wrapped(
+            &wrapper,
+            "echo out; echo warn >&2; printf partial >&2; exit 7",
+        )
+        .await;
+        assert_eq!(out.exit_code, Some(7));
+        assert!(out.error_code.is_none());
+        assert_eq!(out.stdout, "out\n");
+        assert_eq!(out.stderr, "warn\npartial");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn wrapper_without_a_result_fails_closed() {
+        let silent = FakeWrapper {
+            trailer: "wrapper: gave up %s\\n",
+        };
+        let out = run_wrapped(&silent, "exit 0").await;
+        assert_eq!(out.exit_code, None);
+        assert_eq!(out.error_code.as_deref(), Some("confinement_failed"));
+        assert_eq!(out.detail.as_deref(), Some("no wrapper result"));
+
+        let wrapper = FakeWrapper {
+            trailer: "wrapper: exit=%s\\n",
+        };
+        let refused = run_wrapped(&wrapper, "echo refuse-me").await;
+        assert_eq!(refused.error_code.as_deref(), Some("confinement_failed"));
+        assert_eq!(refused.detail.as_deref(), Some("policy refused"));
+        assert!(refused.stdout.is_empty());
     }
 
     #[cfg(unix)]
