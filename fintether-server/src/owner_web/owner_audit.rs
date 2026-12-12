@@ -63,6 +63,27 @@ impl OwnerAudit {
     pub(super) fn approval(&self, r: &crate::pairing_store::ApprovalRecord) -> anyhow::Result<()> {
         self.record("approval",serde_json::json!({"owner":r.owner,"request_id":r.needs.request_id,"call_id":r.call.call_id,"grant_id":format!("id:{}",r.grant_id),"device_id":r.call.device_id,"tool":r.call.tool,"args_digest":r.needs.args_digest,"state":r.state,"client_id_digest":format!("sha256:{}",hex::encode(Sha256::digest([b"cimd-client\0".as_slice(),r.client_id.as_bytes()].concat()))),"policy_version":r.needs.policy_version}))
     }
+    /// One Standard-path call: which agent asked which device for which
+    /// entry, and how it ended. Argument values and output stay out.
+    pub(super) fn standard_call(
+        &self,
+        client_id: &str,
+        device_id: &str,
+        tool: &str,
+        call_id: &str,
+        args_digest: &str,
+        result: &str,
+    ) -> anyhow::Result<()> {
+        self.record("standard_call",serde_json::json!({"call_id":call_id,"client_id":safe_url(client_id),"client_id_digest":client_digest(client_id),"device_id":device_id,"tool":tool,"args_digest":args_digest,"result":result}))
+    }
+    pub(super) fn standard_revoke(
+        &self,
+        client_id: &str,
+        device_id: &str,
+        result: &str,
+    ) -> anyhow::Result<()> {
+        self.record("standard_revoke",serde_json::json!({"client_id":safe_url(client_id),"client_id_digest":client_digest(client_id),"device_id":device_id,"result":result}))
+    }
     pub(super) fn read(
         &self,
         c: &fintether_protocol::owner_read::ReadCall,

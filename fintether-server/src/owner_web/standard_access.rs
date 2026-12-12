@@ -19,7 +19,7 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio_tungstenite::{tungstenite::Message, WebSocketStream};
 
 /// Largest WebSocket message on a standard device session. Covers the
@@ -43,6 +43,8 @@ pub(super) struct LiveCall {
 struct Slot {
     generation: u64,
     tx: mpsc::UnboundedSender<LiveCall>,
+    /// Set to true when the bind is revoked, so a running call stops at once.
+    revoked: watch::Sender<bool>,
 }
 
 #[derive(Default)]
@@ -52,13 +54,34 @@ pub(super) struct StandardLive {
 }
 
 impl StandardLive {
-    fn attach(&mut self, device_id: &str) -> (u64, mpsc::UnboundedReceiver<LiveCall>) {
+    fn attach(
+        &mut self,
+        device_id: &str,
+    ) -> (
+        u64,
+        mpsc::UnboundedReceiver<LiveCall>,
+        watch::Receiver<bool>,
+    ) {
         self.next = self.next.saturating_add(1);
         let generation = self.next;
         let (tx, rx) = mpsc::unbounded_channel();
-        self.sessions
-            .insert(device_id.to_string(), Slot { generation, tx });
-        (generation, rx)
+        let (revoked, revoked_rx) = watch::channel(false);
+        self.sessions.insert(
+            device_id.to_string(),
+            Slot {
+                generation,
+                tx,
+                revoked,
+            },
+        );
+        (generation, rx, revoked_rx)
+    }
+
+    /// Ends the device's session and tells it to stop a running call.
+    fn revoke(&mut self, device_id: &str) {
+        if let Some(slot) = self.sessions.remove(device_id) {
+            let _ = slot.revoked.send(true);
+        }
     }
 
     fn detach(&mut self, device_id: &str, generation: u64) {
@@ -587,6 +610,21 @@ impl OwnerApp {
         let (chunks_tx, mut chunks_rx) = mpsc::unbounded_channel();
         let (done_tx, mut done_rx) = oneshot::channel();
         let call_id = ulid::Ulid::new().to_string();
+        let args_digest = fintether_audit::hash_json(&args);
+        let mut audit = CallAudit {
+            log: self.owner_audit.clone(),
+            client_id,
+            device_id,
+            tool,
+            call_id: &call_id,
+            args_digest: &args_digest,
+            open: false,
+        };
+        // No call leaves the gateway without a record of who asked for what.
+        if audit.record("dispatched").is_err() {
+            return tool_text(json!({"error_code":"audit_unavailable"}), true);
+        }
+        audit.open = true;
         if sender
             .send(LiveCall {
                 call_id: call_id.clone(),
@@ -597,6 +635,7 @@ impl OwnerApp {
             })
             .is_err()
         {
+            audit.finish("offline");
             return tool_text(json!({"error_code":"offline","device_id":device_id}), true);
         }
         let mut stdout = String::new();
@@ -604,6 +643,17 @@ impl OwnerApp {
         let result = loop {
             tokio::select! {
                 biased;
+                // The agent closed its stream. Dropping the receivers tells
+                // the device session to cancel the command.
+                _ = async {
+                    match &events {
+                        Some(events) => events.closed().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    audit.finish("cancelled");
+                    return tool_text(json!({"error_code":"cancelled","device_id":device_id}), true);
+                }
                 chunk = chunks_rx.recv() => {
                     let Some((stream, text)) = chunk else {
                         break done_rx.await.unwrap_or_else(|_| json!({"error_code":"offline","device_id":device_id}));
@@ -635,7 +685,9 @@ impl OwnerApp {
                 obj.insert("stderr".into(), json!(stderr));
             }
         }
-        let is_error = body.get("error_code").and_then(|v| v.as_str()).is_some();
+        let error = body.get("error_code").and_then(|v| v.as_str());
+        audit.finish(error.unwrap_or("completed"));
+        let is_error = error.is_some();
         tool_text(body, is_error)
     }
 
@@ -884,9 +936,52 @@ impl OwnerApp {
             .standard_revoke(&client_id, device_id)
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
         if removed {
-            self.standard_live.lock().sessions.remove(device_id);
+            self.standard_live.lock().revoke(device_id);
         }
+        let _ = self.owner_audit.standard_revoke(
+            &client_id,
+            device_id,
+            if removed { "revoked" } else { "not_bound" },
+        );
         super::pairing::json_response(&json!({"revoked": removed}))
+    }
+}
+
+/// Records how a relayed call ended. A call whose request future is dropped
+/// (the agent closed the connection) is recorded as cancelled.
+struct CallAudit<'a> {
+    log: Arc<super::owner_audit::OwnerAudit>,
+    client_id: &'a str,
+    device_id: &'a str,
+    tool: &'a str,
+    call_id: &'a str,
+    args_digest: &'a str,
+    open: bool,
+}
+
+impl CallAudit<'_> {
+    fn record(&self, result: &str) -> anyhow::Result<()> {
+        self.log.standard_call(
+            self.client_id,
+            self.device_id,
+            self.tool,
+            self.call_id,
+            self.args_digest,
+            result,
+        )
+    }
+
+    fn finish(&mut self, result: &str) {
+        self.open = false;
+        let _ = self.record(result);
+    }
+}
+
+impl Drop for CallAudit<'_> {
+    fn drop(&mut self) {
+        if self.open {
+            let _ = self.record("cancelled");
+        }
     }
 }
 
@@ -990,7 +1085,8 @@ where
             let _ = store.standard_set_display_name(&device.device_id, name, now);
         }
     }
-    let (generation, mut calls) = app.standard_live.lock().attach(&device.device_id);
+    let (generation, mut calls, mut revoked) = app.standard_live.lock().attach(&device.device_id);
+    let mut revocable = true;
     let _ = ws
         .send(Message::Text(json!({"type":"ready"}).to_string()))
         .await;
@@ -1016,10 +1112,41 @@ where
                 let mut finished = false;
                 let cap = tokio::time::sleep(CALL_CAP);
                 tokio::pin!(cap);
+                let cancel = json!({"type": "cancel", "call_id": call_id}).to_string();
                 loop {
                     let msg = tokio::select! {
                         msg = ws.next() => msg,
-                        _ = &mut cap => break,
+                        _ = &mut cap => {
+                            let _ = ws.send(Message::Text(cancel.clone())).await;
+                            break;
+                        }
+                        // The agent stopped waiting. The command must not keep running.
+                        _ = async {
+                            match done.as_mut() {
+                                Some(done) => done.closed().await,
+                                None => std::future::pending().await,
+                            }
+                        } => {
+                            let _ = ws.send(Message::Text(cancel.clone())).await;
+                            done = None;
+                            finished = true;
+                            break;
+                        }
+                        change = revoked.changed(), if revocable => {
+                            if change.is_err() {
+                                // A newer session replaced this one; nothing was revoked.
+                                revocable = false;
+                                continue;
+                            }
+                            if !*revoked.borrow() {
+                                continue;
+                            }
+                            let _ = ws.send(Message::Text(cancel.clone())).await;
+                            if let Some(done) = done.take() {
+                                let _ = done.send(json!({"error_code":"revoked"}));
+                            }
+                            break;
+                        }
                     };
                     let text = match msg {
                         Some(Ok(Message::Text(text))) => text,
@@ -1064,6 +1191,13 @@ where
                     _ => {}
                 }
             }
+            change = revoked.changed(), if revocable => {
+                match change {
+                    Ok(()) if *revoked.borrow() => break,
+                    Ok(()) => {}
+                    Err(_) => revocable = false,
+                }
+            }
         }
     }
     app.standard_live
@@ -1076,7 +1210,8 @@ pub(super) fn attach_for_test(
     app: &OwnerApp,
     device_id: &str,
 ) -> (u64, mpsc::UnboundedReceiver<LiveCall>) {
-    app.standard_live.lock().attach(device_id)
+    let (generation, calls, _) = app.standard_live.lock().attach(device_id);
+    (generation, calls)
 }
 
 #[allow(dead_code)]

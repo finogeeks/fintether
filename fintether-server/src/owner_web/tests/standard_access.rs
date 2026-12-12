@@ -811,3 +811,211 @@ async fn dcr_register_accepts_more_than_four_redirect_uris() {
     let doc: serde_json::Value = serde_json::from_str(registered.body()).unwrap();
     assert_eq!(doc["redirect_uris"].as_array().unwrap().len(), 5);
 }
+
+type DeviceSocket = tokio_tungstenite::WebSocketStream<tokio::io::DuplexStream>;
+
+/// A device session over an in-memory socket, after `hello` and `ready`.
+async fn live_device(app: &std::sync::Arc<OwnerApp>, device: &Device) -> DeviceSocket {
+    use futures::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::{protocol::Role, Message};
+    use tokio_tungstenite::WebSocketStream;
+
+    let (server_io, client_io) = tokio::io::duplex(1 << 20);
+    let server = WebSocketStream::from_raw_socket(
+        server_io,
+        Role::Server,
+        Some(super::super::transport::ws_config(true)),
+    )
+    .await;
+    tokio::spawn(super::super::standard_access::session(app.clone(), server));
+    let mut ws = WebSocketStream::from_raw_socket(client_io, Role::Client, None).await;
+    ws.send(Message::Text(
+        serde_json::json!({"type":"hello","device_token":device.token,"tools":[{"name":"build"}]})
+            .to_string(),
+    ))
+    .await
+    .unwrap();
+    let ready = ws.next().await.unwrap().unwrap();
+    assert!(ready.to_text().unwrap().contains("ready"));
+    ws
+}
+
+async fn next_frame(ws: &mut DeviceSocket) -> Option<serde_json::Value> {
+    use futures::StreamExt;
+    use tokio_tungstenite::tungstenite::Message;
+    loop {
+        let msg = tokio::time::timeout(std::time::Duration::from_secs(5), ws.next())
+            .await
+            .expect("frame within 5s")?
+            .ok()?;
+        match msg {
+            Message::Text(text) => return serde_json::from_str(&text).ok(),
+            Message::Close(_) => return None,
+            _ => {}
+        }
+    }
+}
+
+fn call_build(agent: &Agent, device: &Device, id: u64) -> hyper::Request<String> {
+    mcp(
+        &agent.token,
+        serde_json::json!({
+            "jsonrpc":"2.0","id":id,"method":"tools/call",
+            "params":{"name":"call_device_tool","arguments":{
+                "device_id": device.id, "tool":"build","args":{"target":"release"}
+            }}
+        }),
+    )
+}
+
+fn standard_audit(dir: &tempfile::TempDir) -> Vec<serde_json::Value> {
+    let path = dir.path().join("auth/owner-audit.jsonl");
+    assert!(fintether_audit::verify_chain(&path).unwrap().ok);
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .filter(|record| {
+            record["kind"]
+                .as_str()
+                .is_some_and(|kind| kind.starts_with("standard_"))
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn agent_that_stops_waiting_cancels_the_call_on_the_device() {
+    use futures::SinkExt;
+    use tokio_tungstenite::tungstenite::Message;
+
+    let (dir, app, _) = make();
+    provision(&app).await;
+    let (agent, device) = sign_in(&app, "desk").await;
+    let mut ws = live_device(&app, &device).await;
+
+    let waiting = {
+        let app = app.clone();
+        let request = call_build(&agent, &device, 1);
+        tokio::spawn(async move { app.route(Context::PublicTls, peer(), request).await })
+    };
+    let call = next_frame(&mut ws).await.expect("call frame");
+    assert_eq!(call["type"], "call");
+    let first_id = call["call_id"].as_str().unwrap().to_string();
+
+    // The agent's connection goes away: its request future is dropped.
+    waiting.abort();
+    let cancel = next_frame(&mut ws).await.expect("cancel frame");
+    assert_eq!(cancel["type"], "cancel");
+    assert_eq!(cancel["call_id"], first_id.as_str());
+
+    // The device answers the cancelled call late; the session stays usable.
+    ws.send(Message::Text(
+        serde_json::json!({"type":"result","call_id":first_id,"exit_code":null,"timed_out":false,"error_code":"cancelled"})
+            .to_string(),
+    ))
+    .await
+    .unwrap();
+    let second = {
+        let app = app.clone();
+        let request = call_build(&agent, &device, 2);
+        tokio::spawn(async move { app.route(Context::PublicTls, peer(), request).await })
+    };
+    let call = next_frame(&mut ws).await.expect("second call frame");
+    let second_id = call["call_id"].as_str().unwrap().to_string();
+    assert_ne!(second_id, first_id);
+    ws.send(Message::Text(
+        serde_json::json!({"type":"result","call_id":second_id,"exit_code":0,"timed_out":false,"timeout":"5s"})
+            .to_string(),
+    ))
+    .await
+    .unwrap();
+    let reply = second.await.unwrap();
+    let body: serde_json::Value = serde_json::from_str(reply.body()).unwrap();
+    let text = body["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("\"exit_code\":0"), "{text}");
+
+    let records = standard_audit(&dir);
+    let results: Vec<(&str, &str)> = records
+        .iter()
+        .map(|r| {
+            (
+                r["payload"]["call_id"].as_str().unwrap(),
+                r["payload"]["result"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        results,
+        vec![
+            (first_id.as_str(), "dispatched"),
+            (first_id.as_str(), "cancelled"),
+            (second_id.as_str(), "dispatched"),
+            (second_id.as_str(), "completed"),
+        ]
+    );
+    let first = &records[0]["payload"];
+    assert_eq!(first["device_id"], device.id.as_str());
+    assert_eq!(first["tool"], "build");
+    assert!(first["client_id_digest"]
+        .as_str()
+        .unwrap()
+        .starts_with("sha256:"));
+    assert_eq!(first["args_digest"].as_str().unwrap().len(), 64);
+    assert!(
+        !records.iter().any(|r| r.to_string().contains("release")),
+        "argument values stay out of the audit log"
+    );
+}
+
+#[tokio::test]
+async fn revoking_a_bind_stops_the_running_call_and_ends_the_session() {
+    let (dir, app, _) = make();
+    provision(&app).await;
+    let (agent, device) = sign_in(&app, "desk").await;
+    let mut ws = live_device(&app, &device).await;
+
+    let waiting = {
+        let app = app.clone();
+        let request = call_build(&agent, &device, 1);
+        tokio::spawn(async move { app.route(Context::PublicTls, peer(), request).await })
+    };
+    let call = next_frame(&mut ws).await.expect("call frame");
+    let call_id = call["call_id"].as_str().unwrap().to_string();
+
+    let revoked = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            json_bearer_request(
+                "/v1/device-binds/revoke",
+                serde_json::json!({"device_id": device.id}),
+                &agent.token,
+            ),
+        )
+        .await;
+    assert_eq!(revoked.status(), 200, "{}", revoked.body());
+
+    let cancel = next_frame(&mut ws).await.expect("cancel frame");
+    assert_eq!(cancel["type"], "cancel");
+    assert_eq!(cancel["call_id"], call_id.as_str());
+    assert!(next_frame(&mut ws).await.is_none(), "the session is closed");
+
+    let reply = waiting.await.unwrap();
+    let body: serde_json::Value = serde_json::from_str(reply.body()).unwrap();
+    let text = body["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(text.contains("\"error_code\":\"revoked\""), "{text}");
+    assert_eq!(body["result"]["isError"], true);
+
+    let kinds: Vec<(String, String)> = standard_audit(&dir)
+        .iter()
+        .map(|r| {
+            (
+                r["kind"].as_str().unwrap().to_string(),
+                r["payload"]["result"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert!(kinds.contains(&("standard_call".into(), "dispatched".into())));
+    assert!(kinds.contains(&("standard_revoke".into(), "revoked".into())));
+    assert!(kinds.contains(&("standard_call".into(), "revoked".into())));
+}
