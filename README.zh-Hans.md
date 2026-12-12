@@ -140,7 +140,8 @@ curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/instal
 | 加密 | 智能体和设备通过 HTTPS/TLS 连接网关，并校验证书。使用私有 CA 时，设备信任你提供给它的 CA 文件（`FINTETHER_TLS_CA_FILE`）。没有跳过校验的选项。 |
 | 设备只能凭一次性码加入 | 智能体登录页面上的登录码，或智能体签发的绑定码。10 分钟内有效，只能使用一次。你在设备上确认智能体 |
 | 智能体访问 | OAuth 2.1 + PKCE。每次登录都要在设备上批准，所以仅凭 `client_id` 拿不到令牌。没有有效令牌的调用者会被拒绝 |
-| 设备上 | `access.toml`。列出的条目在被调用时运行；未列出的名字会被拒绝，即使网关转发了它们。`in` 是起始目录。FinShield 是另一个产品，它可以限制命令 |
+| 设备上 | `access.toml`。列出的条目在被调用时运行；未列出的名字会被拒绝，即使网关转发了它们。文件被修改后，在你到终端上批准（`fintetherd approve-access`）之前会被拒绝。`in` 是起始目录；如果用 FinShield（另一个产品）运行设备，命令会被限制在各自的文件夹内 |
+| 停止与记录 | 智能体不再等待、绑定被撤销或到达时限时，调用连同它启动的一切都会停止。设备和网关各自保存一份可发现篡改的调用日志，不含命令行和输出 |
 | 撤销 | 智能体可以移除一台设备（`POST /v1/device-binds/revoke`）。扩大一台设备允许的范围只能在那台设备上进行 |
 
 详情：[安全检查清单](docs/gateway-setup.zh-Hans.md#安全检查清单)、[SECURITY.md](SECURITY.md)。
@@ -149,7 +150,7 @@ curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/instal
 
 [FinShield](https://github.com/finogeeks/finsafe) 限制 AI 工具在你电脑上能做什么：可以使用哪些文件、程序和网络连接。免费，可选，但强烈建议使用。
 
-FinTether 决定智能体可以在设备上调用*哪些*命令。FinShield 用操作系统级的沙箱限制命令*如何*运行。工作区条目的 `in` 只是起始目录；真正能限制这些命令的是 FinShield。从 `fintetherd connect` 通过 FinShield 运行 `access.toml` 条目，目前还不在当前的 `main` 中。[docs/finshield.zh-Hans.md](docs/finshield.zh-Hans.md) 介绍了如何在设备上安装和检查 FinShield。
+FinTether 决定智能体可以在设备上调用*哪些*命令。FinShield 用操作系统级的沙箱限制命令*如何*运行。没有它时，工作区条目的 `in` 只是起始目录。用 `fintetherd connect --execution-backend finsafe` 启动后，`access.toml` 的每个条目都在限制之下运行：只能写入自己的文件夹，接触不到设备的令牌、密钥和允许清单，并且没有网络，除非条目允许。如果 FinShield 无法限制一条测试命令，设备会拒绝启动。这已在 Linux 上测试；macOS 尚未验证。[docs/finshield.zh-Hans.md](docs/finshield.zh-Hans.md) 介绍了如何安装 FinShield、如何用它运行 `fintetherd`，以及有哪些局限。
 
 ## 发布状态与平台
 

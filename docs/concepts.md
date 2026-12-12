@@ -88,7 +88,7 @@ If the device is offline or `fintetherd connect` is not running, the call fails 
 | **Bind** | Linking a device to one agent, at `fintetherd install`. You type a one-time code and confirm the agent on the device's terminal. | `pairing.json` in the data folder |
 | **Sign-in code** | A one-time code (`XXXX-XXXX-XXXX-XXXX`, 10 minutes) shown on the agent's sign-in page. Typed into `install` for the agent's first device, or into `approve-signin` for a later sign-in. | `/oauth/authorize` page |
 | **Binding code** | A one-time code the signed-in agent mints to add another computer. Same format and lifetime. | `POST /v1/device-binding-codes` |
-| **`access.toml`** | The allow-list on the device. Each `[[allow]]` entry is one tool. Listed entries run when called; anything else is refused on the device. Mode `0600`. | `<data-dir>/access.toml` |
+| **`access.toml`** | The allow-list on the device. Each `[[allow]]` entry is one tool. Listed entries run when called; anything else is refused on the device. An edited file is refused until you approve it with `fintetherd approve-access`. Mode `0600`. | `<data-dir>/access.toml` |
 | **Workspace entry** | An entry with `shell = true`: the agent supplies a command line, which starts in one of the folders you named. | `in = ["~/code/app"]` |
 | **Named command** | An entry with one exact argv, optionally with `{placeholders}` the agent fills in. | `run = ["make", "build"]` |
 | **`in`** | The starting directory for an entry. It is not a confinement wall: a command can reach anything your user account can. | |

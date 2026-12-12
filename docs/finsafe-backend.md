@@ -81,6 +81,7 @@ Successful tool calls record `execution_backend`, `selected_backend`, `policy_di
 |-------|----------------|
 | Most integration tests | `finsafe_fake` when `FINSAFE_BIN` unset |
 | `finsafe_e2e`, `finsafe_mcp_stdio_*` on Ubuntu/macOS CI | Real `FINSAFE_BIN` (`FINTETHER_REQUIRE_REAL_FINSAFE=1`) |
+| `standard_access_e2e` (`real_finshield_confines_calls_end_to_end`), `fintetherd` `finsafe::standard` and `guarded_boundary::real_finshield` on Ubuntu CI | Real `FINSAFE_BIN`; skipped when `FINTETHER_REQUIRE_REAL_FINSAFE` is not `1` |
 | Windows CI | `finsafe_fake` only |
 
 ## FinClaw remote-control CI
@@ -106,5 +107,23 @@ The Standard signed owner transport (`fintetherd pair`, `bootstrap-proof`, `conn
 Owner path covers built-in FS tools plus **declared command tools** from `tools.toml` (not MCP managed environments). On startup, `connect` prints `Execution backend: builtin|finsafe` and appends an `execution_backend` audit event.
 
 Choosing `builtin` is an explicit operator choice to use in-process execution; it is never automatic recovery when `finsafe` was selected and fails.
+
+### Standard `access.toml` path (`install` / `connect`)
+
+When the data folder holds `access.toml`, `connect --execution-backend finsafe` runs every allow-list entry through FinShield. `--read-root` and `--policy-file` are not used on this path. Owner-facing guide: [FinShield and fintetherd](finshield.md). Design: [Standard path: device access control and FinShield confinement](design/2026-12-13_standard-path-device-access.md).
+
+```text
+finsafe --policy <data-dir>/finsafe-policies/standard-<entry>.yaml run /usr/bin/env NAME=VALUE … <program> [args...]
+```
+
+- **Policy per entry** (`fintetherd/src/finsafe/standard.rs`): `read_write_paths` are the entry's `in` and `write` folders; `read_only_paths` are the system folders, the resolved program and the entry's `read` folders; `deny_read_paths` is the device data folder as a literal path; `network` is `none` unless the entry sets `network = true`; `allow_fallback: false`; `stdio.mode: inherit`; resource limits `max` with `timeout_ms` set to the entry's timeout plus a grace period.
+- **Write-deny globs.** FinShield makes a whole writable folder read-only when a `deny_write_globs` entry matches a file inside it. The Standard policy emits `<data-dir>/**` only when no writable folder contains the data folder. When one does (for example `in = ["~"]`), the literal read denial alone protects the data folder: on Linux FinShield mounts an empty overlay over it, so reads fail and writes are discarded.
+- **Exit code.** `finsafe run` in inherit mode exits 0 whatever the command returned. `fintetherd` reads the command's result from FinShield's final stderr line (`finsafe: termination_reason=… exit_code=Some(N) timed_out=…`), removes FinShield's own lines from the stderr it passes on, and answers `confinement_failed` when that line is missing or FinShield reports a launch or policy failure.
+- **Start-up self-test.** Before the first session `connect` runs one probe command through the same code path as a call. The device starts only if the probe could not read `access.toml`, could not create a file in the data folder, could write in its scratch folder, and its exit code came back. The probe leaves the data folder unchanged.
+- **Stopping.** Timeout, cancel and revoke kill FinShield's process group. `fintetherd` then removes the empty `wrapper-<pid>` control group under `FINSAFE_HELPER_ALLOWED_CGROUP_ROOT`.
+- **Side effects undone.** FinShield sets each writable folder to mode `1777` and creates empty `.env`, `.env.local` and `.env.production` there for its masks. After the run `fintetherd` restores the mode and removes the empty files that were not there before.
+- **Audit.** `<data-dir>/standard-audit/events.jsonl` records `confinement: "finshield"` and the FinShield version.
+
+Verified on Linux x86_64 with FinShield 0.11.48 and 0.11.90. Not verified on macOS; the self-test fails closed there if Seatbelt does not keep the data folder out of reach.
 
 These limits do **not** claim blanket isolation; see platform caveats above.

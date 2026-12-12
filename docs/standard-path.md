@@ -74,7 +74,19 @@ Keep the device connected:
 fintetherd connect --data-dir ~/.fintether
 ```
 
-Edit `access.toml` on the device to add or remove entries. The next call reads the file again.
+To confine commands with [FinShield](finshield.md), start it this way instead. It refuses to start if FinShield cannot confine a test command:
+
+```sh
+fintetherd connect --data-dir ~/.fintether --execution-backend finsafe --finsafe-bin ~/.local/finshield/finsafe
+```
+
+Edit `access.toml` on the device to add or remove entries, then approve the edit at a terminal:
+
+```sh
+fintetherd approve-access --data-dir ~/.fintether
+```
+
+It shows what each entry allows and waits for yes. Until then every call is refused with `access_file_changed`, and nothing runs. A running `connect` picks the approval up within a few seconds.
 
 ## 4. Work
 
@@ -82,7 +94,11 @@ Edit `access.toml` on the device to add or remove entries. The next call reads t
 
 A workspace call passes `args.command` and, optionally, `args.cwd` set to one of that entry's `in` paths. A named command passes the placeholders declared in `args`.
 
-stdout and stderr stream while the process runs. The final result includes `exit_code`, or `error_code: "timed_out"` when the entry's `timeout` (default `30m`) is reached. When the command exits or times out, the device also stops any background processes it started. A name that is not in the file comes back as `not_allowed`. A device that was never bound to this agent comes back as `unbound`. Arguments that do not fit the entry come back as `invalid_args`, and an unreadable `access.toml` as `access_file_invalid`.
+stdout and stderr stream while the process runs. The final result includes `exit_code`, or `error_code: "timed_out"` when the entry's `timeout` (default `30m`) is reached. When the command exits or times out, the device also stops any background processes it started. A name that is not in the file comes back as `not_allowed`. A device that was never bound to this agent comes back as `unbound`. Arguments that do not fit the entry come back as `invalid_args`, an unreadable `access.toml` as `access_file_invalid`, and one that changed since the owner approved it as `access_file_changed`.
+
+Each tool in `list_devices` has `confined`. `true` means the device runs it through FinShield; `network` then says whether it has network access. A call the device cannot confine comes back as `confinement_failed`.
+
+If you stop waiting for a call (close the request or the event stream), the device stops the command and everything it started.
 
 To stop using a device from the agent side:
 
@@ -94,4 +110,4 @@ Content-Type: application/json
 {"device_id":"<id>"}
 ```
 
-That removes the directory row. It does not add commands. Widening the allow-list is done on the device.
+That removes the directory row. A call that is running on that device is stopped and comes back as `revoked`. It does not add commands. Widening the allow-list is done on the device.

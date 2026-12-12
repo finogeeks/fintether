@@ -74,7 +74,19 @@ fintetherd approve-signin --data-dir ~/.fintether
 fintetherd connect --data-dir ~/.fintether
 ```
 
-在设备上编辑 `access.toml` 来增加或删除条目。下一次调用会重新读取文件。
+要用 [FinShield](finshield.zh-Hans.md) 限制命令，改用下面的方式启动。如果 FinShield 无法限制一条测试命令，它会拒绝启动：
+
+```sh
+fintetherd connect --data-dir ~/.fintether --execution-backend finsafe --finsafe-bin ~/.local/finshield/finsafe
+```
+
+在设备上编辑 `access.toml` 来增加或删除条目，然后在终端上批准这次修改：
+
+```sh
+fintetherd approve-access --data-dir ~/.fintether
+```
+
+它会显示每个条目允许的内容，并等待确认。在此之前，每次调用都会被拒绝，返回 `access_file_changed`，什么都不会运行。正在运行的 `connect` 会在几秒内发现这次批准。
 
 ## 4. 使用
 
@@ -82,7 +94,11 @@ fintetherd connect --data-dir ~/.fintether
 
 工作区调用传入 `args.command`，可选地传入 `args.cwd`，且必须是该条目 `in` 中的一个路径。命名命令传入 `args` 里声明的占位符。
 
-进程运行期间，stdout 和 stderr 会流式返回。最终结果包含 `exit_code`；若到达条目的 `timeout`（默认 `30m`），则为 `error_code: "timed_out"`。命令退出或超时时，设备也会停止它启动的后台进程。不在文件里的名字返回 `not_allowed`。从未绑定到这个智能体的设备返回 `unbound`。参数与条目不符返回 `invalid_args`，`access.toml` 无法读取返回 `access_file_invalid`。
+进程运行期间，stdout 和 stderr 会流式返回。最终结果包含 `exit_code`；若到达条目的 `timeout`（默认 `30m`），则为 `error_code: "timed_out"`。命令退出或超时时，设备也会停止它启动的后台进程。不在文件里的名字返回 `not_allowed`。从未绑定到这个智能体的设备返回 `unbound`。参数与条目不符返回 `invalid_args`，`access.toml` 无法读取返回 `access_file_invalid`，`access.toml` 在主人批准之后被改动返回 `access_file_changed`。
+
+`list_devices` 里的每个工具都有 `confined`。`true` 表示设备经由 FinShield 运行它；这时 `network` 说明它是否可以使用网络。设备无法限制的调用返回 `confinement_failed`。
+
+如果你不再等待某次调用（关闭请求或事件流），设备会停止该命令以及它启动的一切。
 
 从智能体一侧停止使用某台设备：
 
@@ -94,4 +110,4 @@ Content-Type: application/json
 {"device_id":"<id>"}
 ```
 
-这会删除目录记录。它不会增加命令。扩大允许清单要在设备上完成。
+这会删除目录记录。那台设备上正在运行的调用会被停止，并返回 `revoked`。它不会增加命令。扩大允许清单要在设备上完成。

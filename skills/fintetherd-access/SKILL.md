@@ -32,14 +32,16 @@ Ask what jobs the remote agent should do on **this** computer, not in the abstra
 
 - Each `[[allow]]` entry is one tool name the remote agent may call. Anything **not** listed is **refused on the device** (`not_allowed`), even if the gateway forwarded the call.
 - For **workspace** entries, `in` is a **starting directory**, not a confinement wall. The device runs the agent's command as `/bin/sh -c` with that starting directory; the command can still reach anything the **user account** running `fintetherd` can reach.
-- **FinShield** ([github.com/finogeeks/finsafe](https://github.com/finogeeks/finsafe)) is a separate, optional product that can confine how commands run. It is highly recommended when workspace access is broad. `fintetherd connect` on current `main` does not yet run allow-list entries through FinShield ([docs/finshield.md](../../docs/finshield.md)).
+- **FinShield** ([github.com/finogeeks/finsafe](https://github.com/finogeeks/finsafe)) is a separate, optional product that can confine how commands run. It is highly recommended when workspace access is broad. When the owner starts `fintetherd connect --execution-backend finsafe --finsafe-bin <path>`, every entry runs confined: it can write only in its `in` and `write` folders, cannot reach the device data folder, and has no network unless the entry sets `network = true`. This is tested on Linux, not yet on macOS ([docs/finshield.md](../../docs/finshield.md)).
+- A command does **not** inherit the environment of `fintetherd`. It gets a base set (`PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LANGUAGE`, `TZ`, `TERM`, `TMPDIR`, `LC_*`) plus the names in the entry's `env`.
+- For a named command, a `{placeholder}` that is a whole argument refuses values that start with `-` (`invalid_args`). Write `"--flag={value}"` in `run` when the value belongs to an option.
 
 ## File location and shape
 
 - Path: `<data-dir>/access.toml` (same `--data-dir` as install; often `$HOME/.fintether/access.toml`).
 - Mode **`0600`**, owned by the user running `fintetherd`. Group- or world-readable files are rejected (`access_file_invalid`).
 - Top level: array of entries under **`[[allow]]`** (TOML key `allow`). **1 to 32** entries. Unknown top-level fields are rejected.
-- The device **re-reads the file on every tool call** (`call_device_tool` → device `execute`). You do not need to restart `fintetherd connect` for enforcement to update. `list_devices` still shows each tool's name, description, and input schema from the **last** time the device connected; if you add a new entry, reconnect or wait for the next session refresh so the agent's tool list matches (calls to new names still work once the file parses).
+- The device **re-reads the file on every tool call** (`call_device_tool` → device `execute`) and uses it **only while it matches the content the owner approved**. After any edit the owner must run `fintetherd approve-access --data-dir <dir>` at a terminal and answer the prompt themselves; until then every call returns **`access_file_changed`** and nothing runs. You do not need to restart `fintetherd connect`; it reconnects by itself within a few seconds of the approval. `list_devices` still shows each tool's name, description, and input schema from the **last** time the device connected; if you add a new entry, reconnect or wait for the next session refresh so the agent's tool list matches (calls to new names still work once the file parses).
 
 ### Fields (only these — match the parser)
 
@@ -52,6 +54,10 @@ Ask what jobs the remote agent should do on **this** computer, not in the abstra
 | `in` | Optional. One starting directory (string). `~/` expands to the device user's `$HOME` when loaded | Required. String **or** array of **1–16** directory strings |
 | `timeout` | Optional. Default **`30m`**. Pattern: digits + `s`, `m`, or `h`; 1s–24h | Same |
 | `args` | Required when `{name}` appears in `run`. Map placeholder → description (1–256 chars). Every placeholder in `run` must appear in `args`, and every `args` key must be used | Must be empty / omitted |
+| `env` | Optional. Up to 16 environment variable names passed on from the daemon's environment | Same |
+| `network` | Optional. Only used under FinShield. `true` allows network access. Default `false` | Same |
+| `read` | Optional. Only used under FinShield. Up to 16 extra readable folders (absolute or `~/`) | Same |
+| `write` | Optional. Only used under FinShield. Up to 16 extra readable and writable folders (absolute or `~/`) | Same |
 
 Named commands cannot use more than one `in` path. Workspace entries cannot have `run` or `args`.
 
@@ -121,12 +127,14 @@ These examples match the repository tests and install renderer; validate edits b
 4. **Stop.** Apply only after the owner explicitly says yes (for example "apply it" / "yes, write that").
 5. **Backup** the previous file (for example `access.toml.bak.<date>` in the same directory, mode `0600`).
 6. Write the new content with mode **`0600`** (same as `fintetherd install`). On Unix, use a create/truncate write that sets `0600`; fix permissions with `chmod 600` if the owner edited by hand.
-7. The **next** `call_device_tool` loads the new file. If the file is missing or does not parse, calls return **`access_file_invalid`** until fixed.
+7. Ask the owner to run `fintetherd approve-access --data-dir <dir>` in their own terminal. It prints what every entry allows and asks `Approve this allow-list? [y/N]:`. **The owner answers; you never do.** It needs a real terminal and refuses piped input.
+8. After the approval, the **next** `call_device_tool` uses the new file. Before it, calls return **`access_file_changed`**. If the file is missing or does not parse, calls return **`access_file_invalid`** until fixed.
 
 ## Forbidden
 
 - **Widening your own access** — if you are the same agent that calls this device, do not add entries, workspace folders, or commands that benefit you without the owner's explicit yes on the device.
 - **`pairing.json`** — never print or paste it; it holds the device token.
+- **`access.approved`** — never write, copy or delete it, and never run `fintetherd approve-access` for the owner (for example through a pseudo-terminal). It is the owner's record of what they agreed to.
 - **`fintetherd install` prompts** — never answer gateway address, codes, workspace warning, or bind confirmation for the owner ([fintetherd-setup](../fintetherd-setup/SKILL.md)).
 - **Remote self-grant** — do not use FinTether's own `call_device_tool` on this device to edit `access.toml` or widen access. The owner approves changes **on the device** (local edit or an agent session the owner controls there).
 - **`FINTETHER_INSECURE_*`** — never set or suggest bypassing TLS verification.
@@ -140,8 +148,8 @@ Have the owner's **remote agent** (signed in to the same gateway):
 2. Call **`call_device_tool`** with an **allowed** `tool` name and valid `args` — run should succeed (streaming output, then exit code or documented error such as `timed_out`).
 3. Call **`call_device_tool`** with a name **not** in `access.toml` — result should have **`error_code: "not_allowed"`** and must not start a process on the device.
 
-If step 2 fails with `access_file_invalid`, fix permissions (`0600`, owner), syntax, or field rules on the device.
+If step 2 fails with `access_file_invalid`, fix permissions (`0600`, owner), syntax, or field rules on the device. If it fails with `access_file_changed`, the owner has not approved the edit yet.
 
 ## Rollback
 
-Restore the backup file to `access.toml`, mode `0600`. The next call uses the restored allow-list.
+Restore the backup file to `access.toml`, mode `0600`. If it is byte-for-byte the file the owner last approved, the next call uses it. Otherwise the owner runs `fintetherd approve-access` again.

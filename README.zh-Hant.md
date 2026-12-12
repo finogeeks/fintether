@@ -140,7 +140,8 @@ curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/instal
 | 加密 | AI 代理和裝置透過 HTTPS/TLS 連線閘道器，並校驗憑證。使用私有 CA 時，裝置信任你提供給它的 CA 檔案（`FINTETHER_TLS_CA_FILE`）。沒有跳過校驗的選項。 |
 | 裝置只能憑一次性碼加入 | AI 代理登入頁面上的登入碼，或 AI 代理簽發的綁定碼。10 分鐘內有效，只能使用一次。你在裝置上確認 AI 代理 |
 | AI 代理存取 | OAuth 2.1 + PKCE。每次登入都要在裝置上核准，所以僅憑 `client_id` 拿不到權杖。沒有有效權杖的呼叫者會被拒絕 |
-| 裝置上 | `access.toml`。列出的條目在被呼叫時執行；未列出的名稱會被拒絕，即使閘道器轉送了它們。`in` 是起始目錄。FinShield 是另一個產品，它可以限制命令 |
+| 裝置上 | `access.toml`。列出的條目在被呼叫時執行；未列出的名稱會被拒絕，即使閘道器轉送了它們。檔案被修改後，在你到終端機上核准（`fintetherd approve-access`）之前會被拒絕。`in` 是起始目錄；如果用 FinShield（另一個產品）執行裝置，命令會被限制在各自的資料夾內 |
+| 停止與紀錄 | AI 代理不再等待、綁定被撤銷或到達時限時，呼叫連同它啟動的一切都會停止。裝置和閘道器各自保存一份可發現竄改的呼叫日誌，不含命令列和輸出 |
 | 撤銷 | AI 代理可以移除一台裝置（`POST /v1/device-binds/revoke`）。擴大一台裝置允許的範圍只能在那台裝置上進行 |
 
 詳情：[安全檢查清單](docs/gateway-setup.zh-Hans.md#安全检查清单)（簡體中文）、[SECURITY.md](SECURITY.md)。
@@ -149,7 +150,7 @@ curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/instal
 
 [FinShield](https://github.com/finogeeks/finsafe) 限制 AI 工具在你電腦上能做什麼：可以使用哪些檔案、程式和網路連線。免費，可選，但強烈建議使用。
 
-FinTether 決定 AI 代理可以在裝置上呼叫*哪些*命令。FinShield 用作業系統級的沙箱限制命令*如何*執行。工作區條目的 `in` 只是起始目錄；真正能限制這些命令的是 FinShield。從 `fintetherd connect` 透過 FinShield 執行 `access.toml` 條目，目前還不在目前的 `main` 中。[docs/finshield.zh-Hans.md](docs/finshield.zh-Hans.md)（簡體中文）介紹了如何在裝置上安裝和檢查 FinShield。
+FinTether 決定 AI 代理可以在裝置上呼叫*哪些*命令。FinShield 用作業系統級的沙箱限制命令*如何*執行。沒有它時，工作區條目的 `in` 只是起始目錄。用 `fintetherd connect --execution-backend finsafe` 啟動後，`access.toml` 的每個條目都在限制之下執行：只能寫入自己的資料夾，接觸不到裝置的權杖、金鑰和允許清單，並且沒有網路，除非條目允許。如果 FinShield 無法限制一條測試命令，裝置會拒絕啟動。這已在 Linux 上測試；macOS 尚未驗證。[docs/finshield.zh-Hans.md](docs/finshield.zh-Hans.md)（簡體中文）介紹了如何安裝 FinShield、如何用它執行 `fintetherd`，以及有哪些侷限。
 
 ## 發布狀態與平台
 

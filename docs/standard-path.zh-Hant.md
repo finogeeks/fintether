@@ -74,7 +74,19 @@ fintetherd approve-signin --data-dir ~/.fintether
 fintetherd connect --data-dir ~/.fintether
 ```
 
-在裝置上編輯 `access.toml` 來增加或刪除條目。下一次呼叫會重新讀取檔案。
+要用 [FinShield](finshield.md) 限制命令，改用下面的方式啟動。如果 FinShield 無法限制一條測試命令，它會拒絕啟動：
+
+```sh
+fintetherd connect --data-dir ~/.fintether --execution-backend finsafe --finsafe-bin ~/.local/finshield/finsafe
+```
+
+在裝置上編輯 `access.toml` 來增加或刪除條目，然後在終端機上核准這次修改：
+
+```sh
+fintetherd approve-access --data-dir ~/.fintether
+```
+
+它會顯示每個條目允許的內容，並等待確認。在此之前，每次呼叫都會被拒絕，回傳 `access_file_changed`，什麼都不會執行。正在執行的 `connect` 會在幾秒內發現這次核准。
 
 ## 4. 使用
 
@@ -82,7 +94,11 @@ fintetherd connect --data-dir ~/.fintether
 
 工作區呼叫傳入 `args.command`，可選地傳入 `args.cwd`，且必須是該條目 `in` 中的一個路徑。命名命令傳入 `args` 裡宣告的佔位符。
 
-行程執行期間，stdout 和 stderr 會串流返回。最終結果包含 `exit_code`；若到達條目的 `timeout`（預設 `30m`），則為 `error_code: "timed_out"`。命令結束或逾時時，裝置也會停止它啟動的背景行程。不在檔案裡的名稱回傳 `not_allowed`。從未綁定到這個 AI 代理的裝置回傳 `unbound`。參數與條目不符回傳 `invalid_args`，`access.toml` 無法讀取回傳 `access_file_invalid`。
+行程執行期間，stdout 和 stderr 會串流返回。最終結果包含 `exit_code`；若到達條目的 `timeout`（預設 `30m`），則為 `error_code: "timed_out"`。命令結束或逾時時，裝置也會停止它啟動的背景行程。不在檔案裡的名稱回傳 `not_allowed`。從未綁定到這個 AI 代理的裝置回傳 `unbound`。參數與條目不符回傳 `invalid_args`，`access.toml` 無法讀取回傳 `access_file_invalid`，`access.toml` 在主人核准之後被改動回傳 `access_file_changed`。
+
+`list_devices` 裡的每個工具都有 `confined`。`true` 表示裝置經由 FinShield 執行它；這時 `network` 說明它是否可以使用網路。裝置無法限制的呼叫回傳 `confinement_failed`。
+
+如果你不再等待某次呼叫（關閉請求或事件串流），裝置會停止該命令以及它啟動的一切。
 
 從 AI 代理一側停止使用某台裝置：
 
@@ -94,4 +110,4 @@ Content-Type: application/json
 {"device_id":"<id>"}
 ```
 
-這會刪除目錄紀錄。它不會增加命令。擴大允許清單要在裝置上完成。
+這會刪除目錄紀錄。那台裝置上正在執行的呼叫會被停止，並回傳 `revoked`。它不會增加命令。擴大允許清單要在裝置上完成。

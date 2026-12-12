@@ -63,6 +63,14 @@ launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/ai.finaios.fintetherd.
 
 **不要**重新运行 `fintetherd install`，也不要删除数据文件夹；现有的绑定会继续有效。
 
+**从 v0.2.0 或更早的版本升级：**设备现在只在 `access.toml` 与你批准过的内容一致时才使用它，而旧的安装没有批准记录。更新之后，`fintetherd connect` 会以 `access.toml does not match the allow-list you approved` 停止。阅读这个文件，然后在终端上批准一次，再重新启动服务：
+
+```sh
+fintetherd approve-access --data-dir ~/.fintether
+```
+
+命令也不再继承 `fintetherd` 的环境。如果某个条目依赖基本变量（`PATH`、`HOME`、`USER`、`LOGNAME`、`SHELL`、`LANG`、`LANGUAGE`、`TZ`、`TERM`、`TMPDIR`、`LC_*`）之外的变量，请在批准之前把它写进该条目的 `env` 列表。
+
 ## 更新 FinShield
 
 用新版本替换整个 FinShield 文件夹（辅助程序放在一起），然后运行 `finsafe doctor`。

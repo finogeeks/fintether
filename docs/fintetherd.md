@@ -101,9 +101,12 @@ timeout = "30m"
 
 - Listed entries run when called, including while you are away. A name that is not in the file is refused on the device.
 - A workspace call passes `args.command` (run with `/bin/sh -c`) and, optionally, `args.cwd`, which must be one of the entry's `in` folders.
-- `in` is a starting directory, not a confinement wall.
-- Each run stops at its `timeout` (default `30m`, at most `24h`). stdout and stderr stream to the agent; the exit code comes at the end. When a run ends, the device also stops any background processes it started.
-- The file is read again on every call. Edit it to add or remove entries; no gateway visit is needed.
+- Without FinShield, `in` is a starting directory, not a confinement wall. Started with FinShield, `connect` confines each command to its entry's folders and turns the network off unless the entry sets `network = true`: [FinShield and fintetherd](finshield.md).
+- Each run stops at its `timeout` (default `30m`, at most `24h`). stdout and stderr stream to the agent; the exit code comes at the end. When a run ends, the device also stops any background processes it started. A run also stops when the agent stops waiting for it or the bind is revoked.
+- A command does not inherit the environment of `fintetherd`. It gets a short base set (`PATH`, `HOME`, `LANG` and a few more) plus the names the entry lists in `env`.
+- A value the agent fills in cannot start with `-` when the placeholder is a whole argument, so it cannot turn into an option of your command.
+- The file is read again on every call, and used only while it matches what you approved. After an edit, run `fintetherd approve-access --data-dir ~/.fintether`: it shows what each entry allows and asks for a yes. Until then calls are refused with `access_file_changed`. No gateway visit is needed.
+- Calls are recorded in `standard-audit/events.jsonl` in the data folder: which entry ran, when, and how it ended. Command lines and output are not recorded.
 
 All fields and limits: [Standard contract § Allow-list file](standard-contract.md#allow-list-file).
 
@@ -189,10 +192,11 @@ It shows the agent and how many devices it can reach, and asks `Approve this sig
 |---|---|
 | `fintetherd install [--data-dir PATH] [--name DISPLAY_NAME]` | Bind this device to an agent and write `access.toml` |
 | `fintetherd rename --name DISPLAY_NAME [--data-dir PATH]` | Change this device's display name locally |
-| `fintetherd connect [--data-dir PATH]` | Connect to the gateway and stay connected |
+| `fintetherd connect [--data-dir PATH] [--execution-backend finsafe --finsafe-bin PATH]` | Connect to the gateway and stay connected. With the FinShield options, confine every command |
+| `fintetherd approve-access [--data-dir PATH]` | Show what `access.toml` allows and approve it after an edit |
 | `fintetherd approve-signin [--data-dir PATH]` | Approve a new sign-in for the agent this device is bound to |
 
-`install` accepts `--name` in addition to `--data-dir`. `rename` requires `--name` and `--data-dir`. `connect` and `approve-signin` only take `--data-dir`. Other options on `fintetherd --help` belong to an older developer mode and are not part of this setup.
+`install` accepts `--name` in addition to `--data-dir`. `rename` requires `--name` and `--data-dir`. `approve-access` and `approve-signin` only take `--data-dir`. Other options on `fintetherd --help` belong to an older developer mode and are not part of this setup.
 
 ## Troubleshooting
 
@@ -206,4 +210,6 @@ It shows the agent and how many devices it can reach, and asks `Approve this sig
 | `access.toml is missing` on `connect` | Run `fintetherd install` with this `--data-dir` first |
 | The agent gets `access_file_invalid` | `access.toml` does not parse. Fix it ([fields](standard-contract.md#allow-list-file)) |
 | The agent gets `not_allowed` | The name is not in `access.toml` |
+| `access.toml does not match the allow-list you approved` on `connect`, or the agent gets `access_file_changed` | The file changed since you approved it, or the device was installed before approvals existed. Review the file, then run `fintetherd approve-access` with this `--data-dir` |
+| `FinShield could not confine a test command` on `connect` | [FinShield troubleshooting](finshield.md#troubleshooting) |
 | Device behind a company proxy cannot connect | `fintetherd` connects directly and ignores `HTTP(S)_PROXY`. The device needs direct outbound access to the gateway port |

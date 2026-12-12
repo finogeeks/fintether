@@ -103,7 +103,7 @@ fintetherd connect --data-dir ~/.fintether
 
 对智能体说：*“用 fintether 工具：列出我的设备，然后在我的设备上运行工具 `read_hello`。”* 它会调用 `list_devices`，再用设备的 `device_id` 和 `access.toml` 中的一个条目名称调用 `call_device_tool`。命令运行期间，stdout 和 stderr 会流式返回；最后返回退出码，或 `timed_out`。[First task](first-task.md)（英文）完整演示一次调用。
 
-要修改智能体可以运行的内容，在设备上编辑 `access.toml`。下一次调用会重新读取它。
+要修改智能体可以运行的内容，在设备上编辑 `access.toml`，然后运行 `fintetherd approve-access --data-dir ~/.fintether` 并确认。在你批准这次修改之前，设备会拒绝调用。
 
 ## 之后：更多电脑和新的登录
 

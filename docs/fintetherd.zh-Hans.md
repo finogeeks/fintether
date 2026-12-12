@@ -101,9 +101,12 @@ timeout = "30m"
 
 - 已列出的条目在被调用时就会运行，你不在时也一样。不在文件里的名字会在设备上被拒绝。
 - 工作区调用传入 `args.command`（用 `/bin/sh -c` 运行），以及可选的 `args.cwd`，它必须是该条目 `in` 中的某个文件夹。
-- `in` 是起始目录，不是隔离墙。
-- 每次运行在自己的 `timeout`（默认 `30m`，最长 `24h`）到达时停止。stdout 和 stderr 流式发给智能体；退出码在最后给出。运行结束时，设备也会停止它启动的所有后台进程。
-- 每次调用都会重新读取这个文件。编辑它来增加或删除条目，不需要去网关上操作。
+- 没有 FinShield 时，`in` 是起始目录，不是隔离墙。用 FinShield 启动时，`connect` 会把每条命令限制在条目的文件夹内，并关闭网络，除非条目设置了 `network = true`：[FinShield 与 fintetherd](finshield.zh-Hans.md)。
+- 每次运行在自己的 `timeout`（默认 `30m`，最长 `24h`）到达时停止。stdout 和 stderr 流式发给智能体；退出码在最后给出。运行结束时，设备也会停止它启动的所有后台进程。智能体不再等待，或绑定被撤销时，运行也会停止。
+- 命令不会继承 `fintetherd` 的环境。它得到一小组基本变量（`PATH`、`HOME`、`LANG` 等），以及条目在 `env` 里列出的名字。
+- 当占位符是一个完整的参数时，智能体填入的值不能以 `-` 开头，所以它不会变成你的命令的选项。
+- 每次调用都会重新读取这个文件，并且只在它与你批准过的内容一致时才使用。修改之后，运行 `fintetherd approve-access --data-dir ~/.fintether`：它会显示每个条目允许的内容，并要求确认。在此之前，调用会被拒绝，返回 `access_file_changed`。不需要去网关上操作。
+- 调用会记录在数据目录的 `standard-audit/events.jsonl` 里：运行了哪个条目、什么时候、怎样结束。不记录命令行和输出。
 
 所有字段和限制：[Standard 契约中的允许清单文件](standard-contract.zh-Hans.md#允许清单文件)。
 
@@ -189,10 +192,11 @@ fintetherd approve-signin --data-dir ~/.fintether
 |---|---|
 | `fintetherd install [--data-dir PATH] [--name DISPLAY_NAME]` | 把这台设备绑定到一个智能体，并写入 `access.toml` |
 | `fintetherd rename --name DISPLAY_NAME [--data-dir PATH]` | 修改本机设备的显示名称 |
-| `fintetherd connect [--data-dir PATH]` | 连接网关并保持连接 |
+| `fintetherd connect [--data-dir PATH] [--execution-backend finsafe --finsafe-bin PATH]` | 连接网关并保持连接。带上 FinShield 选项时，限制每一条命令 |
+| `fintetherd approve-access [--data-dir PATH]` | 显示 `access.toml` 允许的内容，并在修改后批准它 |
 | `fintetherd approve-signin [--data-dir PATH]` | 为这台设备绑定的智能体批准一次新的登录 |
 
-`install` 除 `--data-dir` 外还可使用 `--name`。`rename` 需要 `--name` 和 `--data-dir`。`connect` 与 `approve-signin` 只接受 `--data-dir`。`fintetherd --help` 上显示的其他选项属于较早的开发者模式，不是这套设置的一部分。
+`install` 除 `--data-dir` 外还可使用 `--name`。`rename` 需要 `--name` 和 `--data-dir`。`approve-access` 与 `approve-signin` 只接受 `--data-dir`。`fintetherd --help` 上显示的其他选项属于较早的开发者模式，不是这套设置的一部分。
 
 ## 故障排查
 
@@ -206,4 +210,6 @@ fintetherd approve-signin --data-dir ~/.fintether
 | `connect` 时提示 `access.toml is missing` | 先用这个 `--data-dir` 运行 `fintetherd install` |
 | 智能体收到 `access_file_invalid` | `access.toml` 无法解析。修正它（[字段](standard-contract.zh-Hans.md#允许清单文件)） |
 | 智能体收到 `not_allowed` | 名字不在 `access.toml` 里 |
+| `connect` 时提示 `access.toml does not match the allow-list you approved`，或智能体收到 `access_file_changed` | 文件在你批准之后被改过，或设备是在有批准机制之前安装的。检查文件，然后用这个 `--data-dir` 运行 `fintetherd approve-access` |
+| `connect` 时提示 `FinShield could not confine a test command` | [FinShield 故障排查](finshield.zh-Hans.md#故障排查) |
 | 处于公司代理之后的设备无法连接 | `fintetherd` 直接连接，不使用 `HTTP(S)_PROXY`。设备需要能直接向外访问网关端口 |

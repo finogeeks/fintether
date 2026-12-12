@@ -58,7 +58,7 @@ It shows the agent and how many devices it can reach, and asks for a yes. An app
 
 ## Change what a device allows
 
-Edit `access.toml` in the device's data folder. The device reads it again on the next call. Each `[[allow]]` entry is one tool; a name that is not in the file is refused on the device, even if the gateway forwards the call. Fields: [Standard contract § Allow-list file](standard-contract.md#allow-list-file).
+Edit `access.toml` in the device's data folder, then run `fintetherd approve-access --data-dir <folder>` at a terminal on that device. It shows what each entry allows and asks for a yes. Until you approve, the device refuses every call with `access_file_changed`, so an edit you did not make cannot take effect by itself. Each `[[allow]]` entry is one tool; a name that is not in the file is refused on the device, even if the gateway forwards the call. Fields: [Standard contract § Allow-list file](standard-contract.md#allow-list-file).
 
 Listed entries run when called, including while you are away. There is no approval step on the gateway.
 

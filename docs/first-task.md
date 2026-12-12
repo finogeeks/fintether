@@ -24,7 +24,7 @@ At `fintetherd install`, choose `2` (named commands) or `3` (both) and add:
 | `Command argv, comma-separated:` | `cat,hello.txt` |
 | `Starting directory (empty to skip):` | `~/fintether-first-task` |
 
-If the device is already installed, add the entry to `access.toml` in its data folder instead (the file is read again on the next call):
+If the device is already installed, add the entry to `access.toml` in its data folder instead, then run `fintetherd approve-access --data-dir <folder>` so the device accepts the edit:
 
 ```toml
 [[allow]]

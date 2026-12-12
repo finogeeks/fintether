@@ -72,6 +72,14 @@ launchctl bootstrap "gui/$(id -u)" ~/Library/LaunchAgents/ai.finaios.fintetherd.
 
 Do **not** run `fintetherd install` again and do not delete the data folder; the existing bind keeps working.
 
+**Coming from v0.2.0 or earlier:** the device now uses `access.toml` only while it matches what you approved, and an older install has no approval on record. After the update, `fintetherd connect` stops with `access.toml does not match the allow-list you approved`. Read the file, then approve it once at a terminal and start the service again:
+
+```sh
+fintetherd approve-access --data-dir ~/.fintether
+```
+
+Commands also stop inheriting the environment of `fintetherd`. If an entry relied on a variable outside the base set (`PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LANGUAGE`, `TZ`, `TERM`, `TMPDIR`, `LC_*`), name it in that entry's `env` list before you approve.
+
 ## Updating FinShield
 
 Replace the whole FinShield folder with the new version (keep the helper programs together) and run `finsafe doctor`.

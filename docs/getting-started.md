@@ -103,7 +103,7 @@ Leave it running, or run it as a background service ([fintetherd guide](fintethe
 
 Ask your agent: *"Use the fintether tools: list my devices, then run the tool `read_hello` on my device."* It calls `list_devices`, then `call_device_tool` with the device's `device_id` and an entry name from `access.toml`. stdout and stderr stream back while the command runs; the exit code, or `timed_out`, comes at the end. [First task](first-task.md) walks through one call.
 
-To change what the agent may run, edit `access.toml` on the device. The next call reads it again.
+To change what the agent may run, edit `access.toml` on the device, then run `fintetherd approve-access --data-dir ~/.fintether` and say yes. The device refuses calls until you approve the edit.
 
 ## Later: more computers and new sign-ins
 

@@ -84,7 +84,7 @@ Keep it running. For a background service, print the systemd user unit or launch
 
 ## Later
 
-- Change what the agent may run: follow [skills/fintetherd-access/SKILL.md](../fintetherd-access/SKILL.md) (draft, owner approval, backup, mode `0600`). The device re-reads `access.toml` on every call.
+- Change what the agent may run: follow [skills/fintetherd-access/SKILL.md](../fintetherd-access/SKILL.md) (draft, owner approval, backup, mode `0600`). The device re-reads `access.toml` on every call and refuses an edited file until the human runs `fintetherd approve-access --data-dir "$FINTETHER_DATA_DIR"` at a terminal. Never answer that prompt for them.
 - Add another computer for the same agent: mint a binding code with HTTP `POST /v1/device-binding-codes` and the agent's access token; the human runs `fintetherd install` on the new machine with that code. Do not start a new agent sign-in for this ([pairing-and-approvals](../../docs/pairing-and-approvals.md#add-another-computer)).
 - Approve a new OAuth sign-in for the same agent (not a new device): the human runs `fintetherd approve-signin --data-dir "$FINTETHER_DATA_DIR"` on this bound computer and types the sign-in code from the agent's sign-in page.
 

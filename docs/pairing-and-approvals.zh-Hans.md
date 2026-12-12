@@ -58,7 +58,7 @@ fintetherd approve-signin --data-dir ~/.fintether
 
 ## 修改设备允许的内容
 
-编辑设备数据目录中的 `access.toml`。设备在下一次调用时重新读取它。每条 `[[allow]]` 是一个工具；不在文件里的名字会在设备上被拒绝，即使网关转发了这次调用。字段见 [Standard 契约中的允许清单文件](standard-contract.zh-Hans.md#允许清单文件)。
+编辑设备数据目录中的 `access.toml`，然后在那台设备的终端上运行 `fintetherd approve-access --data-dir <目录>`。它会显示每个条目允许的内容，并要求确认。在你批准之前，设备会以 `access_file_changed` 拒绝每一次调用，所以不是你做的修改不会自行生效。每条 `[[allow]]` 是一个工具；不在文件里的名字会在设备上被拒绝，即使网关转发了这次调用。字段见 [Standard 契约中的允许清单文件](standard-contract.zh-Hans.md#允许清单文件)。
 
 已列出的条目在被调用时就会运行，你不在时也一样。网关上没有审批步骤。
 

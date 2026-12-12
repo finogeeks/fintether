@@ -41,11 +41,11 @@
 - 裝置主人在那台電腦上把它輸入 `fintetherd install`（並設定**顯示名稱**，透過安裝提示或 `--name`）。裝置會顯示 AI 代理的名稱和 `client_id`，並在儲存綁定之前要求確認。
 - 閘道器記下 `client_id` ↔ `device_id`，以便轉送。這份目錄不是允許清單。
 - 第二台裝置使用同一 AI 代理簽發的新綁定碼。擴大 AI 代理可以執行的內容，或改綁另一個 AI 代理，都要再次在這台裝置上操作。
-- AI 代理可以刪除自己的目錄紀錄（`POST /v1/device-binds/revoke`）。這會停止呼叫，不會增加命令。
+- AI 代理可以刪除自己的目錄紀錄（`POST /v1/device-binds/revoke`）。這會停止呼叫，包括正在執行的呼叫：裝置停止該命令，等待中的呼叫得到 `revoked`，裝置工作階段被關閉。它不會增加命令。
 
 ## 允許清單檔案
 
-路徑：`<資料目錄>/access.toml`，權限 `0600`，擁有者是執行 `fintetherd` 的使用者。裝置在每次呼叫時重新讀取它。
+路徑：`<資料目錄>/access.toml`，權限 `0600`，擁有者是執行 `fintetherd` 的使用者。裝置在每次呼叫時重新讀取它，並且只在它與主人核准過的內容一致時才使用它（見[主人對檔案的核准](#主人對檔案的核准)）。
 
 ### 裝置顯示名稱
 
@@ -69,6 +69,10 @@
 | `in` | 工作區：必要。命名命令：可選 | 起始目錄。一個字串；工作區也可以是 1–16 個字串的陣列。載入檔案時 `~/` 會展開為裝置使用者的主目錄。 |
 | `timeout` | 否 | 時長：`[1-9][0-9]{0,3}[smh]`，最長 `24h`。預設 **`30m`**。 |
 | `args` | 出現 `{arg}` 時 | 佔位符名稱 → 說明。每個佔位符都要有一項，每一項也都必須被用到。 |
+| `env` | 否 | 最多 16 個環境變數名稱。除基本變數外，命令還會從常駐程式的環境中得到這些變數（見[環境變數](#環境變數)）。 |
+| `network` | 否 | 只在裝置用 FinShield 限制命令時起作用。`true` 表示命令可以使用網路。預設 `false`。 |
+| `read` | 否 | 只在裝置限制命令時起作用。命令可以額外讀取的資料夾，最多 16 個。絕對路徑或 `~/` 路徑。 |
+| `write` | 否 | 只在裝置限制命令時起作用。命令可以額外讀寫的資料夾，最多 16 個。絕對路徑或 `~/` 路徑。 |
 
 命名命令：
 
@@ -106,14 +110,53 @@ timeout = "30m"
 | `command` | 是 | 命令列。裝置用 `/bin/sh -c` 執行它。 |
 | `cwd` | 否 | 起始目錄。必須是該條目 `in` 中的一個路徑。預設是第一個。 |
 
-`in` 是起始目錄，不是隔離牆。shell 或工作區命令仍然可以存取該使用者帳戶能夠存取的任何內容。FinShield 是另一個產品，它可以限制命令的活動範圍。當檔案裡有工作區條目時，`fintetherd install` 會把這句提示印出一次，然後接受主人的選擇。
+如果佔位符位於某個 argv 元素的開頭（`"{query}"`），以 `-` 開頭的值會被拒絕，回傳 `invalid_args`，因為程式會把這個值當成自己的選項。位於元素內部的佔位符（`"--regexp={pattern}"`）接受任何值。
 
-已列出的條目在被呼叫時就會執行，主人不在裝置旁也一樣。未列出的呼叫不會執行。
+沒有 FinShield 時，`in` 是起始目錄，不是隔離牆。shell 或工作區命令仍然可以存取該使用者帳戶能夠存取的任何內容。當檔案裡有工作區條目時，`fintetherd install` 會把這句提示印出一次，然後接受主人的選擇。FinShield 是另一個產品；用它啟動 `fintetherd connect` 時，它會限制命令的活動範圍（見[限制命令](#限制命令)）。
+
+已列出的條目在被呼叫時就會執行，主人不在裝置旁也一樣。未列出的呼叫不會執行。這條路徑沒有逐次呼叫的主人核准。
+
+### 主人對檔案的核准
+
+- `fintetherd install` 會把它寫出的檔案的 SHA-256 摘要記錄在 `<資料目錄>/access.approved`（權限 `0600`）。
+- 當 `access.toml` 與這條紀錄不一致時，呼叫會被拒絕，回傳 `access_file_changed`，不會啟動任何行程。同樣的狀態下，`fintetherd connect` 拒絕啟動。
+- `fintetherd approve-access --data-dir …` 會列出每個條目允許的內容，並要求確認。它需要終端機。正在執行的 `connect` 會在幾秒內發現新的核准並重新連線，讓 `list_devices` 顯示新的條目。
+- 在這條規則之前安裝的裝置沒有紀錄。升級後執行一次 `approve-access`。
+- 沒有 FinShield 時，工作區命令以主人的帳戶執行，可以同時改寫這兩個檔案。這條紀錄能阻止只改 `access.toml` 的修改生效；它不能代替限制命令。
+
+### 環境變數
+
+命令不會繼承 `fintetherd` 的環境。它得到 `PATH`、`HOME`、`USER`、`LOGNAME`、`SHELL`、`LANG`、`LANGUAGE`、`TZ`、`TERM`、`TMPDIR`、所有 `LC_*` 變數，以及條目 `env` 裡列出的名稱，並且只包含常駐程式已設定的那些。`env` 裡的名稱是 1–64 個 `[A-Za-z0-9_]` 字元，不能以數字開頭。
+
+當 FinShield 限制命令時，這些值作為 `/usr/bin/env` 的參數傳入，在命令執行期間可以在裝置的行程清單裡看到。
+
+### 限制命令
+
+`fintetherd connect --execution-backend finsafe --finsafe-bin <路徑>`（或 `FINTETHER_EXECUTION_BACKEND=finsafe` 加 `FINSAFE_BIN`）會讓每個條目都經由 FinShield 執行。不帶這個參數時，命令不受限制，`connect` 會說明這一點。
+
+在 FinShield 之下，命令：
+
+- 只能寫入條目的 `in` 資料夾和 `write` 資料夾；
+- 可以讀取系統資料夾、條目的 `read` 資料夾；在 Linux 上還可以讀取可寫資料夾所在的頂層目錄樹中的其餘內容，FinShield 內建憑證清單隱藏的部分除外；
+- 不能讀取或修改裝置資料目錄（`access.toml`、`access.approved`、裝置權杖和金鑰、稽核日誌）；
+- 沒有網路，除非條目設定了 `network = true`。
+
+對資料夾的要求：每個都必須存在，不能是 `/`，也不能位於裝置資料目錄之內。FinShield 還會對命令隱藏每個可寫資料夾頂層的 `.env`、`.env.local` 和 `.env.production`；子資料夾裡的同名檔案仍可讀取。
+
+裝置在出問題時拒絕執行，而不是放行：
+
+- FinShield 缺失或無法使用時，`connect` 結束。
+- 上線之前，`connect` 會經由 FinShield 執行一條測試命令。只有當這條命令進不了資料目錄、能寫入自己的資料夾、並且結束碼被正確回報時，裝置才會啟動。
+- 無法被限制的呼叫回傳 `confinement_failed`，絕不會改為不受限制地執行。
+
+`list_devices` 裡的每個工具都會說明它是否受到限制（見 [MCP](#mcp)）。安裝和侷限：[FinShield and fintetherd](finshield.md)（英文）。
 
 ### 時限、輸出、結束碼
 
 - 每次執行在自己的 `timeout` 到達時停止。結果是 `error_code: "timed_out"`、`timed_out: true`，以及停止前已經擷取的輸出。
-- 每次執行都在自己的行程群組裡啟動。執行結束、逾時或達到輸出上限時，裝置會停止整個行程群組，包括命令啟動的背景工作。命令不能靠留下背景行程讓呼叫一直不結束。
+- 每次執行都在自己的行程群組裡啟動。執行結束、逾時、達到輸出上限或被取消時，裝置會停止整個行程群組，包括命令啟動的背景工作。命令不能靠留下背景行程讓呼叫一直不結束。
+- 當 AI 代理不再等待呼叫（它到閘道器的 HTTP 請求或事件串流結束）、綁定被撤銷，或裝置失去與閘道器的工作階段時，呼叫會被取消。閘道器通知裝置，裝置停止命令。被取消但仍有接收方的呼叫以 `error_code: "cancelled"` 結束。
+- 一台裝置一次只執行一個呼叫。發給這台裝置的其他呼叫依序等待。
 - 行程仍在執行時，stdout 和 stderr 就會發給 AI 代理（工具呼叫回應串流上的 MCP `notifications/message`）。最終結果會再次帶上已擷取的輸出，並在行程結束時帶上 `exit_code`。逾時沒有結束碼。
 - 輸出是 UTF-8 文字。跨兩次讀取被拆開的字元會保持完整；不是有效 UTF-8 的位元組變成 `U+FFFD`。
 - 每路輸出最多 1 MiB。超過後執行停止，`error_code` 為 `output_limit`。截斷點落在字元邊界上。
@@ -125,7 +168,7 @@ AI 代理帶著 bearer 權杖呼叫 `{閘道器來源}/mcp`。
 
 `tools/list` 公布兩個閘道器工具：
 
-- `list_devices` — 登記到這個 AI 代理的每一台裝置，包括離線的。每條包含 `device_id`、`display_name`、`status`（`online` 或 `offline`）、`last_seen_unix_ms`，以及 `tools`（裝置上次連線時的名稱、說明和輸入模式）。
+- `list_devices` — 登記到這個 AI 代理的每一台裝置，包括離線的。每條包含 `device_id`、`display_name`、`status`（`online` 或 `offline`）、`last_seen_unix_ms`，以及裝置上次連線時的 `tools`。每個工具有 `name`、`description`、`input_schema`、`shell` 和 `confined`：裝置經由 FinShield 執行它時為 `true`。受限制的工具還帶有 `network`（`true` 或 `false`）。
 - `call_device_tool` — 一台裝置。參數：`device_id`、`tool`（允許清單裡的 `name`）、`args`（物件）。
 
 結果：
@@ -133,11 +176,28 @@ AI 代理帶著 bearer 權杖呼叫 `{閘道器來源}/mcp`。
 | 情況 | `error_code` |
 |---|---|
 | 這個 AI 代理沒有綁定那台裝置 | `unbound` |
-| 裝置沒有活動工作階段 | `offline` |
+| 裝置沒有活動工作階段，或工作階段在結果到達前結束 | `offline` |
 | 名稱不在 `access.toml` 裡 | `not_allowed` |
 | 執行到達時限 | `timed_out` |
 | 參數與條目不符 | `invalid_args` |
 | 某一路輸出超過 1 MiB | `output_limit` |
 | 裝置上的 `access.toml` 缺失或無法解析 | `access_file_invalid` |
+| `access.toml` 在主人核准之後被改動 | `access_file_changed` |
+| FinShield 無法限制該命令，或沒有回報它的結果 | `confinement_failed` |
+| 呼叫在完成前被停止 | `cancelled` |
+| 呼叫執行期間綁定被撤銷 | `revoked` |
+| 閘道器或裝置無法寫入稽核紀錄 | `audit_unavailable` |
+| 裝置無法啟動該程式 | `unavailable` |
 
 `call_device_tool` 不會一次發給多台裝置。要用多台裝置時，AI 代理按每個 `device_id` 分別呼叫。
+
+## 稽核
+
+兩端各自保存一份帶雜湊鏈的 JSON 行日誌。兩份日誌都不保存命令列、佔位符的值或輸出；參數只以摘要出現。兩端的 `call_id` 相同。
+
+| 位置 | 檔案 | 紀錄 |
+|---|---|---|
+| 裝置 | `<資料目錄>/standard-audit/events.jsonl` | `standard_start`（限制方式、FinShield 版本、允許清單的摘要）、`standard_call_started`（`call_id`、`tool`、`args_digest`、`confinement`）、`standard_call_finished`（`duration_ms`、`exit_code`、`timed_out`、`error_code`、輸出大小） |
+| 閘道器 | 閘道器資料目錄下的 `owner-audit.jsonl` | `standard_call`，`result` 先是 `dispatched`，然後是 `completed`、某個錯誤碼、`offline`、`cancelled` 或 `revoked` 之一；`standard_revoke` |
+
+如果閘道器寫不了 `dispatched` 紀錄，或裝置寫不了開始紀錄，呼叫會被拒絕，回傳 `audit_unavailable`。

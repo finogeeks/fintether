@@ -140,7 +140,8 @@ curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/instal
 | Encryption | Agents and devices reach the gateway over HTTPS/TLS with certificate checks. For a private CA, the device trusts the CA file you give it (`FINTETHER_TLS_CA_FILE`). There is no skip-verify option. |
 | Device joins only with a one-time code | A sign-in code from the agent's sign-in page, or a binding code the agent mints. Valid 10 minutes, single use. You confirm the agent on the device |
 | Agent access | OAuth 2.1 with PKCE. Every sign-in is approved on a device, so a `client_id` alone gets no token. A caller without a valid token is refused |
-| On the device | `access.toml`. Listed entries run when called; unlisted names are refused, even if the gateway forwards them. `in` is a starting directory. FinShield, a separate product, can confine commands |
+| On the device | `access.toml`. Listed entries run when called; unlisted names are refused, even if the gateway forwards them. An edited file is refused until you approve it at a terminal (`fintetherd approve-access`). `in` is a starting directory unless you run the device with FinShield, a separate product, which confines commands to their folders |
+| Stopping and records | A call stops when the agent stops waiting, when the bind is revoked, or at its time limit, with everything it started. The device and the gateway each keep a tamper-evident log of calls, without command lines or output |
 | Revoke | The agent can drop a device (`POST /v1/device-binds/revoke`). Widening what a device allows is done only on that device |
 
 Details: [security checklist](docs/gateway-setup.md#security-checklist), [SECURITY.md](SECURITY.md).
@@ -149,7 +150,7 @@ Details: [security checklist](docs/gateway-setup.md#security-checklist), [SECURI
 
 [FinShield](https://github.com/finogeeks/finsafe) sets limits on what AI tools can do on your computer: which files, programs and network connections they may use. It is free, optional, and highly recommended.
 
-FinTether decides *which* commands an agent may call on a device. FinShield confines *how* a command runs, with operating-system-level sandboxing. A workspace entry's `in` is only a starting directory; FinShield is what can actually confine those commands. Running `access.toml` entries through FinShield from `fintetherd connect` is not in current `main` yet. [docs/finshield.md](docs/finshield.md) covers installing and checking FinShield on the device.
+FinTether decides *which* commands an agent may call on a device. FinShield confines *how* a command runs, with operating-system-level sandboxing. Without it, a workspace entry's `in` is only a starting directory. Start `fintetherd connect --execution-backend finsafe` and every `access.toml` entry runs confined: it can write only in its own folders, cannot reach the device's token, key or allow-list, and has no network unless the entry allows it. If FinShield cannot confine a test command, the device refuses to start. This is tested on Linux; macOS is not verified yet. [docs/finshield.md](docs/finshield.md) covers installing FinShield, running `fintetherd` with it, and the limits.
 
 ## Release status and platforms
 

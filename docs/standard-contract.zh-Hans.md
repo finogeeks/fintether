@@ -41,11 +41,11 @@
 - 设备主人在那台电脑上把它输入 `fintetherd install`（并设定**显示名称**，通过安装提示或 `--name`）。设备会显示智能体的名称和 `client_id`，并在保存绑定之前要求确认。
 - 网关记下 `client_id` ↔ `device_id`，以便转发。这份目录不是允许清单。
 - 第二台设备使用同一智能体签发的新绑定码。扩大智能体可以运行的内容，或改绑另一个智能体，都要再次在这台设备上操作。
-- 智能体可以删除自己的目录记录（`POST /v1/device-binds/revoke`）。这会停止调用，不会增加命令。
+- 智能体可以删除自己的目录记录（`POST /v1/device-binds/revoke`）。这会停止调用，包括正在运行的调用：设备停止该命令，等待中的调用得到 `revoked`，设备会话被关闭。它不会增加命令。
 
 ## 允许清单文件
 
-路径：`<数据目录>/access.toml`，权限 `0600`，属主是运行 `fintetherd` 的用户。设备在每次调用时重新读取它。
+路径：`<数据目录>/access.toml`，权限 `0600`，属主是运行 `fintetherd` 的用户。设备在每次调用时重新读取它，并且只在它与主人批准过的内容一致时才使用它（见[主人对文件的批准](#主人对文件的批准)）。
 
 ### 设备显示名称
 
@@ -69,6 +69,10 @@
 | `in` | 工作区：必需。命名命令：可选 | 起始目录。一个字符串；工作区也可以是 1–16 个字符串的数组。加载文件时 `~/` 会展开为设备用户的主目录。 |
 | `timeout` | 否 | 时长：`[1-9][0-9]{0,3}[smh]`，最长 `24h`。默认 **`30m`**。 |
 | `args` | 出现 `{arg}` 时 | 占位符名称 → 说明。每个占位符都要有一项，每一项也都必须被用到。 |
+| `env` | 否 | 最多 16 个环境变量名。除基本变量外，命令还会从守护进程的环境中得到这些变量（见[环境变量](#环境变量)）。 |
+| `network` | 否 | 只在设备用 FinShield 限制命令时起作用。`true` 表示命令可以使用网络。默认 `false`。 |
+| `read` | 否 | 只在设备限制命令时起作用。命令可以额外读取的文件夹，最多 16 个。绝对路径或 `~/` 路径。 |
+| `write` | 否 | 只在设备限制命令时起作用。命令可以额外读写的文件夹，最多 16 个。绝对路径或 `~/` 路径。 |
 
 命名命令：
 
@@ -106,14 +110,53 @@ timeout = "30m"
 | `command` | 是 | 命令行。设备用 `/bin/sh -c` 运行它。 |
 | `cwd` | 否 | 起始目录。必须是该条目 `in` 中的一个路径。默认是第一个。 |
 
-`in` 是起始目录，不是隔离墙。shell 或工作区命令仍然可以访问该用户账户能够访问的任何内容。FinShield 是另一个产品，它可以限制命令的活动范围。当文件里有工作区条目时，`fintetherd install` 会把这句提示打印一次，然后接受主人的选择。
+如果占位符位于某个 argv 元素的开头（`"{query}"`），以 `-` 开头的值会被拒绝，返回 `invalid_args`，因为程序会把这个值当成自己的选项。位于元素内部的占位符（`"--regexp={pattern}"`）接受任何值。
 
-已列出的条目在被调用时就会运行，主人不在设备旁也一样。未列出的调用不会运行。
+没有 FinShield 时，`in` 是起始目录，不是隔离墙。shell 或工作区命令仍然可以访问该用户账户能够访问的任何内容。当文件里有工作区条目时，`fintetherd install` 会把这句提示打印一次，然后接受主人的选择。FinShield 是另一个产品；用它启动 `fintetherd connect` 时，它会限制命令的活动范围（见[限制命令](#限制命令)）。
+
+已列出的条目在被调用时就会运行，主人不在设备旁也一样。未列出的调用不会运行。这条路径没有逐次调用的主人批准。
+
+### 主人对文件的批准
+
+- `fintetherd install` 会把它写出的文件的 SHA-256 摘要记录在 `<数据目录>/access.approved`（权限 `0600`）。
+- 当 `access.toml` 与这条记录不一致时，调用会被拒绝，返回 `access_file_changed`，不会启动任何进程。同样的状态下，`fintetherd connect` 拒绝启动。
+- `fintetherd approve-access --data-dir …` 会列出每个条目允许的内容，并要求确认。它需要终端。正在运行的 `connect` 会在几秒内发现新的批准并重新连接，让 `list_devices` 显示新的条目。
+- 在这条规则之前安装的设备没有记录。升级后运行一次 `approve-access`。
+- 没有 FinShield 时，工作区命令以主人的账户运行，可以同时改写这两个文件。这条记录能阻止只改 `access.toml` 的修改生效；它不能代替限制命令。
+
+### 环境变量
+
+命令不会继承 `fintetherd` 的环境。它得到 `PATH`、`HOME`、`USER`、`LOGNAME`、`SHELL`、`LANG`、`LANGUAGE`、`TZ`、`TERM`、`TMPDIR`、所有 `LC_*` 变量，以及条目 `env` 里列出的名字，并且只包含守护进程已设置的那些。`env` 里的名字是 1–64 个 `[A-Za-z0-9_]` 字符，不能以数字开头。
+
+当 FinShield 限制命令时，这些值作为 `/usr/bin/env` 的参数传入，在命令运行期间可以在设备的进程列表里看到。
+
+### 限制命令
+
+`fintetherd connect --execution-backend finsafe --finsafe-bin <路径>`（或 `FINTETHER_EXECUTION_BACKEND=finsafe` 加 `FINSAFE_BIN`）会让每个条目都经由 FinShield 运行。不带这个参数时，命令不受限制，`connect` 会说明这一点。
+
+在 FinShield 之下，命令：
+
+- 只能写入条目的 `in` 文件夹和 `write` 文件夹；
+- 可以读取系统文件夹、条目的 `read` 文件夹；在 Linux 上还可以读取可写文件夹所在的顶层目录树中的其余内容，FinShield 内置凭据清单隐藏的部分除外；
+- 不能读取或修改设备数据目录（`access.toml`、`access.approved`、设备令牌和密钥、审计日志）；
+- 没有网络，除非条目设置了 `network = true`。
+
+对文件夹的要求：每个都必须存在，不能是 `/`，也不能位于设备数据目录之内。FinShield 还会对命令隐藏每个可写文件夹顶层的 `.env`、`.env.local` 和 `.env.production`；子文件夹里的同名文件仍可读取。
+
+设备在出问题时拒绝运行，而不是放行：
+
+- FinShield 缺失或不可用时，`connect` 退出。
+- 上线之前，`connect` 会经由 FinShield 运行一条测试命令。只有当这条命令进不了数据目录、能写入自己的文件夹、并且退出码被正确报告时，设备才会启动。
+- 无法被限制的调用返回 `confinement_failed`，绝不会改为不受限制地运行。
+
+`list_devices` 里的每个工具都会说明它是否受到限制（见 [MCP](#mcp)）。安装和局限：[FinShield 与 fintetherd](finshield.zh-Hans.md)。
 
 ### 时限、输出、退出码
 
 - 每次运行在自己的 `timeout` 到达时停止。结果是 `error_code: "timed_out"`、`timed_out: true`，以及停止前已经捕获的输出。
-- 每次运行都在自己的进程组里启动。运行退出、超时或达到输出上限时，设备会停止整个进程组，包括命令启动的后台任务。命令不能靠留下后台进程让调用一直不结束。
+- 每次运行都在自己的进程组里启动。运行退出、超时、达到输出上限或被取消时，设备会停止整个进程组，包括命令启动的后台任务。命令不能靠留下后台进程让调用一直不结束。
+- 当智能体不再等待调用（它到网关的 HTTP 请求或事件流结束）、绑定被撤销，或设备失去与网关的会话时，调用会被取消。网关通知设备，设备停止命令。被取消但仍有接收方的调用以 `error_code: "cancelled"` 结束。
+- 一台设备一次只运行一个调用。发给这台设备的其他调用依次等待。
 - 进程仍在运行时，stdout 和 stderr 就会发给智能体（工具调用响应流上的 MCP `notifications/message`）。最终结果会再次带上已捕获的输出，并在进程退出时带上 `exit_code`。超时没有退出码。
 - 输出是 UTF-8 文本。跨两次读取被拆开的字符会保持完整；不是有效 UTF-8 的字节变成 `U+FFFD`。
 - 每路输出最多 1 MiB。超过后运行停止，`error_code` 为 `output_limit`。截断点落在字符边界上。
@@ -125,7 +168,7 @@ timeout = "30m"
 
 `tools/list` 公布两个网关工具：
 
-- `list_devices` — 登记到这个智能体的每一台设备，包括离线的。每条包含 `device_id`、`display_name`、`status`（`online` 或 `offline`）、`last_seen_unix_ms`，以及 `tools`（设备上次连接时的名称、说明和输入模式）。
+- `list_devices` — 登记到这个智能体的每一台设备，包括离线的。每条包含 `device_id`、`display_name`、`status`（`online` 或 `offline`）、`last_seen_unix_ms`，以及设备上次连接时的 `tools`。每个工具有 `name`、`description`、`input_schema`、`shell` 和 `confined`：设备经由 FinShield 运行它时为 `true`。受限制的工具还带有 `network`（`true` 或 `false`）。
 - `call_device_tool` — 一台设备。参数：`device_id`、`tool`（允许清单里的 `name`）、`args`（对象）。
 
 结果：
@@ -133,11 +176,28 @@ timeout = "30m"
 | 情况 | `error_code` |
 |---|---|
 | 这个智能体没有绑定那台设备 | `unbound` |
-| 设备没有活动会话 | `offline` |
+| 设备没有活动会话，或会话在结果到达前结束 | `offline` |
 | 名字不在 `access.toml` 里 | `not_allowed` |
 | 运行到达时限 | `timed_out` |
 | 参数与条目不符 | `invalid_args` |
 | 某一路输出超过 1 MiB | `output_limit` |
 | 设备上的 `access.toml` 缺失或无法解析 | `access_file_invalid` |
+| `access.toml` 在主人批准之后被改动 | `access_file_changed` |
+| FinShield 无法限制该命令，或没有报告它的结果 | `confinement_failed` |
+| 调用在完成前被停止 | `cancelled` |
+| 调用运行期间绑定被撤销 | `revoked` |
+| 网关或设备无法写入审计记录 | `audit_unavailable` |
+| 设备无法启动该程序 | `unavailable` |
 
 `call_device_tool` 不会一次发给多台设备。要用多台设备时，智能体按每个 `device_id` 分别调用。
+
+## 审计
+
+两端各自保存一份带哈希链的 JSON 行日志。两份日志都不保存命令行、占位符的值或输出；参数只以摘要出现。两端的 `call_id` 相同。
+
+| 位置 | 文件 | 记录 |
+|---|---|---|
+| 设备 | `<数据目录>/standard-audit/events.jsonl` | `standard_start`（限制方式、FinShield 版本、允许清单的摘要）、`standard_call_started`（`call_id`、`tool`、`args_digest`、`confinement`）、`standard_call_finished`（`duration_ms`、`exit_code`、`timed_out`、`error_code`、输出大小） |
+| 网关 | 网关数据目录下的 `owner-audit.jsonl` | `standard_call`，`result` 先是 `dispatched`，然后是 `completed`、某个错误码、`offline`、`cancelled` 或 `revoked` 之一；`standard_revoke` |
+
+如果网关写不了 `dispatched` 记录，或设备写不了开始记录，调用会被拒绝，返回 `audit_unavailable`。
