@@ -8,10 +8,10 @@
 
 ## 1. Get `fintetherd`
 
-Install from **Standard v0.2.0** (macOS arm64 or Linux x64):
+Install from **Standard v0.3.0** (macOS arm64 or Linux x64):
 
 ```sh
-VER=0.2.0
+VER=0.3.0
 curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 

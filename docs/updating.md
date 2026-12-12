@@ -18,7 +18,7 @@ For a **release install**, update by pinning the new version and re-running the 
 ```sh
 sudo systemctl stop fintether-gateway
 sudo cp -a /var/lib/fintether/gateway-data /var/lib/fintether/gateway-data.bak   # backup
-sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh   # download install-gateway.sh + SHA256SUMS from the target release page first
+sudo env FINTETHER_VERSION=0.3.0 sh install-gateway.sh   # download install-gateway.sh + SHA256SUMS from the target release page first
 sudo systemctl start fintether-gateway
 journalctl -u fintether-gateway -n 20
 ```
@@ -43,7 +43,7 @@ Connected devices drop for a moment and reconnect by themselves.
 **Release install:**
 
 ```sh
-VER=0.2.0
+VER=0.3.0
 curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 

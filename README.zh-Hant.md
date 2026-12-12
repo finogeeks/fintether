@@ -6,7 +6,7 @@
 
 ### 交給 AI 代理安裝（不必通讀下方長篇文件）
 
-你不必自己讀完下面的每一份指南。在每一臺參與的機器上，把本倉庫交給你的 AI 代理 — **[`https://github.com/finogeeks/fintether`](https://github.com/finogeeks/fintether)** — 並依機器角色載入對應的安裝技能。技能只使用已發布的 **v0.2.0** 二進位（日常安裝不需要在本機裝 Rust）。
+你不必自己讀完下面的每一份指南。在每一臺參與的機器上，把本倉庫交給你的 AI 代理 — **[`https://github.com/finogeeks/fintether`](https://github.com/finogeeks/fintether)** — 並依機器角色載入對應的安裝技能。技能只使用已發布的 **v0.3.0** 二進位（日常安裝不需要在本機裝 Rust）。
 
 | 機器 | 技能檔（讓 AI 代理拉取此 URL） |
 |---|---|
@@ -80,18 +80,18 @@ FinTether 面向的是另一種情況：AI 代理執行在別處（雲端 AI 代
 
 ## 開始使用
 
-**Standard [v0.2.0](https://github.com/finogeeks/fintether/releases/tag/v0.2.0)** 已發布。推薦從發布頁安裝；若你在開發 FinTether，可改為[從原始碼建置](docs/build-from-source.zh-Hans.md)。
+**Standard [v0.3.0](https://github.com/finogeeks/fintether/releases/tag/v0.3.0)** 已發布。推薦從發布頁安裝；若你在開發 FinTether，可改為[從原始碼建置](docs/build-from-source.zh-Hans.md)。
 
 **裝置（macOS arm64 或 Linux x64）：**
 
 ```sh
-VER=0.2.0
+VER=0.3.0
 curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 
-**Linux 上閘道器（x64 或 arm64）：** 在 [v0.2.0 發布頁](https://github.com/finogeeks/fintether/releases/tag/v0.2.0) 下載 `install-gateway.sh` 與 `SHA256SUMS`，核對腳本在 `SHA256SUMS` 中的那一行，閱讀腳本後執行 `sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh`（生產環境不要用 `curl` 直接管線進 `sh`）。
+**Linux 上閘道器（x64 或 arm64）：** 在 [v0.3.0 發布頁](https://github.com/finogeeks/fintether/releases/tag/v0.3.0) 下載 `install-gateway.sh` 與 `SHA256SUMS`，核對腳本在 `SHA256SUMS` 中的那一行，閱讀腳本後執行 `sudo env FINTETHER_VERSION=0.3.0 sh install-gateway.sh`（生產環境不要用 `curl` 直接管線進 `sh`）。
 
-**Mac 上閘道器：** 從發布頁載入 `fintether-gateway-v0.2.0-linux-amd64.docker.tar` 或 arm64 歸檔，或從本倉庫建置映像 — [部署閘道器 § Docker](docs/gateway-setup.zh-Hans.md#在-docker-中运行网关mac)。
+**Mac 上閘道器：** 從發布頁載入 `fintether-gateway-v0.3.0-linux-amd64.docker.tar` 或 arm64 歸檔，或從本倉庫建置映像 — [部署閘道器 § Docker](docs/gateway-setup.zh-Hans.md#在-docker-中运行网关mac)。
 
 ### 五個步驟
 
@@ -154,11 +154,11 @@ FinTether 決定 AI 代理可以在裝置上呼叫*哪些*命令。FinShield 用
 
 ## 發布狀態與平台
 
-FinTether 尚處於 1.0 之前。**Standard v0.2.0** 已發布；生產環境請固定 `FINTETHER_VERSION=0.2.0`。
+FinTether 尚處於 1.0 之前。**Standard v0.3.0** 已發布；生產環境請固定 `FINTETHER_VERSION=0.3.0`。
 
 ### 平台
 
-| | Standard v0.2.0 | 尚未支援 / 已知限制 |
+| | Standard v0.3.0 | 尚未支援 / 已知限制 |
 |---|---|---|
 | **裝置**（`fintetherd install`、`connect`、`approve-signin`） | macOS 和 Linux | Windows 尚不屬於 Standard |
 | **閘道器** | Linux（x64 或 arm64）。在 Mac 上用 Docker | 沒有原生的 macOS 閘道器二進位，這是有意的設計 |

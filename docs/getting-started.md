@@ -4,7 +4,7 @@
 
 This page walks through the whole setup once, in order. Each step links to a detailed guide. Prefer to skip the manuals? Pass [`https://github.com/finogeeks/fintether`](https://github.com/finogeeks/fintether) to your AI agent on each machine and load the skills from [Agent setup](agent-setup.md). New words are explained in [Concepts and glossary](concepts.md). The field-by-field reference is [Standard path](standard-path.md).
 
-**Standard release [v0.2.0](https://github.com/finogeeks/fintether/releases/tag/v0.2.0)** is published. Use the install commands below (or [build from source](build-from-source.md) if you are developing FinTether). Pin the script URL to the release tag; the `main` install URL is for convenience only.
+**Standard release [v0.3.0](https://github.com/finogeeks/fintether/releases/tag/v0.3.0)** is published. Use the install commands below (or [build from source](build-from-source.md) if you are developing FinTether). Pin the script URL to the release tag; the `main` install URL is for convenience only.
 
 ![FinTether architecture](architecture.png)
 
@@ -34,17 +34,17 @@ The official gateway binary is Linux. There is no native macOS gateway binary; o
 **fintetherd** on each Mac (Apple silicon) or Linux x64 device:
 
 ```sh
-VER=0.2.0
+VER=0.3.0
 curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 
-**Gateway and CLI** on Linux x64 or arm64: on the [v0.2.0 release](https://github.com/finogeeks/fintether/releases/tag/v0.2.0), download `install-gateway.sh` and `SHA256SUMS`, verify the script line, read the script, then:
+**Gateway and CLI** on Linux x64 or arm64: on the [v0.3.0 release](https://github.com/finogeeks/fintether/releases/tag/v0.3.0), download `install-gateway.sh` and `SHA256SUMS`, verify the script line, read the script, then:
 
 ```sh
-sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh
+sudo env FINTETHER_VERSION=0.3.0 sh install-gateway.sh
 ```
 
-On a Mac gateway host, load `fintether-gateway-v0.2.0-linux-amd64.docker.tar` or the arm64 archive from the release (or build the image from this repository). See [run the gateway in Docker](gateway-setup.md#run-the-gateway-in-docker-mac).
+On a Mac gateway host, load `fintether-gateway-v0.3.0-linux-amd64.docker.tar` or the arm64 archive from the release (or build the image from this repository). See [run the gateway in Docker](gateway-setup.md#run-the-gateway-in-docker-mac).
 
 Installers verify each archive against one line in `SHA256SUMS` from the same tag. Binaries are unsigned. Details: [fintetherd](fintetherd.md), [gateway setup](gateway-setup.md), [build from source](build-from-source.md).
 

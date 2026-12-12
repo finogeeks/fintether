@@ -6,7 +6,7 @@
 
 ### Set up with your AI agent (skip the long manuals)
 
-You do not have to read every guide below by hand. On each machine, give your own AI agent this repository — **[`https://github.com/finogeeks/fintether`](https://github.com/finogeeks/fintether)** — and load the setup skill for that machine's role. The skills install published **v0.2.0** binaries only (no Rust on your machines for ordinary setup).
+You do not have to read every guide below by hand. On each machine, give your own AI agent this repository — **[`https://github.com/finogeeks/fintether`](https://github.com/finogeeks/fintether)** — and load the setup skill for that machine's role. The skills install published **v0.3.0** binaries only (no Rust on your machines for ordinary setup).
 
 | Machine | Skill file (fetch this URL into your agent) |
 |---|---|
@@ -80,18 +80,18 @@ How a request travels: the agent calls your gateway's MCP address → the gatewa
 
 ## Get started
 
-**Standard [v0.2.0](https://github.com/finogeeks/fintether/releases/tag/v0.2.0)** is published. Install from the release (recommended), or [build from source](docs/build-from-source.md) if you are developing FinTether.
+**Standard [v0.3.0](https://github.com/finogeeks/fintether/releases/tag/v0.3.0)** is published. Install from the release (recommended), or [build from source](docs/build-from-source.md) if you are developing FinTether.
 
 **Device (macOS arm64 or Linux x64):**
 
 ```sh
-VER=0.2.0
+VER=0.3.0
 curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 
-**Gateway on Linux (x64 or arm64):** on the [v0.2.0 release](https://github.com/finogeeks/fintether/releases/tag/v0.2.0), download `install-gateway.sh` and `SHA256SUMS`, check the script’s line in `SHA256SUMS`, read the script, then run `sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh` (do not pipe `curl` straight into `sh` for production gateways).
+**Gateway on Linux (x64 or arm64):** on the [v0.3.0 release](https://github.com/finogeeks/fintether/releases/tag/v0.3.0), download `install-gateway.sh` and `SHA256SUMS`, check the script’s line in `SHA256SUMS`, read the script, then run `sudo env FINTETHER_VERSION=0.3.0 sh install-gateway.sh` (do not pipe `curl` straight into `sh` for production gateways).
 
-**Gateway on a Mac:** load `fintether-gateway-v0.2.0-linux-amd64.docker.tar` or the arm64 archive from the release, or build the image from this repository — [gateway-setup § Docker](docs/gateway-setup.md#run-the-gateway-in-docker-mac).
+**Gateway on a Mac:** load `fintether-gateway-v0.3.0-linux-amd64.docker.tar` or the arm64 archive from the release, or build the image from this repository — [gateway-setup § Docker](docs/gateway-setup.md#run-the-gateway-in-docker-mac).
 
 ### The five steps
 
@@ -154,11 +154,11 @@ FinTether decides *which* commands an agent may call on a device. FinShield conf
 
 ## Release status and platforms
 
-FinTether is pre-1.0. **Standard v0.2.0** is published; pin `FINTETHER_VERSION=0.2.0` in production.
+FinTether is pre-1.0. **Standard v0.3.0** is published; pin `FINTETHER_VERSION=0.3.0` in production.
 
 ### Platforms
 
-| | In Standard v0.2.0 | Not yet / known limits |
+| | In Standard v0.3.0 | Not yet / known limits |
 |---|---|---|
 | **Device** (`fintetherd install`, `connect`, `approve-signin`) | macOS and Linux | Windows is not part of Standard yet |
 | **Gateway** | Linux (x64 or arm64). On a Mac, Docker | No native macOS gateway binary, by design |

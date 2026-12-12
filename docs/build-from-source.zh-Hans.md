@@ -2,7 +2,7 @@
 
 # 从源码构建
 
-**Standard v0.2.0** 已发布；除非你在开发 FinTether，请使用 `install.sh` 和 `install-gateway.sh`（[快速开始](getting-started.zh-Hans.md)）。本页说明如何从当前 `main` 构建。
+**Standard v0.3.0** 已发布；除非你在开发 FinTether，请使用 `install.sh` 和 `install-gateway.sh`（[快速开始](getting-started.zh-Hans.md)）。本页说明如何从当前 `main` 构建。
 
 ## Linux（Debian/Ubuntu）
 

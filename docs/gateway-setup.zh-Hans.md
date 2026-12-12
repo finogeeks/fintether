@@ -8,7 +8,7 @@
 
 官方网关二进制适用于 Linux（x64 或 arm64）。没有原生的 macOS 网关二进制；在 Mac 上请[在 Docker 中运行网关](#在-docker-中运行网关mac)。长期运行的网关以 Linux 二进制为主要方式。
 
-**Standard v0.2.0** 提供适用于 Linux 的 musl 网关压缩包和 `install-gateway.sh`（[发布页](https://github.com/finogeeks/fintether/releases/tag/v0.2.0)）。在 Mac 上请使用发布的网关 Docker 镜像，或从本仓库构建（[Docker](#在-docker-中运行网关mac)）。开发 FinTether 时请[从源码构建](build-from-source.zh-Hans.md)。
+**Standard v0.3.0** 提供适用于 Linux 的 musl 网关压缩包和 `install-gateway.sh`（[发布页](https://github.com/finogeeks/fintether/releases/tag/v0.3.0)）。在 Mac 上请使用发布的网关 Docker 镜像，或从本仓库构建（[Docker](#在-docker-中运行网关mac)）。开发 FinTether 时请[从源码构建](build-from-source.zh-Hans.md)。
 
 ## 1. 选择地址
 
@@ -72,10 +72,10 @@ certbot 会保存 `/etc/letsencrypt/live/gw.example.com/fullchain.pem`（证书�
 
 ## 3. 在 Linux 上安装网关
 
-**从 v0.2.0 发布安装（推荐）：** 在 [v0.2.0 发布页](https://github.com/finogeeks/fintether/releases/tag/v0.2.0) 下载 **`install-gateway.sh`** 资源与 **`SHA256SUMS`**，核对脚本对应行，阅读脚本后执行（生产网关不要用 `curl` 管道进 `sh`）：
+**从 v0.3.0 发布安装（推荐）：** 在 [v0.3.0 发布页](https://github.com/finogeeks/fintether/releases/tag/v0.3.0) 下载 **`install-gateway.sh`** 资源与 **`SHA256SUMS`**，核对脚本对应行，阅读脚本后执行（生产网关不要用 `curl` 管道进 `sh`）：
 
 ```sh
-sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh
+sudo env FINTETHER_VERSION=0.3.0 sh install-gateway.sh
 ```
 
 脚本会从同一标签下载网关压缩包，并用 `SHA256SUMS` 校验。
@@ -230,7 +230,7 @@ sudo certbot renew --dry-run
 
 ## 在 Docker 中运行网关（Mac）
 
-在 Mac 上，Docker 是运行网关的预期方式。从 [v0.2.0 发布页](https://github.com/finogeeks/fintether/releases/tag/v0.2.0) 加载 `fintether-gateway-v0.2.0-linux-amd64.docker.tar` 或 arm64 归档（对照 `SHA256SUMS`），或拉取 `ghcr.io/finogeeks/fintether-gateway:0.2.0`（发布时摘要为 `sha256:bea647ac2aeb64c9ee311d1b0f89d52540715c960cdb674ae65796297c485744`），或从本仓库构建镜像（[packaging/gateway](../packaging/gateway/README.md)（英文））。把证书放在一个文件夹中，命名为 `cert.pem` 和 `key.pem`（如果是 `gen-test-tls.sh` 生成的文件夹，把 `fullchain.pem` 复制为 `cert.pem`，把 `privkey.pem` 复制为 `key.pem`）。
+在 Mac 上，Docker 是运行网关的预期方式。从 [v0.3.0 发布页](https://github.com/finogeeks/fintether/releases/tag/v0.3.0) 加载 `fintether-gateway-v0.3.0-linux-amd64.docker.tar` 或 arm64 归档（对照 `SHA256SUMS`），或拉取 `ghcr.io/finogeeks/fintether-gateway:0.3.0`，或从本仓库构建镜像（[packaging/gateway](../packaging/gateway/README.md)（英文））。把证书放在一个文件夹中，命名为 `cert.pem` 和 `key.pem`（如果是 `gen-test-tls.sh` 生成的文件夹，把 `fullchain.pem` 复制为 `cert.pem`，把 `privkey.pem` 复制为 `key.pem`）。
 
 **设备在同一台 Mac 上。**在仓库根目录运行：
 

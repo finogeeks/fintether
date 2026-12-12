@@ -8,7 +8,7 @@ The gateway can run on any machine the device can reach: a Linux machine on your
 
 The official gateway binary is Linux (x64 or arm64). There is no native macOS gateway binary; on a Mac, [run the gateway in Docker](#run-the-gateway-in-docker-mac). The Linux binary is the main path for a long-running gateway.
 
-**Standard v0.2.0** ships musl gateway tarballs and `install-gateway.sh` for Linux ([release](https://github.com/finogeeks/fintether/releases/tag/v0.2.0)). On a Mac, use the release gateway Docker image or build from this repository ([Docker](#run-the-gateway-in-docker-mac)). To hack on FinTether, [build from source](build-from-source.md).
+**Standard v0.3.0** ships musl gateway tarballs and `install-gateway.sh` for Linux ([release](https://github.com/finogeeks/fintether/releases/tag/v0.3.0)). On a Mac, use the release gateway Docker image or build from this repository ([Docker](#run-the-gateway-in-docker-mac)). To hack on FinTether, [build from source](build-from-source.md).
 
 ## 1. Choose the address
 
@@ -72,10 +72,10 @@ You need the full chain (your certificate, then the intermediates) in one PEM fi
 
 ## 3. Install the gateway on Linux
 
-**From release v0.2.0 (recommended):** on the [v0.2.0 release](https://github.com/finogeeks/fintether/releases/tag/v0.2.0), download the **`install-gateway.sh`** asset and **`SHA256SUMS`**, verify the matching line for the script, read the script, then run it (do not pipe `curl` into `sh` on production gateways):
+**From release v0.3.0 (recommended):** on the [v0.3.0 release](https://github.com/finogeeks/fintether/releases/tag/v0.3.0), download the **`install-gateway.sh`** asset and **`SHA256SUMS`**, verify the matching line for the script, read the script, then run it (do not pipe `curl` into `sh` on production gateways):
 
 ```sh
-sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh
+sudo env FINTETHER_VERSION=0.3.0 sh install-gateway.sh
 ```
 
 The script downloads the gateway tarball from the same tag and checks it against `SHA256SUMS`.
@@ -230,7 +230,7 @@ Back up the gateway data folder (`/var/lib/fintether/gateway-data`, including `g
 
 ## Run the gateway in Docker (Mac)
 
-On a Mac, Docker is the intended way to run the gateway. From the [v0.2.0 release](https://github.com/finogeeks/fintether/releases/tag/v0.2.0), load `fintether-gateway-v0.2.0-linux-amd64.docker.tar` or the arm64 archive (check `SHA256SUMS`), or pull `ghcr.io/finogeeks/fintether-gateway:0.2.0` (digest `sha256:bea647ac2aeb64c9ee311d1b0f89d52540715c960cdb674ae65796297c485744` at publish time), or build the image from this repository ([packaging/gateway](../packaging/gateway/README.md)). Put your certificate in a folder as `cert.pem` and `key.pem` (for a `gen-test-tls.sh` folder, copy `fullchain.pem` to `cert.pem` and `privkey.pem` to `key.pem`).
+On a Mac, Docker is the intended way to run the gateway. From the [v0.3.0 release](https://github.com/finogeeks/fintether/releases/tag/v0.3.0), load `fintether-gateway-v0.3.0-linux-amd64.docker.tar` or the arm64 archive (check `SHA256SUMS`), or pull `ghcr.io/finogeeks/fintether-gateway:0.3.0`, or build the image from this repository ([packaging/gateway](../packaging/gateway/README.md)). Put your certificate in a folder as `cert.pem` and `key.pem` (for a `gen-test-tls.sh` folder, copy `fullchain.pem` to `cert.pem` and `privkey.pem` to `key.pem`).
 
 **Device on the same Mac.** From the repository root:
 

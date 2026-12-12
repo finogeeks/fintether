@@ -2,7 +2,7 @@
 
 Short notes for operators and first-time installers. Engineering release automation is in [releasing.md](releasing.md).
 
-## Unreleased
+## v0.3.0 (2026-12-13)
 
 Device access control on the Standard path (`access.toml`). Design: [Standard path: device access control and FinShield confinement](design/2026-12-13_standard-path-device-access.md).
 

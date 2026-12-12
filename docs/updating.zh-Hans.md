@@ -18,7 +18,7 @@
 ```sh
 sudo systemctl stop fintether-gateway
 sudo cp -a /var/lib/fintether/gateway-data /var/lib/fintether/gateway-data.bak   # 备份
-sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh   # 请先从目标版本发布页下载 install-gateway.sh 与 SHA256SUMS 并校验
+sudo env FINTETHER_VERSION=0.3.0 sh install-gateway.sh   # 请先从目标版本发布页下载 install-gateway.sh 与 SHA256SUMS 并校验
 sudo systemctl start fintether-gateway
 journalctl -u fintether-gateway -n 20
 ```

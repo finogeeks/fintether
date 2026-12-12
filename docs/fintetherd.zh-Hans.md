@@ -8,10 +8,10 @@
 
 ## 1. 获取 `fintetherd`
 
-从 **Standard v0.2.0** 安装（macOS arm64 或 Linux x64）：
+从 **Standard v0.3.0** 安装（macOS arm64 或 Linux x64）：
 
 ```sh
-VER=0.2.0
+VER=0.3.0
 curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 

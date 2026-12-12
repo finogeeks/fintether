@@ -20,13 +20,13 @@ Two steps stay with you: choosing the gateway's setup password, and running `fin
 
 Give each skill to the agent working **on that machine** (an SSH session on the gateway host, a local agent on your Mac, and so on).
 
-**Standard v0.2.0** is published. The skills install from the v0.2.0 release scripts (or load the release gateway Docker image on a Mac). Pin `FINTETHER_VERSION=0.2.0`. Ordinary setup does not require a Rust toolchain on your machines.
+**Standard v0.3.0** is published. The skills install from the v0.3.0 release scripts (or load the release gateway Docker image on a Mac). Pin `FINTETHER_VERSION=0.3.0`. Ordinary setup does not require a Rust toolchain on your machines.
 
 ## Order of work
 
-1. **Gateway machine.** The agent installs the gateway from the v0.2.0 release (or loads the release Docker image on a Mac), prepares a TLS certificate (a private or self-signed CA is fine; a public domain is optional), and starts it. **You** open `http://127.0.0.1:8790/setup` on that machine (through an SSH tunnel if it is remote) and choose the setup password. The agent checks `/.well-known/oauth-protected-resource`.
+1. **Gateway machine.** The agent installs the gateway from the v0.3.0 release (or loads the release Docker image on a Mac), prepares a TLS certificate (a private or self-signed CA is fine; a public domain is optional), and starts it. **You** open `http://127.0.0.1:8790/setup` on that machine (through an SSH tunnel if it is remote) and choose the setup password. The agent checks `/.well-known/oauth-protected-resource`.
 2. **Your agent (first device).** Point it at `https://<gateway>/mcp` ([Connect an agent](connect-an-agent.md)). Start sign-in so the sign-in page shows a one-time code. Leave the page open (10-minute lifetime; finish install within about one minute while it stays open).
-3. **Device.** The agent installs `fintetherd` from the v0.2.0 release and prepares the data folder. **You** run `fintetherd install` in a real terminal on the device, type the gateway address and the **sign-in code** from step 2, and choose workspace access, named commands, or both. Finishing install completes the sign-in. Then the agent (or you) keeps `fintetherd connect` running, for example as a service.
+3. **Device.** The agent installs `fintetherd` from the v0.3.0 release and prepares the data folder. **You** run `fintetherd install` in a real terminal on the device, type the gateway address and the **sign-in code** from step 2, and choose workspace access, named commands, or both. Finishing install completes the sign-in. Then the agent (or you) keeps `fintetherd connect` running, for example as a service.
 4. **More computers for the same agent.** Do **not** start a new sign-in on the new machine. Mint a **binding code** with `POST /v1/device-binding-codes` and the agent's access token (HTTP — not MCP chat). **You** run `fintetherd install` on the new computer with that binding code and its own `access.toml`, then keep `fintetherd connect` running. Walkthrough: [Add another computer](pairing-and-approvals.md#add-another-computer).
 5. **New OAuth session for the same agent** (not a new device): **you** run `fintetherd approve-signin` on a computer already bound to that agent and type the sign-in code from the agent's sign-in page.
 

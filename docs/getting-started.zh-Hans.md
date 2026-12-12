@@ -4,7 +4,7 @@
 
 本页按顺序把整个设置流程走一遍，每一步都链接到详细指南。新词的解释见[概念与术语](concepts.zh-Hans.md)。逐字段的参考见 [Standard 路径](standard-path.zh-Hans.md)。
 
-**Standard [v0.2.0](https://github.com/finogeeks/fintether/releases/tag/v0.2.0)** 已发布。请使用下方的安装命令（若你在开发 FinTether，可改为[从源码构建](build-from-source.zh-Hans.md)）。请将安装脚本 URL 固定到发布标签；`main` 上的安装 URL 仅作方便之用。
+**Standard [v0.3.0](https://github.com/finogeeks/fintether/releases/tag/v0.3.0)** 已发布。请使用下方的安装命令（若你在开发 FinTether，可改为[从源码构建](build-from-source.zh-Hans.md)）。请将安装脚本 URL 固定到发布标签；`main` 上的安装 URL 仅作方便之用。
 
 ![FinTether 架构](architecture.png)
 
@@ -34,17 +34,17 @@
 在每台 Mac（Apple silicon）或 Linux x64 设备上安装 **fintetherd**：
 
 ```sh
-VER=0.2.0
+VER=0.3.0
 curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 
-在 Linux x64 或 arm64 上安装 **网关和 CLI**：在 [v0.2.0 发布页](https://github.com/finogeeks/fintether/releases/tag/v0.2.0) 下载 `install-gateway.sh` 与 `SHA256SUMS`，核对脚本行并阅读脚本后执行：
+在 Linux x64 或 arm64 上安装 **网关和 CLI**：在 [v0.3.0 发布页](https://github.com/finogeeks/fintether/releases/tag/v0.3.0) 下载 `install-gateway.sh` 与 `SHA256SUMS`，核对脚本行并阅读脚本后执行：
 
 ```sh
-sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh
+sudo env FINTETHER_VERSION=0.3.0 sh install-gateway.sh
 ```
 
-Mac 上网关主机请从发布页加载 `fintether-gateway-v0.2.0-linux-amd64.docker.tar` 或 arm64 归档（或从本仓库构建镜像）。见 [在 Docker 中运行网关](gateway-setup.zh-Hans.md#在-docker-中运行网关mac)。
+Mac 上网关主机请从发布页加载 `fintether-gateway-v0.3.0-linux-amd64.docker.tar` 或 arm64 归档（或从本仓库构建镜像）。见 [在 Docker 中运行网关](gateway-setup.zh-Hans.md#在-docker-中运行网关mac)。
 
 安装程序会用同一标签下的 `SHA256SUMS` 校验压缩包。二进制未签名。详情：[fintetherd](fintetherd.zh-Hans.md)、[网关部署](gateway-setup.zh-Hans.md)、[从源码构建](build-from-source.zh-Hans.md)。
 

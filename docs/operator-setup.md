@@ -13,4 +13,4 @@ This page moved. Use the table below.
 | Local trial on one computer, with curl | [standard-quickstart.md](standard-quickstart.md) |
 | Build, tests, Docker Compose harness | [developing.md](developing.md) · [developer-guide.md](developer-guide.md) |
 
-Standard **v0.2.0** is published ([getting-started.md](getting-started.md)). On a Mac, run the gateway from the release Docker image or build from this tree ([gateway-setup.md](gateway-setup.md#run-the-gateway-in-docker-mac)).
+Standard **v0.3.0** is published ([getting-started.md](getting-started.md)). On a Mac, run the gateway from the release Docker image or build from this tree ([gateway-setup.md](gateway-setup.md#run-the-gateway-in-docker-mac)).

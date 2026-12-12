@@ -1,6 +1,6 @@
 ---
 name: fintetherd-setup
-description: Install fintetherd from the published v0.2.0 release on macOS or Linux, have the human run the interactive `fintetherd install` (gateway address, sign-in or binding code, workspace and/or named commands), then keep `fintetherd connect` running.
+description: Install fintetherd from the published v0.3.0 release on macOS or Linux, have the human run the interactive `fintetherd install` (gateway address, sign-in or binding code, workspace and/or named commands), then keep `fintetherd connect` running.
 platforms:
   - macos
   - linux
@@ -12,7 +12,7 @@ You are on the **device**: the Mac or Linux computer whose files and tools the h
 
 Human overview: [docs/agent-setup.md](../../docs/agent-setup.md). Detail: [docs/fintetherd.md](../../docs/fintetherd.md).
 
-Standard **v0.2.0** is published. Install with the release `install.sh`; pin `FINTETHER_VERSION=0.2.0` and script tag `v0.2.0`.
+Standard **v0.3.0** is published. Install with the release `install.sh`; pin `FINTETHER_VERSION=0.3.0` and script tag `v0.3.0`.
 
 ## Forbidden
 
@@ -26,7 +26,7 @@ Standard **v0.2.0** is published. Install with the release `install.sh`; pin `FI
 ## 1. Install
 
 ```sh
-VER=0.2.0
+VER=0.3.0
 curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/install.sh" | env FINTETHER_VERSION="${VER}" sh
 ```
 

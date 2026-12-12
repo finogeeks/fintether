@@ -2,7 +2,7 @@
 
 # Build from source
 
-**Standard v0.2.0** is published; use `install.sh` and `install-gateway.sh` ([getting started](getting-started.md)) unless you are developing FinTether. This page is for building from current `main`.
+**Standard v0.3.0** is published; use `install.sh` and `install-gateway.sh` ([getting started](getting-started.md)) unless you are developing FinTether. This page is for building from current `main`.
 
 ## Linux (Debian/Ubuntu)
 

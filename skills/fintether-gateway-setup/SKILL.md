@@ -1,6 +1,6 @@
 ---
 name: fintether-gateway-setup
-description: Install and start the FinTether Standard gateway from the published v0.2.0 release, on Linux (binary) or a Mac (release Docker image or image built from this repository). Pauses for the human to choose the one-time setup password and to run privileged commands.
+description: Install and start the FinTether Standard gateway from the published v0.3.0 release, on Linux (binary) or a Mac (release Docker image or image built from this repository). Pauses for the human to choose the one-time setup password and to run privileged commands.
 platforms:
   - linux-x64
   - linux-arm64
@@ -13,7 +13,7 @@ You are on the **gateway machine**. It may also be the device, or the device may
 
 Human overview: [docs/agent-setup.md](../../docs/agent-setup.md). Operator detail: [docs/gateway-setup.md](../../docs/gateway-setup.md).
 
-Standard **v0.2.0** is published. Install from the release; pin `FINTETHER_VERSION=0.2.0` and the matching script URL tag (`v0.2.0`). Do not invent a version number.
+Standard **v0.3.0** is published. Install from the release; pin `FINTETHER_VERSION=0.3.0` and the matching script URL tag (`v0.3.0`). Do not invent a version number.
 
 ## Forbidden
 
@@ -26,13 +26,13 @@ Standard **v0.2.0** is published. Install from the release; pin `FINTETHER_VERSI
 
 ## 1. Install
 
-Linux (x64 or arm64): on the [v0.2.0 release](https://github.com/finogeeks/fintether/releases/tag/v0.2.0), download the `install-gateway.sh` and `SHA256SUMS` release assets, verify the script line, have the human read the script, then:
+Linux (x64 or arm64): on the [v0.3.0 release](https://github.com/finogeeks/fintether/releases/tag/v0.3.0), download the `install-gateway.sh` and `SHA256SUMS` release assets, verify the script line, have the human read the script, then:
 
 ```sh
-sudo env FINTETHER_VERSION=0.2.0 sh install-gateway.sh
+sudo env FINTETHER_VERSION=0.3.0 sh install-gateway.sh
 ```
 
-macOS: there is no native gateway binary. From the release, `docker load` the `fintether-gateway-v0.2.0-linux-amd64.docker.tar` (or arm64 on Apple silicon), or use the release image tag documented in [gateway-setup § Docker](../../docs/gateway-setup.md#run-the-gateway-in-docker-mac). Then step 4b — prefer `docker run` with the loaded or pulled image so setup stays binary-only; `docker compose … --build` compiles inside Docker and needs this repository checked out.
+macOS: there is no native gateway binary. From the release, `docker load` the `fintether-gateway-v0.3.0-linux-amd64.docker.tar` (or arm64 on Apple silicon), or use the release image tag documented in [gateway-setup § Docker](../../docs/gateway-setup.md#run-the-gateway-in-docker-mac). Then step 4b — prefer `docker run` with the loaded or pulled image so setup stays binary-only; `docker compose … --build` compiles inside Docker and needs this repository checked out.
 
 ## 2. TLS (human-in-the-loop)
 
