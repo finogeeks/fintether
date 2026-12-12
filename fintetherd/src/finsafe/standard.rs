@@ -131,6 +131,15 @@ impl StandardConfinement {
         if !self.policy_dir.starts_with(&self.data_dir) {
             deny_read.push(shown(&self.policy_dir));
         }
+        // FinShield turns a whole writable folder read-only when a write-deny
+        // glob matches a file inside it. A data folder inside a writable
+        // folder is already hidden behind an empty overlay by the read
+        // denial, so the glob is left out there.
+        let deny_write = if writable.iter().any(|w| self.data_dir.starts_with(w)) {
+            Vec::new()
+        } else {
+            vec![format!("{}/**", shown(&self.data_dir))]
+        };
         WrapperPolicyFile {
             schema_version: 1,
             kind: "local-wrapper".into(),
@@ -156,7 +165,7 @@ impl StandardConfinement {
                 read_only_paths: read_only,
                 read_write_paths: writable.iter().map(|p| shown(p)).collect(),
                 deny_read_paths: deny_read,
-                deny_globs: vec![format!("{}/**", shown(&self.data_dir))],
+                deny_globs: deny_write,
             },
         }
     }
@@ -665,6 +674,24 @@ mod tests {
                 .any(|glob| glob.starts_with(folder.as_str())));
         }
 
+        assert_eq!(
+            policy.filesystem.deny_globs,
+            vec![format!("{}/**", canon(&data))]
+        );
+        let mut outer = entry(AllowKind::Workspace {
+            folders: vec![root.path().to_path_buf()],
+        });
+        outer.name = "outer".into();
+        let nested = confinement.wrap(&outer, launch(root.path())).unwrap();
+        let nested: WrapperPolicyFile =
+            serde_yaml::from_str(&std::fs::read_to_string(&nested.launch.args[1]).unwrap())
+                .unwrap();
+        assert_eq!(nested.filesystem.deny_read_paths, vec![canon(&data)]);
+        assert!(
+            nested.filesystem.deny_globs.is_empty(),
+            "a glob inside a writable folder would make the whole folder read-only"
+        );
+
         assert_eq!(confined.launch.program, "/opt/finsafe/finsafe");
         assert_eq!(
             &confined.launch.args[..5],
@@ -771,8 +798,10 @@ mod tests {
             "[[allow]]\nname=\"app\"\ndescription=\"Work on the app\"\nshell=true\nin=[\"{work}\"]\ntimeout=\"20s\"\n{extra}\n\
              [[allow]]\nname=\"online\"\ndescription=\"Work with the network\"\nshell=true\nin=[\"{work}\"]\ntimeout=\"20s\"\nnetwork=true\n\n\
              [[allow]]\nname=\"quick\"\ndescription=\"Short timeout\"\nshell=true\nin=[\"{work}\"]\ntimeout=\"2s\"\n\n\
-             [[allow]]\nname=\"show\"\ndescription=\"Print one file\"\nrun=[\"cat\",\"{{file}}\"]\nin=\"{work}\"\ntimeout=\"20s\"\nargs={{file=\"file to print\"}}\n",
+             [[allow]]\nname=\"show\"\ndescription=\"Print one file\"\nrun=[\"cat\",\"{{file}}\"]\nin=\"{work}\"\ntimeout=\"20s\"\nargs={{file=\"file to print\"}}\n\n\
+             [[allow]]\nname=\"outer\"\ndescription=\"The folder that holds the data folder\"\nshell=true\nin=[\"{base}\"]\ntimeout=\"20s\"\n",
             work = work.display(),
+            base = base.display(),
         );
         access::write_private(&access, &text).unwrap();
         access::approve(&access).unwrap();
@@ -874,6 +903,38 @@ mod tests {
         for stub in MASK_STUBS {
             assert!(!rig.work.join(stub).exists(), "{stub} left behind");
         }
+    }
+
+    #[tokio::test]
+    async fn real_finshield_hides_a_data_folder_inside_a_workspace() {
+        let Some(bin) = real_finshield() else { return };
+        let rig = rig(bin, "");
+        let before = std::fs::read(&rig.access).unwrap();
+        let out = shell(
+            &rig,
+            "outer",
+            "echo made > data-sibling.txt && cat data-sibling.txt\n\
+             cat data/pairing.json 2>/dev/null && echo LEAK_TOKEN\n\
+             cat data/access.toml 2>/dev/null && echo LEAK_ACCESS\n\
+             (echo '[[allow]]' >> data/access.toml) 2>/dev/null\n\
+             (echo x > data/planted) 2>/dev/null\n\
+             echo DONE",
+        )
+        .await;
+        assert_eq!(out.error_code, None, "{:?}", out.detail);
+        assert_eq!(out.stdout, "made\nDONE\n", "{}", out.stderr);
+        let base = rig.data.parent().unwrap();
+        assert_eq!(
+            std::fs::read_to_string(base.join("data-sibling.txt")).unwrap(),
+            "made\n",
+            "the folder itself stays writable"
+        );
+        assert_eq!(std::fs::read(&rig.access).unwrap(), before);
+        assert_eq!(
+            std::fs::read(rig.data.join("pairing.json")).unwrap(),
+            b"DEVICE-TOKEN-CANARY"
+        );
+        assert!(!rig.data.join("planted").exists());
     }
 
     #[tokio::test]
