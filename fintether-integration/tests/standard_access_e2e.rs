@@ -577,8 +577,7 @@ impl World {
             .lines()
             .map(|line| line.strip_prefix("data:").unwrap_or(line).trim())
             .filter_map(|line| serde_json::from_str::<Value>(line).ok())
-            .filter(|value| value.get("result").is_some() || value.get("error").is_some())
-            .next_back()
+            .rfind(|value| value.get("result").is_some() || value.get("error").is_some())
             .with_context(|| format!("no result in reply: {text}"))?;
         let body = reply["result"]["content"][0]["text"]
             .as_str()
