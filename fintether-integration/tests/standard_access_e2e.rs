@@ -937,6 +937,7 @@ async fn connect_refuses_to_start_when_finshield_cannot_confine() -> Result<()> 
     .await
 }
 
+#[cfg(target_os = "linux")]
 fn real_finshield() -> Option<String> {
     if std::env::var("FINTETHER_REQUIRE_REAL_FINSAFE").as_deref() != Ok("1") {
         return None;
@@ -951,6 +952,7 @@ fn real_finshield() -> Option<String> {
 
 /// What a workspace command tries in order to leave its folder. Each line
 /// prints a marker only when the attempt succeeds.
+#[cfg(target_os = "linux")]
 fn escape_probes(world: &World, gateway_port: u16) -> String {
     let data = world.data.display();
     let base = world.base();
