@@ -181,6 +181,31 @@ Network:
 
 Cancellation and timeout send `SIGKILL` to the FinShield process group (Windows: `taskkill /T`). A program that leaves the group (`setsid`, a new session, or a service outside the job) is not stopped. Side effects already performed are not rolled back.
 
-Credential reach is only what the wrapper policy denies. Probes in `guarded_boundary` use `finsafe_fake`, which enforces deny globs and is not an OS sandbox. Real FinShield on Linux and macOS is still the production boundary; Windows guarded execution is unverified and refused at startup.
+Credential reach is only what the wrapper policy denies. Most probes in `guarded_boundary` use `finsafe_fake`, which enforces deny globs and is not an OS sandbox. Real FinShield on Linux and macOS is still the production boundary; Windows guarded execution is unverified and refused at startup.
+
+### Boundary against real FinShield (13 Dec)
+
+Running the guarded path against the real FinShield binary on Linux (0.11.48 and 0.11.90) showed two defects that the `finsafe_fake` probes could not see:
+
+- **A run folder that already held a file was read-only.** FinShield makes a whole writable folder read-only when a write-deny glob matches a file inside it. The policies listed `<sandbox>/**` and `<data>/**` as write-deny globs, and guarded runs work inside the data folder, so both matched.
+- **A task could read the device key, the device token, both audit logs and other workspaces.** Nothing denied reads of the data folder. A single denial over the data folder is not possible, because the run folder is inside it and FinShield then fails to start (exit 126).
+
+The generator now works from a list of protected paths (`PolicyRoots::protected`) that the environment service builds for each run:
+
+- every entry of the device data folder except the environment store;
+- every entry of the environment store except `runtimes`, `snapshots` and `tmp`;
+- never an ancestor of the run folder.
+
+On Linux each protected path gets a literal read denial (an empty overlay for a folder, a refusal for a file). On every platform each gets a write-deny entry. A policy with a writable sandbox no longer emits a write-deny glob that covers the sandbox. Read-only policies keep `<sandbox>/**` and `<data>/**`.
+
+`guarded_boundary::real_finshield` runs a task, a preparation step and the network choice through the service against real FinShield (Linux, `FINTETHER_REQUIRE_REAL_FINSAFE=1`). CI runs it. Without the fix the tests fail with the key, token and audit canaries printed.
+
+Limits that remain:
+
+- macOS read denials are unchanged. Seatbelt behaviour for these rules is unverified, so only the write-deny entries change there.
+- The protected list is taken when the policy is generated. A file that appears in the data folder during a run is not covered by a read denial.
+- Other snapshots, managed runtimes and the run folders of concurrent tasks under `tmp` stay readable to a guarded run.
+- The policies still carry `**/.ssh/**` and `**/id_rsa*`. A run folder that contains a `.ssh` folder or a file named `id_rsa*` is therefore read-only under FinShield.
+- Before this change the Linux CI job ran its integration tests against `finsafe_fake`: the step wrote `FINSAFE_BIN` to `$GITHUB_ENV`, which only reaches later steps. The step now exports the variables itself.
 
 Per-step reporting: preparation `verification.subprocess_execution` and workspace `steps` include `finsafe_wrapped` and a compact `execution` object (`execution_backend`, `exit_code`, `duration_ms`, `program`, `arg_count`). `program` is the executable basename and `arg_count` is the number of arguments; argument text is not recorded. `execution_backend` is `finsafe` only when FinShield spawned the step.
