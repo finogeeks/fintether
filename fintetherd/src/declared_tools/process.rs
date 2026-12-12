@@ -536,6 +536,7 @@ mod tests {
             sandbox_root: root.join("sandbox"),
             data_dir: root.join("data"),
             policy_dir: root.join("policies"),
+            protected: Vec::new(),
         })
     }
 

@@ -249,6 +249,9 @@ const DISCOVERY_READY_LIMIT: usize = 16;
 
 struct Inner {
     root: PathBuf,
+    /// The device data folder that holds `root`, the device identity and
+    /// the audit logs.
+    data: PathBuf,
     policy: PathBuf,
     /// Isolation of the most recently loaded policy; reports only. Subprocess
     /// contexts come from `admitted_isolation`, which reloads the policy.
@@ -322,12 +325,25 @@ impl Service {
         }
     }
 
+    /// Policy roots for a guarded subprocess working in `root`. The sandbox
+    /// normally sits inside the data folder, so the things to keep away from
+    /// the subprocess are listed one by one: every entry of the device data
+    /// folder, and every entry of the environment store except the managed
+    /// runtimes, the frozen snapshots and the scratch area.
     pub(super) fn prep_snapshot_roots(&self, root: &Path) -> crate::finsafe::PolicyRoots {
+        let mut protected =
+            crate::finsafe::entries_to_protect(&self.0.data, root, &["remote-environments"]);
+        protected.extend(crate::finsafe::entries_to_protect(
+            &self.0.root,
+            root,
+            &["runtimes", "snapshots", "tmp"],
+        ));
         crate::finsafe::PolicyRoots {
             read_root: root.to_path_buf(),
             sandbox_root: root.to_path_buf(),
             data_dir: self.0.root.clone(),
             policy_dir: self.0.root.join("finsafe-policies"),
+            protected,
         }
     }
 
@@ -417,6 +433,7 @@ impl Service {
             },
         )?;
         let service = Self(Arc::new(Inner {
+            data: crate::finsafe::canonicalize_policy_root(data),
             root,
             policy: policy_path,
             isolation: Mutex::new(isolation),

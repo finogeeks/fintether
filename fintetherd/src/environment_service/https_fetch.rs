@@ -54,12 +54,7 @@ impl Service {
         sandbox_root: &Path,
         isolation: Isolation,
     ) -> RunCommandContext {
-        let policy_roots = crate::finsafe::PolicyRoots {
-            read_root: sandbox_root.to_path_buf(),
-            sandbox_root: sandbox_root.to_path_buf(),
-            data_dir: self.0.root.clone(),
-            policy_dir: self.0.root.join("finsafe-policies"),
-        };
+        let policy_roots = self.prep_snapshot_roots(sandbox_root);
         if isolation.guarded {
             RunCommandContext {
                 finsafe: self.0.finsafe.clone(),

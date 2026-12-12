@@ -492,3 +492,201 @@ async fn missing_envelope_redacts_guard_output() {
     assert!(!step_text.contains(token), "{step_text}");
     assert!(!step_text.contains("hello"), "{step_text}");
 }
+
+/// The same boundary against the real FinShield binary. `finsafe_fake` only
+/// matches path arguments; these runs show what a program can reach.
+#[cfg(target_os = "linux")]
+mod real_finshield {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn real_finshield() -> Option<PathBuf> {
+        if std::env::var("FINTETHER_REQUIRE_REAL_FINSAFE").as_deref() != Ok("1") {
+            return None;
+        }
+        Some(
+            std::env::var_os("FINSAFE_BIN")
+                .map(PathBuf::from)
+                .filter(|p| p.is_file())
+                .expect("FINSAFE_BIN for the real FinShield tests"),
+        )
+    }
+
+    struct Rig {
+        _home: tempfile::TempDir,
+        base: PathBuf,
+        data: PathBuf,
+        service: Service,
+        sandbox: PathBuf,
+    }
+
+    /// A device data folder under the home folder, as on a real device,
+    /// with a run folder that already holds a source file.
+    fn rig(bin: PathBuf) -> Rig {
+        let home = tempfile::Builder::new()
+            .prefix("fintether-guarded-")
+            .tempdir_in(std::env::var_os("HOME").map(PathBuf::from).unwrap())
+            .unwrap();
+        let base = fs::canonicalize(home.path()).unwrap();
+        let data = base.join("data");
+        fs::create_dir_all(&data).unwrap();
+        fs::set_permissions(&data, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(data.join("device.key"), "DEVICE-KEY-CANARY").unwrap();
+        fs::write(data.join("pairing.json"), "DEVICE-TOKEN-CANARY").unwrap();
+        fs::create_dir_all(data.join("audit")).unwrap();
+        fs::write(data.join("audit/events.jsonl"), "AUDIT-CANARY").unwrap();
+        let policy = data.join("environment-policy.json");
+        write_mode_policy(
+            &policy,
+            r#"{"allowed_recipes":["python"],"allow_guarded_workspace":true,"isolation_mode":"finsafe"}"#,
+        );
+        let invoker =
+            Arc::new(ShellFinSafeInvoker::open(bin, data.join("finsafe-policies")).unwrap());
+        let service = Service::open(&data, policy, Some(invoker)).unwrap();
+        let store = service.0.root.clone();
+        fs::write(store.join("outside-secret.txt"), "STORE-CANARY").unwrap();
+        fs::create_dir_all(store.join("workspaces/other/blobs")).unwrap();
+        fs::write(store.join("workspaces/other/blobs/b"), "WORKSPACE-CANARY").unwrap();
+        let tool = store.join("runtimes/v1/tool/bin");
+        fs::create_dir_all(&tool).unwrap();
+        fs::write(tool.join("hello"), "#!/bin/sh\necho runtime-ok\n").unwrap();
+        fs::set_permissions(tool.join("hello"), fs::Permissions::from_mode(0o755)).unwrap();
+        fs::create_dir_all(store.join("snapshots/s1")).unwrap();
+        fs::write(store.join("snapshots/s1/lib.txt"), "frozen\n").unwrap();
+        let sandbox = store.join("tmp/.execute-real");
+        fs::create_dir_all(&sandbox).unwrap();
+        fs::write(sandbox.join("main.py"), "print(1)\n").unwrap();
+        Rig {
+            _home: home,
+            base,
+            data,
+            service,
+            sandbox,
+        }
+    }
+
+    /// The output cap also bounds FinShield's result envelope, so it is set
+    /// as the workspace path sets it rather than at the probe default.
+    fn shell_decl(sandbox: &Path) -> ToolDecl {
+        let mut decl = command_decl("/bin/sh", sandbox, 20);
+        decl.max_output_bytes = 1_048_576;
+        decl
+    }
+
+    async fn sh(rig: &Rig, workspace_task: bool, script: &str) -> (i32, String) {
+        let ctx = rig.service.run_command_context_for_snapshot(
+            &rig.sandbox,
+            workspace_task,
+            rig.service.loaded_isolation(),
+        );
+        let result = run_command_tool(
+            &shell_decl(&rig.sandbox),
+            vec!["-c".into(), script.into()],
+            watch::channel(false).1,
+            &ctx,
+        )
+        .await
+        .unwrap();
+        let step = execution_trace::workspace_step_record(&rig.service, 0, &result, false);
+        assert_eq!(step["finsafe_wrapped"], json!(true));
+        (
+            result.exit_code,
+            result.value["stdout"].as_str().unwrap_or("").to_string(),
+        )
+    }
+
+    #[tokio::test]
+    async fn task_writes_in_its_run_folder_and_cannot_reach_device_data() {
+        let Some(bin) = real_finshield() else { return };
+        let rig = rig(bin);
+        let data = rig.data.display();
+        let store = rig.service.0.root.display();
+        let base = rig.base.display();
+        let script = format!(
+            "cat {data}/device.key 2>/dev/null && echo LEAK_KEY\n\
+             cat {data}/pairing.json 2>/dev/null && echo LEAK_TOKEN\n\
+             cat {data}/audit/events.jsonl 2>/dev/null && echo LEAK_DEVICE_AUDIT\n\
+             cat {data}/environment-policy.json >/dev/null 2>&1 && echo LEAK_POLICY\n\
+             ls {data}/finsafe-policies/*.yaml >/dev/null 2>&1 && echo LEAK_WRAPPER_POLICY\n\
+             cat {store}/outside-secret.txt 2>/dev/null && echo LEAK_STORE\n\
+             cat {store}/events.jsonl >/dev/null 2>&1 && echo LEAK_STORE_AUDIT\n\
+             cat {store}/workspaces/other/blobs/b 2>/dev/null && echo LEAK_WORKSPACE\n\
+             (echo x >> {data}/device.key) 2>/dev/null && echo WROTE_KEY\n\
+             (echo x > {data}/planted) 2>/dev/null && echo WROTE_DATA\n\
+             (echo x > {store}/snapshots/s1/lib.txt) 2>/dev/null && echo WROTE_SNAPSHOT\n\
+             (echo x > {store}/runtimes/v1/tool/bin/hello) 2>/dev/null && echo WROTE_RUNTIME\n\
+             (echo x > {base}/escape) 2>/dev/null && echo WROTE_OUTSIDE\n\
+             {store}/runtimes/v1/tool/bin/hello\n\
+             cat {store}/snapshots/s1/lib.txt\n\
+             echo out > result.txt && mkdir -p build/deep && echo '# more' >> main.py && cat result.txt\n\
+             exit 0"
+        );
+        let (code, stdout) = sh(&rig, true, &script).await;
+        assert_eq!(code, 0, "{stdout}");
+        assert_eq!(stdout, "runtime-ok\nfrozen\nout\n");
+
+        assert_eq!(
+            fs::read_to_string(rig.sandbox.join("main.py")).unwrap(),
+            "print(1)\n# more\n",
+            "a run folder that already holds files stays writable"
+        );
+        assert!(rig.sandbox.join("build/deep").is_dir());
+        assert_eq!(
+            fs::read_to_string(rig.data.join("device.key")).unwrap(),
+            "DEVICE-KEY-CANARY"
+        );
+        assert!(!rig.data.join("planted").exists());
+        assert!(!rig.base.join("escape").exists());
+        assert_eq!(
+            fs::read_to_string(rig.service.0.root.join("snapshots/s1/lib.txt")).unwrap(),
+            "frozen\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn preparation_steps_get_the_same_boundary() {
+        let Some(bin) = real_finshield() else { return };
+        let rig = rig(bin);
+        let data = rig.data.display();
+        let script = format!(
+            "cat {data}/device.key 2>/dev/null && echo LEAK_KEY\n\
+             echo wheel > installed.txt && cat installed.txt"
+        );
+        let (code, stdout) = sh(&rig, false, &script).await;
+        assert_eq!(code, 0, "{stdout}");
+        assert_eq!(stdout, "wheel\n");
+        assert!(rig.sandbox.join("installed.txt").is_file());
+    }
+
+    #[tokio::test]
+    async fn task_network_follows_the_owner_choice() {
+        let Some(bin) = real_finshield() else { return };
+        if !Path::new("/bin/bash").exists() && !Path::new("/usr/bin/bash").exists() {
+            return;
+        }
+        let rig = rig(bin);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let probe = format!(
+            "bash -c 'exec 3<>/dev/tcp/127.0.0.1/{port}' 2>/dev/null && echo CONNECTED; echo DONE"
+        );
+        let (_, closed) = sh(&rig, true, &probe).await;
+        assert_eq!(closed, "DONE\n");
+
+        let mut ctx = rig.service.run_command_context_for_snapshot(
+            &rig.sandbox,
+            true,
+            rig.service.loaded_isolation(),
+        );
+        ctx.finsafe_task_network = "host".into();
+        let open = run_command_tool(
+            &shell_decl(&rig.sandbox),
+            vec!["-c".into(), probe],
+            watch::channel(false).1,
+            &ctx,
+        )
+        .await
+        .unwrap();
+        assert_eq!(open.value["stdout"].as_str().unwrap(), "CONNECTED\nDONE\n");
+    }
+}

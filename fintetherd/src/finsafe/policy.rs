@@ -92,6 +92,11 @@ pub struct PolicyRoots {
     // not read it today.
     #[allow(dead_code)]
     pub policy_dir: PathBuf,
+    /// Existing files and folders the wrapped program must neither read nor
+    /// change, listed one by one. Used when the writable sandbox lives inside
+    /// the data folder, where a single rule over the data folder would also
+    /// cover the sandbox.
+    pub protected: Vec<PathBuf>,
 }
 
 impl PolicyRoots {
@@ -108,15 +113,53 @@ impl PolicyRoots {
             sandbox_root: canonicalize_policy_root(&sandbox_root),
             data_dir: canonicalize_policy_root(&data_dir),
             policy_dir: canonicalize_policy_root(&policy_dir),
+            protected: Vec::new(),
         }
     }
 
-    pub fn base_deny_globs(&self) -> Vec<String> {
-        vec![
-            format!("{}/**", finsafe_policy_path(&self.data_dir)),
-            "**/.ssh/**".into(),
-            "**/id_rsa*".into(),
-        ]
+    /// Write denials for one policy. FinShield makes a whole writable folder
+    /// read-only when a write-deny glob matches a file inside it, so no glob
+    /// may reach into a sandbox the policy makes writable.
+    fn deny_write_globs(&self, sandbox_writable: bool) -> Vec<String> {
+        let data = canonicalize_policy_root(&self.data_dir);
+        let sandbox = canonicalize_policy_root(&self.sandbox_root);
+        let mut globs = Vec::new();
+        if !(sandbox_writable && sandbox.starts_with(&data)) {
+            globs.push(format!("{}/**", data.display()));
+        }
+        for path in &self.protected {
+            let path = canonicalize_policy_root(path);
+            if sandbox.starts_with(&path) {
+                continue;
+            }
+            if path.is_dir() {
+                globs.push(format!("{}/**", path.display()));
+            } else {
+                globs.push(path.display().to_string());
+            }
+        }
+        globs.push("**/.ssh/**".into());
+        globs.push("**/id_rsa*".into());
+        if !sandbox_writable {
+            globs.push(format!("{}/**", sandbox.display()));
+        }
+        globs
+    }
+
+    /// Literal read denials for the protected paths. Verified on Linux, where
+    /// FinShield mounts an empty overlay over a denied folder and refuses a
+    /// denied file. Seatbelt is unverified, so macOS policies are unchanged.
+    fn protected_read_denials(&self) -> Vec<String> {
+        if !cfg!(target_os = "linux") {
+            return Vec::new();
+        }
+        let sandbox = canonicalize_policy_root(&self.sandbox_root);
+        self.protected
+            .iter()
+            .map(|path| canonicalize_policy_root(path))
+            .filter(|path| !sandbox.starts_with(path))
+            .map(|path| path.display().to_string())
+            .collect()
     }
 
     // The macOS `return` is required: a non-macOS tail expression follows under cfg.
@@ -185,7 +228,33 @@ fn finsafe_policy_path(path: &Path) -> String {
 
 pub fn deny_read_paths_under_writable(roots: &PolicyRoots) -> Vec<String> {
     let base = finsafe_policy_path(&roots.sandbox_root);
-    vec![format!("{base}/**/.env"), format!("{base}/**/.ssh/**")]
+    let mut paths = roots.protected_read_denials();
+    paths.push(format!("{base}/**/.env"));
+    paths.push(format!("{base}/**/.ssh/**"));
+    paths
+}
+
+/// Entries of `dir` that a program working in `sandbox` has no business
+/// with: everything except the folders named in `keep` and the folder that
+/// leads to the sandbox.
+pub fn entries_to_protect(dir: &Path, sandbox: &Path, keep: &[&str]) -> Vec<PathBuf> {
+    let sandbox = canonicalize_policy_root(sandbox);
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<PathBuf> = entries
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            !keep
+                .iter()
+                .any(|name| entry.file_name().to_str() == Some(name))
+        })
+        .map(|entry| canonicalize_policy_root(&entry.path()))
+        .filter(|path| !sandbox.starts_with(path))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 fn parse_semver_triple(s: &str) -> Option<(u32, u32, u32)> {
@@ -310,8 +379,8 @@ fn shell_policy(
     timeout_ms: Option<u64>,
     stdio: Option<StdioPolicy>,
 ) -> WrapperPolicyFile {
-    let mut deny_write = roots.base_deny_globs();
-    deny_write.push(format!("{}/**", finsafe_policy_path(&roots.sandbox_root)));
+    let sandbox_writable = read_write.contains(&finsafe_policy_path(&roots.sandbox_root));
+    let deny_write = roots.deny_write_globs(sandbox_writable);
     // FinSafe 0.11.x: every `deny_read_paths` glob must lie under a `read_write_paths` root (#217).
     // Keep `data_dir` out of read/allow roots and block it via `deny_globs` (write posture), not
     // host-wide `deny_read_paths` when there is no matching writable root (see
@@ -592,6 +661,7 @@ mod tests {
             sandbox_root: PathBuf::from("/tmp/sandbox"),
             data_dir: PathBuf::from("/tmp/data"),
             policy_dir: PathBuf::from("/tmp/policy"),
+            protected: Vec::new(),
         }
     }
 
@@ -675,6 +745,122 @@ mod tests {
             "data_dir must stay blocked via deny_globs: {:?}",
             p.filesystem.deny_globs
         );
+    }
+
+    /// Guarded workspace layout: the writable sandbox sits inside the data
+    /// folder, next to things the program must not reach.
+    fn guarded_roots(base: &Path) -> PolicyRoots {
+        let data = base.join("data");
+        let store = data.join("remote-environments");
+        let sandbox = store.join("tmp/.execute-1");
+        for dir in [
+            &sandbox,
+            &store.join("workspaces"),
+            &store.join("runtimes"),
+            &store.join("snapshots"),
+            &data.join("audit"),
+        ] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        std::fs::write(data.join("device.key"), "key").unwrap();
+        std::fs::write(store.join("events.jsonl"), "{}").unwrap();
+        let mut protected = entries_to_protect(&data, &sandbox, &["remote-environments"]);
+        protected.extend(entries_to_protect(
+            &store,
+            &sandbox,
+            &["runtimes", "snapshots", "tmp"],
+        ));
+        PolicyRoots {
+            read_root: sandbox.clone(),
+            sandbox_root: sandbox,
+            data_dir: store,
+            policy_dir: data.join("finsafe-policies"),
+            protected,
+        }
+    }
+
+    #[test]
+    fn entries_to_protect_skips_kept_folders_and_the_way_to_the_sandbox() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let roots = guarded_roots(&base);
+        let data = base.join("data");
+        let store = data.join("remote-environments");
+        assert_eq!(
+            roots.protected,
+            vec![
+                data.join("audit"),
+                data.join("device.key"),
+                store.join("events.jsonl"),
+                store.join("workspaces"),
+            ]
+        );
+    }
+
+    #[test]
+    fn writable_sandbox_inside_the_data_folder_stays_writable_and_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let roots = guarded_roots(&base);
+        let data = base.join("data");
+        let store = data.join("remote-environments");
+        let sandbox = roots.sandbox_root.display().to_string();
+        for policy in [
+            policy_for_workspace_task(&roots, "/bin/true", 5, "none"),
+            policy_for_environment_prep(&roots, "/bin/true", 5),
+            policy_for_environment_https_fetch(&roots, "/usr/bin/curl", 5),
+        ] {
+            let fs = &policy.filesystem;
+            assert_eq!(fs.read_write_paths, vec![sandbox.clone()]);
+            // FinShield makes the whole writable folder read-only when a
+            // write-deny glob matches a file inside it.
+            for glob in &fs.deny_globs {
+                let prefix = glob.trim_end_matches("/**");
+                assert!(
+                    !Path::new(&sandbox).starts_with(prefix),
+                    "{glob} covers the writable sandbox"
+                );
+            }
+            for expected in [
+                format!("{}/**", data.join("audit").display()),
+                data.join("device.key").display().to_string(),
+                store.join("events.jsonl").display().to_string(),
+                format!("{}/**", store.join("workspaces").display()),
+                "**/.ssh/**".to_string(),
+            ] {
+                assert!(fs.deny_globs.contains(&expected), "missing {expected}");
+            }
+            #[cfg(target_os = "linux")]
+            for expected in [
+                data.join("audit"),
+                data.join("device.key"),
+                store.join("events.jsonl"),
+                store.join("workspaces"),
+            ] {
+                assert!(
+                    fs.deny_read_paths.contains(&expected.display().to_string()),
+                    "{} is not read-denied",
+                    expected.display()
+                );
+            }
+            assert!(
+                !fs.deny_read_paths
+                    .iter()
+                    .any(|p| p.ends_with("/runtimes") || p.ends_with("/snapshots")),
+                "runtimes and snapshots must stay readable"
+            );
+        }
+    }
+
+    #[test]
+    fn read_only_policies_keep_the_sandbox_and_data_globs() {
+        let roots = sample_roots();
+        let p = policy_for_fs_sandbox_read(&roots);
+        assert!(p.filesystem.deny_globs.contains(&"/tmp/sandbox/**".into()));
+        assert!(p.filesystem.deny_globs.contains(&"/tmp/data/**".into()));
+        let rw = policy_for_fs_sandbox(&roots);
+        assert!(!rw.filesystem.deny_globs.contains(&"/tmp/sandbox/**".into()));
+        assert!(rw.filesystem.deny_globs.contains(&"/tmp/data/**".into()));
     }
 
     fn locate_real_finsafe_for_compile_test() -> Option<std::path::PathBuf> {

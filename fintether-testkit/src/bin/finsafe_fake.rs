@@ -273,6 +273,16 @@ fn path_denied_by_policy(fs: &FilesystemPolicy, program: &str, argv: &[String]) 
         if glob_matches_any(&fs.deny_read_paths, &c) {
             return true;
         }
+        // A literal read denial covers the whole folder it names.
+        let literal: Vec<String> = fs
+            .deny_read_paths
+            .iter()
+            .filter(|p| !p.contains('*'))
+            .cloned()
+            .collect();
+        if path_under_read_write_roots(&literal, &c) {
+            return true;
+        }
         if glob_matches_any(&write_denies, &c)
             && !path_under_read_write_roots(&fs.read_write_paths, &c)
             && !path_under_read_write_roots(&fs.read_only_paths, &c)
