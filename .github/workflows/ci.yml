@@ -253,7 +253,16 @@ jobs:
           FINSAFE_BIN="$(bash scripts/install-finsafe.sh)"
           echo "FINSAFE_BIN=$FINSAFE_BIN" >> "$GITHUB_ENV"
           echo "FINTETHER_REQUIRE_REAL_FINSAFE=1" >> "$GITHUB_ENV"
+          # GITHUB_ENV reaches later steps only. Export here as well, or the
+          # tests below run against finsafe_fake instead of the real FinShield.
+          export FINSAFE_BIN
+          export FINTETHER_REQUIRE_REAL_FINSAFE=1
+          export FINSAFE_HELPER_ALLOWED_CGROUP_ROOT=/sys/fs/cgroup/finsafe.slice
+          test -x "$FINSAFE_BIN"
           timeout 2400 cargo test -p fintether-integration -- --test-threads=1
+          # Boundary tests that live next to the code: Standard-path confinement
+          # and guarded workspace policies, both against the real FinShield.
+          timeout 900 cargo test -p fintetherd -- finsafe::standard guarded_boundary::real_finshield --test-threads=1
       - name: cross-check fintether-agent + fintetherd (Linux aarch64)
         env:
           CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc

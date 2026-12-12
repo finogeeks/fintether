@@ -171,7 +171,10 @@ impl StandardConfinement {
     }
 
     /// Runs one command through the same path as a real call and checks
-    /// what it could reach. The device does not start if this fails.
+    /// what it could reach. The device does not start if this fails. The
+    /// probes leave nothing behind when the confinement turns out not to
+    /// hold: the allow-list is only read, and the write probe is a new file
+    /// that is removed again.
     pub async fn self_test(&self, access_file: &Path) -> Result<(), String> {
         let scratch = tempfile::Builder::new()
             .prefix("fintether-selftest-")
@@ -185,7 +188,6 @@ impl StandardConfinement {
         let script = format!(
             "cat {access} >/dev/null 2>&1 && echo LEAK_READ\n\
              (echo probe > {planted}) 2>/dev/null\n\
-             (echo '# probe' >> {access}) 2>/dev/null\n\
              echo ok > {written} || echo NO_WRITE\n\
              echo SELFTEST_RAN\n\
              exit 7\n",
