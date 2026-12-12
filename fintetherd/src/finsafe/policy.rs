@@ -855,12 +855,17 @@ mod tests {
     #[test]
     fn read_only_policies_keep_the_sandbox_and_data_globs() {
         let roots = sample_roots();
+        // The policy spells paths the way FinShield resolves them (`/tmp` is
+        // `/private/tmp` on macOS).
+        let glob = |root: &Path| format!("{}/**", canonicalize_policy_root(root).display());
+        let sandbox = glob(&roots.sandbox_root);
+        let data = glob(&roots.data_dir);
         let p = policy_for_fs_sandbox_read(&roots);
-        assert!(p.filesystem.deny_globs.contains(&"/tmp/sandbox/**".into()));
-        assert!(p.filesystem.deny_globs.contains(&"/tmp/data/**".into()));
+        assert!(p.filesystem.deny_globs.contains(&sandbox));
+        assert!(p.filesystem.deny_globs.contains(&data));
         let rw = policy_for_fs_sandbox(&roots);
-        assert!(!rw.filesystem.deny_globs.contains(&"/tmp/sandbox/**".into()));
-        assert!(rw.filesystem.deny_globs.contains(&"/tmp/data/**".into()));
+        assert!(!rw.filesystem.deny_globs.contains(&sandbox));
+        assert!(rw.filesystem.deny_globs.contains(&data));
     }
 
     fn locate_real_finsafe_for_compile_test() -> Option<std::path::PathBuf> {
