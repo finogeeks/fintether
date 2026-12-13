@@ -32,9 +32,9 @@ impl std::fmt::Debug for ImageOutput {
     }
 }
 
-/// Separate from the 1 MiB text-stream cap. 8 MiB covers a full-desktop PNG
-/// from a 1920×1200 session; larger images stop the call with `image_limit`.
-pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+/// Separate from the 1 MiB text-stream cap. Shared with the gateway so the
+/// two sides use one cap. Larger images stop the call with `image_limit`.
+pub use fintether_protocol::session_policy::MAX_COMPUTER_IMAGE_BYTES as MAX_IMAGE_BYTES;
 pub const ACTIONS: &[&str] = &["screenshot", "click", "type", "key"];
 
 /// Shown on the device when FinShield was requested. The call does not run.
@@ -77,13 +77,7 @@ pub struct ComputerSpec {
 }
 
 pub fn image_mime(bytes: &[u8]) -> Option<&'static str> {
-    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
-        Some("image/png")
-    } else if bytes.len() >= 3 && bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        Some("image/jpeg")
-    } else {
-        None
-    }
+    fintether_protocol::session_policy::computer_image_mime(bytes)
 }
 
 pub fn action_schema(action: &str) -> Value {
@@ -519,6 +513,7 @@ fn refused(entry: &AllowEntry, code: &str, action: &str) -> super::RunOutput {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn text_output(
     entry: &AllowEntry,
     action: &str,

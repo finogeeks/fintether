@@ -1052,7 +1052,7 @@ fn is_image_stream(stream: &str) -> bool {
 }
 
 fn max_image_base64() -> usize {
-    fintether_agent::access::MAX_IMAGE_BYTES.div_ceil(3) * 4
+    fintether_protocol::session_policy::MAX_COMPUTER_IMAGE_BYTES.div_ceil(3) * 4
 }
 
 /// Base64 image bytes from the device, checked before they are relayed as an
@@ -1066,10 +1066,10 @@ fn image_attachment(data: &str, mime: Option<&str>, overflow: bool) -> Option<(S
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
         .ok()?;
-    if bytes.len() > fintether_agent::access::MAX_IMAGE_BYTES {
+    if bytes.len() > fintether_protocol::session_policy::MAX_COMPUTER_IMAGE_BYTES {
         return None;
     }
-    let detected = fintether_agent::access::image_mime(&bytes)?;
+    let detected = fintether_protocol::session_policy::computer_image_mime(&bytes)?;
     if detected != mime {
         return None;
     }

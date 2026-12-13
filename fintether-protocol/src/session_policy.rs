@@ -15,6 +15,21 @@ pub const MAX_HTTP_BODY_BYTES: usize = 1_048_576;
 /// Max bytes for `delegate_task` goal text.
 pub const MAX_DELEGATE_GOAL_BYTES: usize = 8_192;
 
+/// Max PNG or JPEG bytes for one Standard-path computer-use screenshot.
+/// The device and the gateway both use this cap.
+pub const MAX_COMPUTER_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+
+/// PNG or JPEG magic. The device and the gateway use the same check.
+pub fn computer_image_mime(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        Some("image/png")
+    } else if bytes.len() >= 3 && bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        Some("image/jpeg")
+    } else {
+        None
+    }
+}
+
 /// Benign enrollment removal, distinct from permanent key revocation.
 pub const WS_CLOSE_DEVICE_UNPAIRED: u16 = 4406;
 /// Session-only security-version/capability rejection; preserve pairing state.
