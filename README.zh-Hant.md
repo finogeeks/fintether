@@ -2,7 +2,7 @@
 
 # FinTether：給你的 AI 代理一個遙控器
 
-**AI 代理執行在雲端，你的檔案、程式碼倉庫和命令列工具在你自己的電腦上。FinTether 把兩者連起來，而且從不在你的家庭或辦公網路上開放連接埠。**
+**AI 代理執行在雲端，你的檔案、程式碼倉庫、命令列工具和螢幕在你自己的電腦上。FinTether 把兩者連起來，而且從不在你的家庭或辦公網路上開放連接埠。**
 
 ### 交給 AI 代理安裝（不必通讀下方長篇文件）
 
@@ -16,13 +16,16 @@
 
 仍需你親自完成的部分（閘道器一次性安裝密碼、在 `fintetherd install` 裡輸入代碼）：[AI 代理安裝概述](docs/agent-setup.md)（英文）。手動安裝路徑：[入門指南](docs/getting-started.zh-Hans.md)（簡體中文）。
 
-可以把 FinTether 看作給你的 AI 代理的一個遙控器。透過它，AI 代理幾乎可以呼叫你某一臺電腦上的任意工具、在那裡執行命令。你在安裝常駐程式時把允許清單寫進那臺電腦上的 `access.toml`，由此決定它可以執行哪些命令。列出的條目在 AI 代理呼叫時執行。沒有列出的任何東西都會在裝置上被拒絕。你還可以在那臺電腦上加上 FinShield 來限制命令的活動範圍。
+可以把 FinTether 看作給你的 AI 代理的一個遙控器。透過它，AI 代理幾乎可以呼叫你某一臺電腦上的任意工具、在那裡執行命令，並使用那塊螢幕。你在安裝常駐程式時把允許清單寫進那臺電腦上的 `access.toml`，由此決定它可以做什麼。列出的條目在 AI 代理呼叫時執行。沒有列出的任何東西都會在裝置上被拒絕。你還可以在那臺電腦上加上 FinShield 來限制命令的活動範圍。
 
 | 你可以讓 AI 代理做的事 | 會發生什麼 |
 |---|---|
+| **遠端電腦使用**（`screenshot`、`click`、`type`、`key`） | AI 代理看見那臺電腦的螢幕並在上面操作，經由你安裝並命名的程式。一次呼叫只做一個動作。[如何設定](docs/computer-use.md)（英文） |
 | **工作區**（`shell = true`），在你指定的資料夾裡 | AI 代理在那裡執行專案的建置和測試。輸出會串流返回，最後給出結束碼 |
 | **命名命令**（一條精確的 argv，例如 `make build`） | AI 代理呼叫這個名稱時執行 |
 | 不在 `access.toml` 裡的任何東西 | 在裝置上被拒絕 |
+
+**遠端電腦使用**和這些命令走同一條路徑。雲端 AI 代理可以在你的 Mac 或 Linux 電腦上截圖、點擊、輸入和按鍵。你安裝一個程式，例如 [usecomputer](https://github.com/remorses/usecomputer) 或 [open-computer-use](https://github.com/opensymph/open-computer-use)，把它寫進 `access.toml` 並核准。AI 代理呼叫 `desk_screenshot` 以及其他 `{條目}_{動作}` 工具。它不能自己選擇程式，也不能傳入 shell 命令。這類呼叫不經由 FinShield 執行。→ [遠端電腦使用](docs/computer-use.md)（英文）
 
 **舉個例子。**一個雲端程式設計 AI 代理修好了一個 bug，但測試只能在你辦公室的 Mac 上執行。安裝時你為 `~/code/app` 選擇了工作區。AI 代理讓那台裝置同步分支並執行建置。命令執行期間 stdout 和 stderr 會串流返回，結束時帶上結束碼。
 
@@ -54,7 +57,7 @@ FinTether 面向的是另一種情況：AI 代理執行在別處（雲端 AI 代
 
 ## 運作方式
 
-你不在電腦前，但要做的工作還在家裡或辦公室的那臺電腦上：還沒推送的程式碼倉庫、磁碟上的匯出檔案、只能在本地執行的命令列工具。有了 FinTether，你可以讓雲端或另一臺電腦上的 AI 代理連線到那臺電腦，使用上面的檔案和工具繼續完成工作。前提是那臺電腦在線、已綁定到該 AI 代理，並且該命令在它的允許清單裡。
+你不在電腦前，但要做的工作還在家裡或辦公室的那臺電腦上：還沒推送的程式碼倉庫、磁碟上的匯出檔案、只能在本地執行的命令列工具、只有那臺電腦才能看見的螢幕。有了 FinTether，你可以讓雲端或另一臺電腦上的 AI 代理連線到那臺電腦，使用上面的檔案、工具和螢幕繼續完成工作。前提是那臺電腦在線、已綁定到該 AI 代理，並且該命令在它的允許清單裡。
 
 一共三個部分，全部由你自己執行：
 
@@ -99,17 +102,17 @@ curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/instal
 2. **AI 代理登入。**把你的 AI 代理指向 `https://<gateway>/mcp`。AI 代理會自行註冊（OAuth 2.1 + PKCE），並開啟閘道器的登入頁面。該頁面顯示一個一次性登入碼，10 分鐘內有效。它不是授予工具的頁面。僅憑 `client_id` 拿不到權杖。→ [接入 AI 代理](docs/connect-an-agent.zh-Hans.md)（簡體中文）
 3. **裝置存取控制。**在 Mac 或 Linux 電腦上執行 `fintetherd install`。輸入閘道器位址和登入碼，然後選擇工作區、命名命令或兩者都要。這會寫入 `access.toml`；每個 `[[allow]]` 條目就是 AI 代理可以呼叫的一個工具。列出的條目在被呼叫時執行，包括你不在的時候。其他任何東西都會在裝置上被拒絕。如果你選擇了工作區，install 會提醒你一次：`in` 是起始目錄，不是隔離牆。然後讓 `fintetherd connect` 持續執行。→ [Standard 路徑 § 裝置](docs/standard-path.zh-Hant.md#3-裝置)
 4. **更多電腦，以及之後的登入。**第二臺及以後的電腦：**不要**再發起登入，也不要在那臺機器上使用登入碼。用 AI 代理的存取權杖呼叫 `POST /v1/device-binding-codes` 簽發綁定碼（HTTP 請求——不是 MCP 聊天；MCP 伺服器只提供 `list_devices` 和 `call_device_tool`），然後在那臺電腦的 `fintetherd install` 中輸入綁定碼。當 **同一** AI 代理需要 **新的 OAuth 工作階段**（不是新裝置）時，在一臺已綁定該 AI 代理的電腦上用 `fintetherd approve-signin` 核准。核准後的登入可以存取該 AI 代理的所有裝置，每台裝置仍受它自己的 `access.toml` 限制。→ [裝置與登入](docs/pairing-and-approvals.zh-Hans.md)（簡體中文）
-5. **開始工作。**讓 AI 代理使用一台、幾台或每一台裝置。它先呼叫 `list_devices`（列出登記到它名下的每一台裝置，包括離線的），再一次對一台裝置呼叫 `call_device_tool`。命令執行期間輸出會串流返回；結束碼或逾時在最後給出。→ [第一個任務](docs/first-task.md)（英文）
+5. **開始工作。**讓 AI 代理使用一台、幾台或每一台裝置。它先呼叫 `list_devices`（列出登記到它名下的每一台裝置，包括離線的），再一次對一台裝置呼叫 `call_device_tool`。命令執行期間輸出會串流返回；結束碼或逾時在最後給出。電腦使用呼叫會在那臺電腦上截圖、點擊、輸入或按鍵。→ [第一個任務](docs/first-task.md)（英文） · [遠端電腦使用](docs/computer-use.md)（英文）
 
 ### 安裝
 
 | 我想… | 去這裡 |
 |---|---|
+| 讓遠端 AI 代理截圖、點擊、輸入或按鍵 | [遠端電腦使用](docs/computer-use.md)（英文） |
 | 開始前先看完整流程和命令 | [快速開始](docs/getting-started.zh-Hans.md)（簡體中文） |
 | 用測試憑證在一臺電腦上試用全部流程 | [本地試用](docs/standard-quickstart.md)（英文） |
 | 在 Linux 伺服器上執行閘道器，或在 Mac 上用 Docker 執行 | [部署閘道器](docs/gateway-setup.zh-Hans.md)（簡體中文） |
 | 安裝 `fintetherd`、編寫 `access.toml`、讓它在背景執行 | [fintetherd 使用指南](docs/fintetherd.zh-Hans.md)（簡體中文） |
-| 讓遠端 AI 代理用 usecomputer 或 open-computer-use 截圖、點擊、輸入或按鍵 | [遠端電腦使用](docs/computer-use.md)（英文） |
 | 詳細的 Standard 指南（每個請求和提示） | [Standard 路徑](docs/standard-path.zh-Hant.md) |
 | 把安裝交給在每臺機器上工作的 AI 代理 | [AI 代理安裝概述](docs/agent-setup.md)（英文） |
 | 弄懂這些詞（來源、綁定碼、PKCE…） | [概念與術語](docs/concepts.zh-Hans.md)（簡體中文） |
@@ -151,7 +154,7 @@ curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/instal
 
 [FinShield](https://github.com/finogeeks/finsafe) 限制 AI 工具在你電腦上能做什麼：可以使用哪些檔案、程式和網路連線。免費，可選，但強烈建議使用。
 
-FinTether 決定 AI 代理可以在裝置上呼叫*哪些*命令。FinShield 用作業系統級的沙箱限制命令*如何*執行。沒有它時，工作區條目的 `in` 只是起始目錄。用 `fintetherd connect --execution-backend finsafe` 啟動後，`access.toml` 的每個條目都在限制之下執行：只能寫入自己的資料夾，接觸不到裝置的權杖、金鑰和允許清單，並且沒有網路，除非條目允許。如果 FinShield 無法限制一條測試命令，裝置會拒絕啟動。這已在 Linux 上測試；macOS 尚未驗證。[docs/finshield.zh-Hans.md](docs/finshield.zh-Hans.md)（簡體中文）介紹了如何安裝 FinShield、如何用它執行 `fintetherd`，以及有哪些侷限。
+FinTether 決定 AI 代理可以在裝置上呼叫*哪些*命令。FinShield 用作業系統級的沙箱限制命令*如何*執行。沒有它時，工作區條目的 `in` 只是起始目錄。用 `fintetherd connect --execution-backend finsafe` 啟動後，命名命令和工作區條目在限制之下執行：只能寫入自己的資料夾，接觸不到裝置的權杖、金鑰和允許清單，並且沒有網路，除非條目允許。電腦使用條目不受此限制：帶上這個參數時，它們回傳 `confinement_failed`，並且不會啟動。如果 FinShield 無法限制一條測試命令，裝置會拒絕啟動。這已在 Linux 上測試；macOS 尚未驗證。[docs/finshield.zh-Hans.md](docs/finshield.zh-Hans.md)（簡體中文）介紹了如何安裝 FinShield、如何用它執行 `fintetherd`，以及有哪些侷限。
 
 ## 發布狀態與平台
 

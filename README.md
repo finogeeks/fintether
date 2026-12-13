@@ -2,7 +2,7 @@
 
 # FinTether: a remote control for your AI agent
 
-**Your agent runs in the cloud. Your files, repos and command-line tools are on your computer. FinTether connects the two, and never opens a port on your home or office network.**
+**Your agent runs in the cloud. Your files, repos, command-line tools, and screen are on your computer. FinTether connects the two, and never opens a port on your home or office network.**
 
 ### Set up with your AI agent (skip the long manuals)
 
@@ -16,13 +16,16 @@ You do not have to read every guide below by hand. On each machine, give your ow
 
 Human overview of what stays on you (setup password, typing codes in `fintetherd install`): [Agent setup](docs/agent-setup.md). Manual path: [getting started](docs/getting-started.md).
 
-Think of FinTether as a remote control for your AI agent. Through it, the agent can use virtually any tools and run commands on one of your computers. You decide which commands it may run by writing `access.toml` on that computer when you install the daemon. Listed entries run when the agent calls them. Anything not listed is refused on the device. You can add FinShield on that computer to confine commands.
+Think of FinTether as a remote control for your AI agent. Through it, the agent can use virtually any tools, run commands, and use the screen on one of your computers. You decide what it may do by writing `access.toml` on that computer when you install the daemon. Listed entries run when the agent calls them. Anything not listed is refused on the device. You can add FinShield on that computer to confine commands.
 
 | What you can let the agent do | What happens |
 |---|---|
+| **Remote computer use** (`screenshot`, `click`, `type`, `key`) | The agent sees that computer's screen and acts on it, through a program you installed and named. One call is one action. [Set it up](docs/computer-use.md) |
 | **A workspace** (`shell = true`) in folders you name | The agent runs the project's build and test commands there. Output streams back, then the exit code |
 | **A named command** (an exact argv, for example `make build`) | Runs when the agent calls that name |
 | Anything not in `access.toml` | Refused on the device |
+
+**Remote computer use** is on the same path as those commands. A cloud agent screenshots, clicks, types, and presses keys on your Mac or Linux computer. You install a program such as [usecomputer](https://github.com/remorses/usecomputer) or [open-computer-use](https://github.com/opensymph/open-computer-use), name it in `access.toml`, and approve the file. The agent calls `desk_screenshot` and the other `{entry}_{action}` tools. It cannot choose the program or pass a shell command. These calls are not run through FinShield. → [Remote computer use](docs/computer-use.md)
 
 **Example.** A cloud coding agent fixes a bug, but the tests only run on your office Mac. At install you chose workspace access for `~/code/app`. The agent asks that device to sync the branch and run the build. stdout and stderr stream back while the command runs, and the exit code arrives at the end.
 
@@ -54,7 +57,7 @@ Those connect machines. FinTether limits what an agent may do once they are conn
 
 ## How it works
 
-You're away from your desk, but the work you need is on a computer at home or in the office: the repo you never pushed, the export still on disk, the command-line tool that only runs locally. FinTether lets you send an agent, running in the cloud or on another computer, to that machine to carry on the work there with its files and tools. It works only when that computer is online, bound to that agent, and the command is on its allow-list.
+You're away from your desk, but the work you need is on a computer at home or in the office: the repo you never pushed, the export still on disk, the command-line tool that only runs locally, the screen only that computer can see. FinTether lets you send an agent, running in the cloud or on another computer, to that machine to carry on the work there with its files, tools, and screen. It works only when that computer is online, bound to that agent, and the command is on its allow-list.
 
 There are three pieces, and you run all of them yourself:
 
@@ -99,17 +102,17 @@ curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/instal
 2. **Agent sign-in.** Point your agent at `https://<gateway>/mcp`. The agent registers itself (OAuth 2.1 with PKCE) and opens the gateway's sign-in page. That page shows a one-time sign-in code, valid for 10 minutes. It is not a page for granting tools. A `client_id` alone gets no token. → [connect an agent](docs/connect-an-agent.md)
 3. **Device access control.** On the Mac or Linux computer, run `fintetherd install`. Enter the gateway address and the sign-in code, then choose workspace access, named commands, or both. That writes `access.toml`; each `[[allow]]` entry is one tool the agent can call. Listed entries run when called, including while you are away. Anything else is refused on the device. If you choose a workspace, install warns you once that `in` is a starting directory, not a confinement wall. Then keep `fintetherd connect` running. → [Standard path § Device](docs/standard-path.md#3-device)
 4. **More computers, later sign-ins.** For a second or later computer, do **not** start a new sign-in or use a sign-in code on that machine. Mint a binding code with `POST /v1/device-binding-codes` and the agent's access token (an HTTP call — not MCP chat; the MCP server only offers `list_devices` and `call_device_tool`), then type the binding code into `fintetherd install` on the new computer. When the **same** agent needs a **new OAuth session** (not a new device), approve it with `fintetherd approve-signin` on a computer already bound to that agent. An approved sign-in reaches all of that agent's devices, each still limited by its own `access.toml`. → [devices and sign-ins](docs/pairing-and-approvals.md)
-5. **Work.** Ask the agent to use one device, some of them, or each of them. It calls `list_devices` (every device registered to it, including offline ones), then `call_device_tool` for one device at a time. Output streams back while the command runs; the exit code, or a timeout, comes at the end. → [first task](docs/first-task.md)
+5. **Work.** Ask the agent to use one device, some of them, or each of them. It calls `list_devices` (every device registered to it, including offline ones), then `call_device_tool` for one device at a time. Output streams back while the command runs; the exit code, or a timeout, comes at the end. A computer-use call screenshots, clicks, types, or presses a key on that computer. → [first task](docs/first-task.md) · [remote computer use](docs/computer-use.md)
 
 ### Setup
 
 | I want to… | Go to |
 |---|---|
+| Let a remote agent screenshot, click, type, or press a key | [Remote computer use](docs/computer-use.md) |
 | See the whole journey, with commands, before I start | [Getting started](docs/getting-started.md) |
 | Try everything on one computer with a test certificate | [Local trial](docs/standard-quickstart.md) |
 | Run the gateway on a Linux server, or in Docker on a Mac | [Set up the gateway](docs/gateway-setup.md) |
 | Install `fintetherd`, write `access.toml`, run it in the background | [fintetherd guide](docs/fintetherd.md) |
-| Let a remote agent screenshot, click, type, or press a key with usecomputer or open-computer-use | [Remote computer use](docs/computer-use.md) |
 | The detailed Standard guide (every request and prompt) | [Standard path](docs/standard-path.md) |
 | Pass setup to an AI agent working on each machine | [Agent setup overview](docs/agent-setup.md) |
 | Understand the words (origin, binding code, PKCE…) | [Concepts and glossary](docs/concepts.md) |
@@ -151,7 +154,7 @@ Details: [security checklist](docs/gateway-setup.md#security-checklist), [SECURI
 
 [FinShield](https://github.com/finogeeks/finsafe) sets limits on what AI tools can do on your computer: which files, programs and network connections they may use. It is free, optional, and highly recommended.
 
-FinTether decides *which* commands an agent may call on a device. FinShield confines *how* a command runs, with operating-system-level sandboxing. Without it, a workspace entry's `in` is only a starting directory. Start `fintetherd connect --execution-backend finsafe` and every `access.toml` entry runs confined: it can write only in its own folders, cannot reach the device's token, key or allow-list, and has no network unless the entry allows it. If FinShield cannot confine a test command, the device refuses to start. This is tested on Linux; macOS is not verified yet. [docs/finshield.md](docs/finshield.md) covers installing FinShield, running `fintetherd` with it, and the limits.
+FinTether decides *which* commands an agent may call on a device. FinShield confines *how* a command runs, with operating-system-level sandboxing. Without it, a workspace entry's `in` is only a starting directory. Start `fintetherd connect --execution-backend finsafe` and named commands and workspace entries run confined: they can write only in their own folders, cannot reach the device's token, key or allow-list, and have no network unless the entry allows it. Computer-use entries are not confined: with that flag they return `confinement_failed` and start nothing. If FinShield cannot confine a test command, the device refuses to start. This is tested on Linux; macOS is not verified yet. [docs/finshield.md](docs/finshield.md) covers installing FinShield, running `fintetherd` with it, and the limits.
 
 ## Release status and platforms
 

@@ -2,7 +2,7 @@
 
 # FinTether：给你的智能体一个遥控器
 
-**智能体运行在云端，你的文件、代码仓库和命令行工具在你自己的电脑上。FinTether 把两者连起来，而且从不在你的家庭或办公网络上开放端口。**
+**智能体运行在云端，你的文件、代码仓库、命令行工具和屏幕在你自己的电脑上。FinTether 把两者连起来，而且从不在你的家庭或办公网络上开放端口。**
 
 ### 交给智能体安装（不必通读下方长篇文档）
 
@@ -16,13 +16,16 @@
 
 仍需你亲自完成的部分（网关一次性安装密码、在 `fintetherd install` 里输入代码）：[智能体安装概述](docs/agent-setup.md)（英文）。手动安装路径：[入门指南](docs/getting-started.zh-Hans.md)。
 
-可以把 FinTether 看作给你的 AI 智能体的一个遥控器。通过它，智能体几乎可以调用你某一台电脑上的任意工具、在那里执行命令。你在安装守护进程时把允许清单写进那台电脑上的 `access.toml`，由此决定它可以运行哪些命令。列出的条目在智能体调用时运行。没有列出的任何东西都会在设备上被拒绝。你还可以在那台电脑上加上 FinShield 来限制命令的活动范围。
+可以把 FinTether 看作给你的 AI 智能体的一个遥控器。通过它，智能体几乎可以调用你某一台电脑上的任意工具、在那里执行命令，并使用那块屏幕。你在安装守护进程时把允许清单写进那台电脑上的 `access.toml`，由此决定它可以做什么。列出的条目在智能体调用时运行。没有列出的任何东西都会在设备上被拒绝。你还可以在那台电脑上加上 FinShield 来限制命令的活动范围。
 
 | 你可以让智能体做的事 | 会发生什么 |
 |---|---|
+| **远程计算机使用**（`screenshot`、`click`、`type`、`key`） | 智能体看见那台电脑的屏幕并在上面操作，经由你安装并命名的程序。一次调用只做一个动作。[如何设置](docs/computer-use.md)（英文） |
 | **工作区**（`shell = true`），在你指定的文件夹里 | 智能体在那里运行项目的构建和测试。输出会流式返回，最后给出退出码 |
 | **命名命令**（一条精确的 argv，例如 `make build`） | 智能体调用这个名字时运行 |
 | 不在 `access.toml` 里的任何东西 | 在设备上被拒绝 |
+
+**远程计算机使用**和这些命令走同一条路径。云端智能体可以在你的 Mac 或 Linux 电脑上截屏、点击、输入和按键。你安装一个程序，例如 [usecomputer](https://github.com/remorses/usecomputer) 或 [open-computer-use](https://github.com/opensymph/open-computer-use)，把它写进 `access.toml` 并批准。智能体调用 `desk_screenshot` 以及其他 `{条目}_{动作}` 工具。它不能自己选择程序，也不能传入 shell 命令。这类调用不经由 FinShield 运行。→ [远程计算机使用](docs/computer-use.md)（英文）
 
 **举个例子。**一个云端编程智能体修好了一个 bug，但测试只能在你办公室的 Mac 上运行。安装时你为 `~/code/app` 选择了工作区。智能体让那台设备同步分支并运行构建。命令运行期间 stdout 和 stderr 会流式返回，结束时带上退出码。
 
@@ -54,7 +57,7 @@ FinTether 面向的是另一种情况：智能体运行在别处（云端智能�
 
 ## 工作原理
 
-你不在电脑前，但要做的工作还在家里或办公室的那台电脑上：还没推送的代码仓库、磁盘上的导出文件、只能在本地运行的命令行工具。有了 FinTether，你可以让云端或另一台电脑上的智能体连接到那台电脑，使用上面的文件和工具继续完成工作。前提是那台电脑在线、已绑定到该智能体，并且该命令在它的允许清单里。
+你不在电脑前，但要做的工作还在家里或办公室的那台电脑上：还没推送的代码仓库、磁盘上的导出文件、只能在本地运行的命令行工具、只有那台电脑才能看见的屏幕。有了 FinTether，你可以让云端或另一台电脑上的智能体连接到那台电脑，使用上面的文件、工具和屏幕继续完成工作。前提是那台电脑在线、已绑定到该智能体，并且该命令在它的允许清单里。
 
 一共三个部分，全部由你自己运行：
 
@@ -99,17 +102,17 @@ curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/instal
 2. **智能体登录。**把你的智能体指向 `https://<gateway>/mcp`。智能体会自行注册（OAuth 2.1 + PKCE），并打开网关的登录页面。该页面显示一个一次性登录码，10 分钟内有效。它不是授予工具的页面。仅凭 `client_id` 拿不到令牌。→ [接入智能体](docs/connect-an-agent.zh-Hans.md)
 3. **设备访问控制。**在 Mac 或 Linux 电脑上运行 `fintetherd install`。输入网关地址和登录码，然后选择工作区、命名命令或两者都要。这会写入 `access.toml`；每个 `[[allow]]` 条目就是智能体可以调用的一个工具。列出的条目在被调用时运行，包括你不在的时候。其他任何东西都会在设备上被拒绝。如果你选择了工作区，install 会提醒你一次：`in` 是起始目录，不是隔离墙。然后让 `fintetherd connect` 持续运行。→ [Standard 路径 § 设备](docs/standard-path.zh-Hans.md#3-设备)
 4. **更多电脑，以及之后的登录。**第二台及以后的电脑：**不要**再发起登录，也不要在那台机器上使用登录码。用智能体的访问令牌调用 `POST /v1/device-binding-codes` 签发绑定码（HTTP 请求——不是 MCP 聊天；MCP 服务器只提供 `list_devices` 和 `call_device_tool`），然后在那台电脑的 `fintetherd install` 中输入绑定码。当 **同一** 智能体需要 **新的 OAuth 会话**（不是新设备）时，在一台已绑定该智能体的电脑上用 `fintetherd approve-signin` 批准。批准后的登录可以访问该智能体的所有设备，每台设备仍受它自己的 `access.toml` 限制。→ [设备与登录](docs/pairing-and-approvals.zh-Hans.md)
-5. **开始工作。**让智能体使用一台、几台或每一台设备。它先调用 `list_devices`（列出登记到它名下的每一台设备，包括离线的），再一次对一台设备调用 `call_device_tool`。命令运行期间输出会流式返回；退出码或超时在最后给出。→ [第一个任务](docs/first-task.md)（英文）
+5. **开始工作。**让智能体使用一台、几台或每一台设备。它先调用 `list_devices`（列出登记到它名下的每一台设备，包括离线的），再一次对一台设备调用 `call_device_tool`。命令运行期间输出会流式返回；退出码或超时在最后给出。计算机使用调用会在那台电脑上截屏、点击、输入或按键。→ [第一个任务](docs/first-task.md)（英文） · [远程计算机使用](docs/computer-use.md)（英文）
 
 ### 安装
 
 | 我想… | 去这里 |
 |---|---|
+| 让远程智能体截屏、点击、输入或按键 | [远程计算机使用](docs/computer-use.md)（英文） |
 | 开始前先看完整流程和命令 | [快速开始](docs/getting-started.zh-Hans.md) |
 | 用测试证书在一台电脑上试用全部流程 | [本地试用](docs/standard-quickstart.md)（英文） |
 | 在 Linux 服务器上运行网关，或在 Mac 上用 Docker 运行 | [部署网关](docs/gateway-setup.zh-Hans.md) |
 | 安装 `fintetherd`、编写 `access.toml`、让它在后台运行 | [fintetherd 使用指南](docs/fintetherd.zh-Hans.md) |
-| 让远程智能体用 usecomputer 或 open-computer-use 截屏、点击、输入或按键 | [远程计算机使用](docs/computer-use.md)（英文） |
 | 详细的 Standard 指南（每个请求和提示） | [Standard 路径](docs/standard-path.zh-Hans.md) |
 | 把安装交给在每台机器上工作的 AI 智能体 | [智能体安装概述](docs/agent-setup.md)（英文） |
 | 弄懂这些词（来源、绑定码、PKCE…） | [概念与术语](docs/concepts.zh-Hans.md) |
@@ -151,7 +154,7 @@ curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/instal
 
 [FinShield](https://github.com/finogeeks/finsafe) 限制 AI 工具在你电脑上能做什么：可以使用哪些文件、程序和网络连接。免费，可选，但强烈建议使用。
 
-FinTether 决定智能体可以在设备上调用*哪些*命令。FinShield 用操作系统级的沙箱限制命令*如何*运行。没有它时，工作区条目的 `in` 只是起始目录。用 `fintetherd connect --execution-backend finsafe` 启动后，`access.toml` 的每个条目都在限制之下运行：只能写入自己的文件夹，接触不到设备的令牌、密钥和允许清单，并且没有网络，除非条目允许。如果 FinShield 无法限制一条测试命令，设备会拒绝启动。这已在 Linux 上测试；macOS 尚未验证。[docs/finshield.zh-Hans.md](docs/finshield.zh-Hans.md) 介绍了如何安装 FinShield、如何用它运行 `fintetherd`，以及有哪些局限。
+FinTether 决定智能体可以在设备上调用*哪些*命令。FinShield 用操作系统级的沙箱限制命令*如何*运行。没有它时，工作区条目的 `in` 只是起始目录。用 `fintetherd connect --execution-backend finsafe` 启动后，命名命令和工作区条目在限制之下运行：只能写入自己的文件夹，接触不到设备的令牌、密钥和允许清单，并且没有网络，除非条目允许。计算机使用条目不受此限制：带上这个参数时，它们返回 `confinement_failed`，并且不会启动。如果 FinShield 无法限制一条测试命令，设备会拒绝启动。这已在 Linux 上测试；macOS 尚未验证。[docs/finshield.zh-Hans.md](docs/finshield.zh-Hans.md) 介绍了如何安装 FinShield、如何用它运行 `fintetherd`，以及有哪些局限。
 
 ## 发布状态与平台
 
