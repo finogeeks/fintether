@@ -333,8 +333,8 @@ async fn reconnect_resumes_offline_approval() -> Result<()> {
 
         world.heal().await?;
         assert_eq!(world.detail(&call_b).await?["state"], "pending");
-        // Full-workspace CI runs with --test-threads=1; resuming an offline-approved
-        // call after partition heal can take well over 45s on a loaded runner.
+        // A refused admission is retried for as long as the session lives.
+        // The wait still covers a slow resume on a loaded runner.
         let detail = world
             .settled_within(
                 &call_c,
@@ -349,4 +349,44 @@ async fn reconnect_resumes_offline_approval() -> Result<()> {
         Ok(world)
     })
     .await
+}
+
+/// The resume pass shares the fail-fast admission pool with the live session.
+/// A refusal must be tried again; one skip leaves the approval at "approved".
+#[tokio::test]
+async fn offline_approval_resumes_after_admission_was_refused() -> Result<()> {
+    in_world(false, |world, _| async move {
+        let content = random_content();
+        let call = world.submit_write("busy-offline.txt", &content).await?;
+        world.partition().await?;
+        let accepted: serde_json::Value = expect(
+            world.decide(&call, "approve").await?,
+            200,
+            "approve while partitioned",
+        )?
+        .json()
+        .await?;
+        assert_eq!(accepted["state"], "approved");
+        assert_eq!(accepted["execution_available"], false);
+        ensure!(!call.file.try_exists()?, "partitioned approval wrote early");
+        crate::owner_web::signed_read::RESUME_ADMISSION_REFUSALS
+            .store(8, std::sync::atomic::Ordering::Relaxed);
+        let _reset = ClearResumeRefusals;
+        world.heal().await?;
+        let detail = world.settled(&call, &["approved", "executing"]).await?;
+        assert_eq!(detail["state"], "succeeded", "{detail}");
+        assert_eq!(fs::read_to_string(&call.file)?, content);
+        assert_executed_once(&world, &call)?;
+        Ok(world)
+    })
+    .await
+}
+
+struct ClearResumeRefusals;
+
+impl Drop for ClearResumeRefusals {
+    fn drop(&mut self) {
+        crate::owner_web::signed_read::RESUME_ADMISSION_REFUSALS
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+    }
 }

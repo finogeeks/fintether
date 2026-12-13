@@ -170,29 +170,87 @@ pub(super) async fn recover_approval(
 ) -> Result<bool, StatusCode> {
     approval_transport(app, r, true).await
 }
+/// Test seam: the next N resume passes refuse admission, as a full fail-fast pool would.
+#[cfg(test)]
+pub(super) static RESUME_ADMISSION_REFUSALS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+fn resume_admission_refused() -> bool {
+    #[cfg(test)]
+    {
+        use std::sync::atomic::Ordering::Relaxed;
+        if RESUME_ADMISSION_REFUSALS.load(Relaxed) > 0 {
+            RESUME_ADMISSION_REFUSALS.fetch_sub(1, Relaxed);
+            return true;
+        }
+    }
+    false
+}
+
 pub(super) async fn resume_results(app: Arc<OwnerApp>, device: String, paused: Vec<String>) {
     // ONLY the freshly signed in-memory set may resume a prior owner decision.
     // Executing/uncertain rows below always take the DATA-only recovery path.
+    // Admission is fail-fast. One refusal used to end this pass, so an approval
+    // made while the device was partitioned stayed "approved" after reconnect.
+    loop {
+        if !app.read_channels.lock().contains_key(&device) {
+            return;
+        }
+        if resume_admission_refused() || resume_once(&app, &device, &paused).await {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            continue;
+        }
+        return;
+    }
+}
+
+/// Returns true when the admission pool refused the pass and it must be repeated.
+async fn resume_once(app: &Arc<OwnerApp>, device: &str, paused: &[String]) -> bool {
     for id in paused {
-        let row = app
+        if !app.read_channels.lock().contains_key(device) {
+            return false;
+        }
+        let id = id.clone();
+        match app
             .pairing_work(None, move |s, o, n| s.approval_detail(&o, &id, n))
-            .await;
-        if let Ok(row) = row {
-            if row.call.device_id == device
-                && row.result.is_none()
-                && matches!(row.state.as_str(), "approved" | "denied")
+            .await
+        {
+            Err(StatusCode::SERVICE_UNAVAILABLE) => return true,
+            Ok(row)
+                if row.call.device_id == device
+                    && row.result.is_none()
+                    && matches!(row.state.as_str(), "approved" | "denied")
+                    && continue_approval(app, &row).await
+                        == Err(StatusCode::SERVICE_UNAVAILABLE) =>
             {
-                let _ = continue_approval(&app, &row).await;
+                return true;
             }
+            _ => {}
         }
     }
-    let rows = app
-        .pairing_work(None, move |s, o, _| s.pending_terminal_results(&o, &device))
-        .await;
-    if let Ok(rows) = rows {
-        for row in rows {
-            let _ = recover_approval(&app, &row).await;
+    if !app.read_channels.lock().contains_key(device) {
+        return false;
+    }
+    let device_owned = device.to_owned();
+    match app
+        .pairing_work(None, move |s, o, _| {
+            s.pending_terminal_results(&o, &device_owned)
+        })
+        .await
+    {
+        Err(StatusCode::SERVICE_UNAVAILABLE) => true,
+        Ok(rows) => {
+            for row in rows {
+                if !app.read_channels.lock().contains_key(device) {
+                    return false;
+                }
+                if recover_approval(app, &row).await == Err(StatusCode::SERVICE_UNAVAILABLE) {
+                    return true;
+                }
+            }
+            false
         }
+        Err(_) => false,
     }
 }
 async fn approval_transport(
