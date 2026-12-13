@@ -280,7 +280,9 @@ jobs:
           stage="dist/stage-win-check"
           rm -rf "$stage"
           mkdir -p "$stage"
-          unzip -q "dist/fintetherd-v${RELEASE_VERSION}-windows-x64.zip" -d "$stage"
+          # Git bash on windows-latest has no unzip. Expand-Archive is on the image.
+          zip="dist/fintetherd-v${RELEASE_VERSION}-windows-x64.zip"
+          MSYS_NO_PATHCONV=1 powershell.exe -NoProfile -Command "Expand-Archive -LiteralPath '$(cygpath -w "$zip")' -DestinationPath '$(cygpath -w "$stage")' -Force"
           bash scripts/check-release-artifact.sh --stage "$stage/fintetherd-v${RELEASE_VERSION}-windows-x64"
       - uses: actions/upload-artifact@65c4c4a1ddee5b72f698fdd19549f0f0fb45cf08 # v4.6.0
         with:

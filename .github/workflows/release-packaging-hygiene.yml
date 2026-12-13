@@ -141,5 +141,7 @@ jobs:
           stage="dist/stage-win-hygiene"
           rm -rf "$stage"
           mkdir -p "$stage"
-          unzip -q dist/hygiene/fintetherd-v0.0.0-hygiene-windows-x64.zip -d "$stage"
+          # Git bash on windows-latest has no unzip. Expand-Archive is on the image.
+          zip="dist/hygiene/fintetherd-v0.0.0-hygiene-windows-x64.zip"
+          MSYS_NO_PATHCONV=1 powershell.exe -NoProfile -Command "Expand-Archive -LiteralPath '$(cygpath -w "$zip")' -DestinationPath '$(cygpath -w "$stage")' -Force"
           bash scripts/check-release-artifact.sh --stage "$stage/fintetherd-v0.0.0-hygiene-windows-x64"
