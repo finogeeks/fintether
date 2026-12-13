@@ -182,7 +182,7 @@ mcp_args = ["mcp"]
 screenshot = "capture_display"
 ```
 
-`mcp_tool` 必須是該服務實際公布的工具名稱。`capture_display` 是某一個服務在 macOS 上的工具，不是 FinTether 規定的名稱。在 Linux 上，同一程式的全桌面截圖是 CLI 命令 `screenshot`，應寫成 `interface = "cli"`。
+`mcp_tool` 必須是該服務實際公布的工具名稱。`capture_display` 是某一個服務在 macOS 上的工具，不是 FinTether 規定的名稱。在 Linux 上，同一程式的全桌面截圖是 CLI 命令 `screenshot`，應寫成 `interface = "cli"`。如何安裝該程式或 usecomputer，並從 AI 代理呼叫：[遠端電腦使用](computer-use.md)（英文）。
 
 ### 主人對檔案的核准
 

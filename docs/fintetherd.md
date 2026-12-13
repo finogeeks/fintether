@@ -99,7 +99,7 @@ in = ["~/code/app"]
 timeout = "30m"
 ```
 
-Computer use is a third kind of entry. You name the installed program and the actions it may perform (`screenshot`, `click`, `type`, `key`). The agent calls `{name}_{action}` and cannot choose the program or pass a shell command. `install` does not write this entry; add it here, then run `approve-access`. One call runs one action and then stops the program. A screenshot comes back as an image (PNG or JPEG, at most 8 MiB). List `DISPLAY` in `env` when the program needs the graphical session. These entries are not run through FinShield.
+Computer use is a third kind of entry. You name the installed program and the actions it may perform (`screenshot`, `click`, `type`, `key`). The agent calls `{name}_{action}` and cannot choose the program or pass a shell command. `install` does not write this entry; add it here, then run `approve-access`. One call runs one action and then stops the program. A screenshot comes back as an image (PNG or JPEG, at most 8 MiB). List `DISPLAY` in `env` when the program needs the graphical session. These entries are not run through FinShield. Install steps for [usecomputer](https://github.com/remorses/usecomputer) and [open-computer-use](https://github.com/opensymph/open-computer-use): [Remote computer use](computer-use.md).
 
 ```toml
 [[allow]]

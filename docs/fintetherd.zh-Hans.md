@@ -99,14 +99,32 @@ in = ["~/code/app"]
 timeout = "30m"
 ```
 
-- 已列出的条目在被调用时就会运行，你不在时也一样。不在文件里的名字会在设备上被拒绝。
+计算机使用是第三种条目。你写下已安装程序的路径，以及它允许的动作（`screenshot`、`click`、`type`、`key`）。智能体调用 `{name}_{action}`，不能自己选择程序，也不能传入 shell 命令。`install` 不会写这种条目；在这里加上，然后运行 `approve-access`。一次调用只执行一个动作，然后停止程序。截屏以图像返回（PNG 或 JPEG，最大 8 MiB）。程序需要图形会话时，把 `DISPLAY` 写进 `env`。这类条目不经由 FinShield 运行。用 [usecomputer](https://github.com/remorses/usecomputer) 或 [open-computer-use](https://github.com/opensymph/open-computer-use) 的安装和调用步骤：[远程计算机使用](computer-use.md)（英文）。
+
+```toml
+[[allow]]
+name = "desk"
+description = "This screen"
+program = "/usr/local/bin/usecomputer"
+actions = ["screenshot", "click", "type", "key"]
+env = ["DISPLAY"]
+timeout = "30s"
+
+[allow.argv]
+screenshot = ["screenshot", "{output}", "--json"]
+click = ["click", "-x", "{x}", "-y", "{y}"]
+type = ["type", "{text}"]
+key = ["press", "{key}"]
+```
+
+- 已列出的条目在被调用时就会运行，你不在时也一样。不在文件里的名字会在设备上被拒绝。计算机使用条目的名字本身不是工具；智能体调用的是 `desk_screenshot` 以及其他 `{name}_{action}`。
 - 工作区调用传入 `args.command`（用 `/bin/sh -c` 运行），以及可选的 `args.cwd`，它必须是该条目 `in` 中的某个文件夹。
 - 没有 FinShield 时，`in` 是起始目录，不是隔离墙。用 FinShield 启动时，`connect` 会把每条命令限制在条目的文件夹内，并关闭网络，除非条目设置了 `network = true`：[FinShield 与 fintetherd](finshield.zh-Hans.md)。
 - 每次运行在自己的 `timeout`（默认 `30m`，最长 `24h`）到达时停止。stdout 和 stderr 流式发给智能体；退出码在最后给出。运行结束时，设备也会停止它启动的所有后台进程。智能体不再等待，或绑定被撤销时，运行也会停止。
 - 命令不会继承 `fintetherd` 的环境。它得到一小组基本变量（`PATH`、`HOME`、`LANG` 等），以及条目在 `env` 里列出的名字。
 - 当占位符是一个完整的参数时，智能体填入的值不能以 `-` 开头，所以它不会变成你的命令的选项。
 - 每次调用都会重新读取这个文件，并且只在它与你批准过的内容一致时才使用。修改之后，运行 `fintetherd approve-access --data-dir ~/.fintether`：它会显示每个条目允许的内容，并要求确认。在此之前，调用会被拒绝，返回 `access_file_changed`。不需要去网关上操作。
-- 调用会记录在数据目录的 `standard-audit/events.jsonl` 里：运行了哪个条目、什么时候、怎样结束。不记录命令行和输出。
+- 调用会记录在数据目录的 `standard-audit/events.jsonl` 里：运行了哪个条目、什么时候、怎样结束。计算机使用的记录还有动作和图像长度（`image_bytes`）。不记录命令行、输出和截屏。
 
 所有字段和限制：[Standard 契约中的允许清单文件](standard-contract.zh-Hans.md#允许清单文件)。
 

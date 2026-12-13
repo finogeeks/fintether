@@ -182,7 +182,7 @@ mcp_args = ["mcp"]
 screenshot = "capture_display"
 ```
 
-`mcp_tool` must be a tool that server actually publishes. `capture_display` is a macOS tool of one particular server, not a FinTether name. On Linux, that server's whole-desktop capture is the CLI command `screenshot`, which is an `interface = "cli"` entry.
+`mcp_tool` must be a tool that server actually publishes. `capture_display` is a macOS tool of one particular server, not a FinTether name. On Linux, that server's whole-desktop capture is the CLI command `screenshot`, which is an `interface = "cli"` entry. How to install that program, or usecomputer, and call it from an agent: [Remote computer use](computer-use.md).
 
 ### Owner approval of the file
 

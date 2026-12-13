@@ -109,6 +109,7 @@ curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/instal
 | 用测试证书在一台电脑上试用全部流程 | [本地试用](docs/standard-quickstart.md)（英文） |
 | 在 Linux 服务器上运行网关，或在 Mac 上用 Docker 运行 | [部署网关](docs/gateway-setup.zh-Hans.md) |
 | 安装 `fintetherd`、编写 `access.toml`、让它在后台运行 | [fintetherd 使用指南](docs/fintetherd.zh-Hans.md) |
+| 让远程智能体用 usecomputer 或 open-computer-use 截屏、点击、输入或按键 | [远程计算机使用](docs/computer-use.md)（英文） |
 | 详细的 Standard 指南（每个请求和提示） | [Standard 路径](docs/standard-path.zh-Hans.md) |
 | 把安装交给在每台机器上工作的 AI 智能体 | [智能体安装概述](docs/agent-setup.md)（英文） |
 | 弄懂这些词（来源、绑定码、PKCE…） | [概念与术语](docs/concepts.zh-Hans.md) |

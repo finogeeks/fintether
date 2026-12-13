@@ -109,6 +109,7 @@ curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/instal
 | Try everything on one computer with a test certificate | [Local trial](docs/standard-quickstart.md) |
 | Run the gateway on a Linux server, or in Docker on a Mac | [Set up the gateway](docs/gateway-setup.md) |
 | Install `fintetherd`, write `access.toml`, run it in the background | [fintetherd guide](docs/fintetherd.md) |
+| Let a remote agent screenshot, click, type, or press a key with usecomputer or open-computer-use | [Remote computer use](docs/computer-use.md) |
 | The detailed Standard guide (every request and prompt) | [Standard path](docs/standard-path.md) |
 | Pass setup to an AI agent working on each machine | [Agent setup overview](docs/agent-setup.md) |
 | Understand the words (origin, binding code, PKCE…) | [Concepts and glossary](docs/concepts.md) |

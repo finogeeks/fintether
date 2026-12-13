@@ -109,6 +109,7 @@ curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/instal
 | 用測試憑證在一臺電腦上試用全部流程 | [本地試用](docs/standard-quickstart.md)（英文） |
 | 在 Linux 伺服器上執行閘道器，或在 Mac 上用 Docker 執行 | [部署閘道器](docs/gateway-setup.zh-Hans.md)（簡體中文） |
 | 安裝 `fintetherd`、編寫 `access.toml`、讓它在背景執行 | [fintetherd 使用指南](docs/fintetherd.zh-Hans.md)（簡體中文） |
+| 讓遠端 AI 代理用 usecomputer 或 open-computer-use 截圖、點擊、輸入或按鍵 | [遠端電腦使用](docs/computer-use.md)（英文） |
 | 詳細的 Standard 指南（每個請求和提示） | [Standard 路徑](docs/standard-path.zh-Hant.md) |
 | 把安裝交給在每臺機器上工作的 AI 代理 | [AI 代理安裝概述](docs/agent-setup.md)（英文） |
 | 弄懂這些詞（來源、綁定碼、PKCE…） | [概念與術語](docs/concepts.zh-Hans.md)（簡體中文） |
