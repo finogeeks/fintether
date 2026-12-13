@@ -1025,8 +1025,8 @@ where
     let stderr_task = tokio::spawn(read_capped(stderr, MAX_OUTPUT, None));
     let mut reader = BufReader::new(stdout);
     let mut cancel = cancel;
-    let mut line = String::new();
     let deadline = tokio::time::Instant::now() + entry.timeout;
+    let line_limit = mcp_line_limit();
 
     let init = json!({
         "jsonrpc": "2.0",
@@ -1042,7 +1042,7 @@ where
         group.kill();
         return refused(entry, "unavailable", action);
     }
-    let init_msg = match read_id(&mut reader, &mut line, &mut cancel, deadline, 1).await {
+    let init_msg = match read_id(&mut reader, &mut cancel, deadline, 1, line_limit).await {
         ReadStop::Message(msg) => msg,
         ReadStop::Cancelled => {
             group.kill();
@@ -1078,7 +1078,7 @@ where
         group.kill();
         return refused(entry, "unavailable", action);
     }
-    let result = match read_id(&mut reader, &mut line, &mut cancel, deadline, 2).await {
+    let result = match read_id(&mut reader, &mut cancel, deadline, 2, line_limit).await {
         ReadStop::Message(msg) => msg,
         ReadStop::Cancelled => {
             group.kill();
@@ -1125,7 +1125,8 @@ where
 }
 
 #[cfg(unix)]
-enum ReadStop {
+#[derive(Debug)]
+pub(crate) enum ReadStop {
     Message(Value),
     Cancelled,
     TimedOut,
@@ -1133,27 +1134,80 @@ enum ReadStop {
     TooLarge,
 }
 
+/// One JSON-RPC line, including a base64 screenshot, plus a little slack.
+/// Checked while the bytes are read, not after the whole line is buffered.
 #[cfg(unix)]
-async fn read_id(
-    reader: &mut tokio::io::BufReader<tokio::process::ChildStdout>,
-    line: &mut String,
+pub(crate) fn mcp_line_limit() -> usize {
+    MAX_IMAGE_BYTES * 2 + 65_536
+}
+
+#[cfg(unix)]
+enum LineStop {
+    TooLarge,
+    Failed,
+}
+
+/// Read one line, stopping at `limit` bytes. A reply with no newline is
+/// rejected once it would pass the cap; the rest is not copied into memory.
+#[cfg(unix)]
+async fn read_bounded_line<R>(
+    reader: &mut tokio::io::BufReader<R>,
+    limit: usize,
+) -> Result<Option<String>, LineStop>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    use tokio::io::AsyncBufReadExt;
+    let mut buf = Vec::new();
+    loop {
+        let available = reader.fill_buf().await.map_err(|_| LineStop::Failed)?;
+        if available.is_empty() {
+            if buf.is_empty() {
+                return Ok(None);
+            }
+            return String::from_utf8(buf)
+                .map(Some)
+                .map_err(|_| LineStop::Failed);
+        }
+        let take = available
+            .iter()
+            .position(|byte| *byte == b'\n')
+            .map(|pos| pos + 1)
+            .unwrap_or(available.len());
+        let room = limit.saturating_sub(buf.len());
+        if take > room {
+            return Err(LineStop::TooLarge);
+        }
+        buf.extend_from_slice(&available[..take]);
+        reader.consume(take);
+        if buf.last() == Some(&b'\n') {
+            return String::from_utf8(buf)
+                .map(Some)
+                .map_err(|_| LineStop::Failed);
+        }
+    }
+}
+
+#[cfg(unix)]
+pub(crate) async fn read_id<R>(
+    reader: &mut tokio::io::BufReader<R>,
     cancel: &mut Option<tokio::sync::watch::Receiver<bool>>,
     deadline: tokio::time::Instant,
     id: i64,
-) -> ReadStop {
-    use tokio::io::AsyncBufReadExt;
+    limit: usize,
+) -> ReadStop
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
     loop {
-        line.clear();
         tokio::select! {
             biased;
-            read = reader.read_line(line) => {
+            read = read_bounded_line(reader, limit) => {
                 match read {
-                    Ok(0) | Err(_) => return ReadStop::Failed,
-                    Ok(_) => {
-                        if line.len() > MAX_IMAGE_BYTES * 2 + 65_536 {
-                            return ReadStop::TooLarge;
-                        }
-                        if let Some(msg) = message_with_id(line, id) {
+                    Ok(None) | Err(LineStop::Failed) => return ReadStop::Failed,
+                    Err(LineStop::TooLarge) => return ReadStop::TooLarge,
+                    Ok(Some(line)) => {
+                        if let Some(msg) = message_with_id(&line, id) {
                             return ReadStop::Message(msg);
                         }
                     }

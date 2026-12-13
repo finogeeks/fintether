@@ -2486,4 +2486,78 @@ pathlib.Path(sys.argv[1]).write_bytes(png)
         tokio::time::sleep(Duration::from_millis(200)).await;
         assert!(!alive(pid), "background child survived the action");
     }
+
+    /// Bytes with no newline. `poll_read` reports EOF only after `cap` bytes,
+    /// so a reader that slurps the line would pull `cap`, not stop at `limit`.
+    #[cfg(unix)]
+    struct Flood {
+        produced: usize,
+        cap: usize,
+    }
+
+    #[cfg(unix)]
+    impl tokio::io::AsyncRead for Flood {
+        fn poll_read(
+            self: std::pin::Pin<&mut Self>,
+            _cx: &mut std::task::Context<'_>,
+            buf: &mut tokio::io::ReadBuf<'_>,
+        ) -> std::task::Poll<std::io::Result<()>> {
+            let this = self.get_mut();
+            if this.produced >= this.cap {
+                return std::task::Poll::Ready(Ok(()));
+            }
+            let n = buf.remaining().min(this.cap - this.produced);
+            buf.put_slice(&vec![b'{'; n]);
+            this.produced += n;
+            std::task::Poll::Ready(Ok(()))
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn newline_less_mcp_reply_stops_at_the_line_cap() {
+        let limit = 256;
+        let capacity = 64;
+        let flood_cap = 2_000_000;
+        let mut reader = tokio::io::BufReader::with_capacity(
+            capacity,
+            Flood {
+                produced: 0,
+                cap: flood_cap,
+            },
+        );
+        let mut cancel = None;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        let stop = computer::read_id(&mut reader, &mut cancel, deadline, 1, limit).await;
+        assert!(matches!(stop, computer::ReadStop::TooLarge));
+        let produced = reader.get_ref().produced;
+        assert!(
+            produced <= limit + capacity,
+            "read {produced} bytes past the cap {limit}"
+        );
+        assert!(produced < flood_cap);
+
+        let line = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n";
+        let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(line.to_vec()));
+        let stop = computer::read_id(
+            &mut reader,
+            &mut cancel,
+            deadline,
+            1,
+            computer::mcp_line_limit(),
+        )
+        .await;
+        match stop {
+            computer::ReadStop::Message(msg) => assert_eq!(msg["id"], 1),
+            other => panic!("expected the matching line, got {other:?}"),
+        }
+
+        let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(b"\xff\n".to_vec()));
+        let stop = computer::read_id(&mut reader, &mut cancel, deadline, 1, limit).await;
+        assert!(matches!(stop, computer::ReadStop::Failed));
+
+        let mut reader = tokio::io::BufReader::new(std::io::Cursor::new(Vec::<u8>::new()));
+        let stop = computer::read_id(&mut reader, &mut cancel, deadline, 1, limit).await;
+        assert!(matches!(stop, computer::ReadStop::Failed));
+    }
 }
