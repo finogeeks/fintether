@@ -495,7 +495,7 @@ async fn missing_envelope_redacts_guard_output() {
 
 /// The same boundary against the real FinShield binary. `finsafe_fake` only
 /// matches path arguments; these runs show what a program can reach.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod real_finshield {
     use super::*;
     use std::os::unix::fs::PermissionsExt;

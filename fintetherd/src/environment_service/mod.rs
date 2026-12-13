@@ -338,12 +338,17 @@ impl Service {
             root,
             &["runtimes", "snapshots", "tmp"],
         ));
+        let readable = ["runtimes", "snapshots"]
+            .into_iter()
+            .map(|name| self.0.root.join(name))
+            .collect();
         crate::finsafe::PolicyRoots {
             read_root: root.to_path_buf(),
             sandbox_root: root.to_path_buf(),
             data_dir: self.0.root.clone(),
             policy_dir: self.0.root.join("finsafe-policies"),
             protected,
+            readable,
         }
     }
 

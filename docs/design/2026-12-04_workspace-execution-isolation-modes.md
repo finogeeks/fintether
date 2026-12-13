@@ -196,15 +196,14 @@ The generator now works from a list of protected paths (`PolicyRoots::protected`
 - every entry of the environment store except `runtimes`, `snapshots` and `tmp`;
 - never an ancestor of the run folder.
 
-On Linux each protected path gets a literal read denial (an empty overlay for a folder, a refusal for a file). On every platform each gets a write-deny entry. A policy with a writable run folder no longer emits a write-deny glob that covers it. Read-only policies keep `<run-folder>/**` and `<data>/**`.
+On Linux and macOS each protected path gets a literal read denial. On Linux that is an empty overlay for a folder and a refusal for a file. On macOS Seatbelt denies both reads and writes of the path, after the path allows, so the denial wins. On every platform each protected path also gets a write-deny entry. A policy with a writable run folder no longer emits a write-deny glob that covers it. Read-only policies keep `<run-folder>/**` and `<data>/**`. The managed `runtimes` and `snapshots` folders are named in `read_only_paths`. Seatbelt allows a read only when the policy names the path; Landlock still allows other reads that are not denied.
 
-`guarded_boundary::real_finshield` runs a task, a preparation step and the network choice through the service against real FinShield (Linux, `FINTETHER_REQUIRE_REAL_FINSAFE=1`). CI runs it. Without the fix the tests fail with the key, token and audit canaries printed.
+`guarded_boundary::real_finshield` runs a task, a preparation step and the network choice through the service against real FinShield (Linux and macOS, `FINTETHER_REQUIRE_REAL_FINSAFE=1`). CI runs it. Without the fix the tests fail with the key, token and audit canaries printed, and on macOS the task's stdout is only `out` because it cannot read the runtime or the snapshot.
 
 Limits that remain:
 
-- macOS read denials are unchanged. Seatbelt behaviour for these rules is unverified, so only the write-deny entries change there.
 - The protected list is taken when the policy is generated. A file that appears in the data folder during a run is not covered by a read denial.
-- Other snapshots, managed runtimes and the run folders of concurrent tasks under `tmp` stay readable to a guarded run.
+- On Linux, other snapshots, managed runtimes and the run folders of concurrent tasks under `tmp` stay readable. On macOS only the paths the policy names are readable, which are the managed runtimes, the frozen snapshots and the task's own run folder.
 - The policies still carry `**/.ssh/**` and `**/id_rsa*`. A run folder that contains a `.ssh` folder or a file named `id_rsa*` is therefore read-only under FinShield.
 - Before this change the Linux CI job ran its integration tests against `finsafe_fake`: the step wrote `FINSAFE_BIN` to `$GITHUB_ENV`, which only reaches later steps. The step now exports the variables itself.
 

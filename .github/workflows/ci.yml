@@ -368,10 +368,13 @@ jobs:
           export CARGO_BIN_EXE_ftest_large="$root/ftest_large"
           export CARGO_BIN_EXE_tiny_mcp_stdio="$root/tiny_mcp_stdio"
           export CARGO_BIN_EXE_finsafe_fake="$root/finsafe_fake"
-          exec env \
+          env \
             "CARGO_BIN_EXE_fintether-gateway=$root/fintether-gateway" \
             "CARGO_BIN_EXE_fintether-cli=$root/fintether-cli" \
             cargo test -p fintether-integration -- --test-threads=1
+          # Seatbelt checks for the Standard path and guarded workspace runs.
+          # They no-op unless FINSAFE_BIN and FINTETHER_REQUIRE_REAL_FINSAFE are set.
+          cargo test -p fintetherd -- finsafe::standard guarded_boundary::real_finshield --test-threads=1
       - name: cross-check x86_64-apple-darwin
         run: |
           rustup target add x86_64-apple-darwin

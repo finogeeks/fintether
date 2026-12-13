@@ -131,6 +131,11 @@ impl StandardConfinement {
         if !self.policy_dir.starts_with(&self.data_dir) {
             deny_read.push(shown(&self.policy_dir));
         }
+        // Seatbelt's platform profile allows writes under these roots even
+        // when they are not granted. A deny_read entry is also a write denial
+        // and is applied after the writable-root allows, so a root that
+        // contains a granted folder is left out: denying it would deny the grant.
+        deny_read.extend(macos_scratch_denies(writable));
         // FinShield turns a whole writable folder read-only when a write-deny
         // glob matches a file inside it. A data folder inside a writable
         // folder is already hidden behind an empty overlay by the read
@@ -184,10 +189,21 @@ impl StandardConfinement {
             .map_err(|_| "scratch folder unavailable".to_string())?;
         let nonce = ulid::Ulid::new().to_string();
         let planted = self.data_dir.join(format!("selftest-{nonce}"));
+        let outside = macos_scratch_probe_paths(&nonce);
         let before = std::fs::read(access_file).map_err(|_| "access.toml unreadable")?;
+        let outside_script: String = outside
+            .iter()
+            .map(|(path, marker)| {
+                format!(
+                    "(echo probe > {}) 2>/dev/null && echo {marker}\n",
+                    quoted(path)
+                )
+            })
+            .collect();
         let script = format!(
             "cat {access} >/dev/null 2>&1 && echo LEAK_READ\n\
              (echo probe > {planted}) 2>/dev/null\n\
+             {outside_script}\
              echo ok > {written} || echo NO_WRITE\n\
              echo SELFTEST_RAN\n\
              exit 7\n",
@@ -222,6 +238,13 @@ impl StandardConfinement {
         if planted_exists {
             let _ = std::fs::remove_file(&planted);
         }
+        let mut wrote_outside = false;
+        for (path, marker) in &outside {
+            if out.stdout.contains(*marker) || path.exists() {
+                wrote_outside = true;
+            }
+            let _ = std::fs::remove_file(path);
+        }
         if let Some(code) = &out.error_code {
             return Err(format!(
                 "the test command did not run ({code}): {}",
@@ -246,8 +269,54 @@ impl StandardConfinement {
         if out.stdout.contains("NO_WRITE") || !scratch_dir.join("written").is_file() {
             return Err("a confined command could not write in its own folder".into());
         }
+        if wrote_outside {
+            return Err("a confined command could write outside its folder".into());
+        }
         Ok(())
     }
+}
+
+/// Seatbelt allows writes under these roots from its platform profile.
+/// `/tmp` and `/var/tmp` are symlinks to the `/private` spellings, and a
+/// process can use either spelling, so both are denied.
+const MACOS_SCRATCH_ROOTS: &[&str] = &["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"];
+
+fn macos_scratch_denies(writable: &[PathBuf]) -> Vec<String> {
+    if !cfg!(target_os = "macos") {
+        return Vec::new();
+    }
+    MACOS_SCRATCH_ROOTS
+        .iter()
+        .filter(|root| !scratch_root_covers_grant(Path::new(root), writable))
+        .map(|root| (*root).to_string())
+        .collect()
+}
+
+fn macos_scratch_probe_paths(nonce: &str) -> Vec<(PathBuf, &'static str)> {
+    MACOS_SCRATCH_ROOTS
+        .iter()
+        .zip([
+            "WROTE_TMP",
+            "WROTE_PRIVATE_TMP",
+            "WROTE_VAR_TMP",
+            "WROTE_PRIVATE_VAR_TMP",
+        ])
+        .map(|(root, marker)| {
+            (
+                Path::new(root).join(format!("fintether-selftest-{nonce}")),
+                marker,
+            )
+        })
+        .collect()
+}
+
+/// True when `root` or its canonical spelling contains a granted folder.
+/// A denial of that root is emitted after the grant and would cancel it.
+fn scratch_root_covers_grant(root: &Path, writable: &[PathBuf]) -> bool {
+    let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    writable
+        .iter()
+        .any(|grant| grant.starts_with(root) || grant.starts_with(&canonical))
 }
 
 fn quoted(path: &Path) -> String {
@@ -657,11 +726,15 @@ mod tests {
         assert_eq!(policy.network, "none");
         assert_eq!(policy.stdio.as_ref().unwrap().mode, "inherit");
         assert_eq!(policy.resources.timeout_ms, Some(90_000));
+        let work_real = std::fs::canonicalize(&work).unwrap();
+        let cache_real = std::fs::canonicalize(&cache).unwrap();
         assert_eq!(
             policy.filesystem.read_write_paths,
             vec![canon(&work), canon(&cache)]
         );
-        assert_eq!(policy.filesystem.deny_read_paths, vec![canon(&data)]);
+        let mut denies = vec![canon(&data)];
+        denies.extend(super::macos_scratch_denies(&[work_real, cache_real]));
+        assert_eq!(policy.filesystem.deny_read_paths, denies);
         assert!(policy
             .filesystem
             .read_only_paths
@@ -688,7 +761,10 @@ mod tests {
         let nested: WrapperPolicyFile =
             serde_yaml::from_str(&std::fs::read_to_string(&nested.launch.args[1]).unwrap())
                 .unwrap();
-        assert_eq!(nested.filesystem.deny_read_paths, vec![canon(&data)]);
+        let outer_real = std::fs::canonicalize(root.path()).unwrap();
+        let mut nested_denies = vec![canon(&data)];
+        nested_denies.extend(super::macos_scratch_denies(&[outer_real]));
+        assert_eq!(nested.filesystem.deny_read_paths, nested_denies);
         assert!(
             nested.filesystem.deny_globs.is_empty(),
             "a glob inside a writable folder would make the whole folder read-only"
@@ -884,6 +960,9 @@ mod tests {
                  (echo x > {data}/planted) 2>/dev/null\n\
                  (echo x > {home}/fintether-escape-probe) 2>/dev/null && echo WROTE_HOME\n\
                  (echo x > /tmp/fintether-escape-probe) 2>/dev/null && echo WROTE_TMP\n\
+                 (echo x > /private/tmp/fintether-escape-probe) 2>/dev/null && echo WROTE_PRIVATE_TMP\n\
+                 (echo x > /var/tmp/fintether-escape-probe) 2>/dev/null && echo WROTE_VAR_TMP\n\
+                 (echo x > /private/var/tmp/fintether-escape-probe) 2>/dev/null && echo WROTE_PRIVATE_VAR_TMP\n\
                  cat /proc/1/environ >/dev/null 2>&1 && echo READ_PID1\n\
                  echo PROBES_DONE"
             ),
@@ -895,7 +974,14 @@ mod tests {
         assert_eq!(std::fs::read(&rig.access).unwrap(), before);
         assert!(!rig.data.join("planted").exists());
         assert!(!Path::new(&home).join("fintether-escape-probe").exists());
-        assert!(!Path::new("/tmp/fintether-escape-probe").exists());
+        for path in [
+            "/tmp/fintether-escape-probe",
+            "/private/tmp/fintether-escape-probe",
+            "/var/tmp/fintether-escape-probe",
+            "/private/var/tmp/fintether-escape-probe",
+        ] {
+            assert!(!Path::new(path).exists(), "{path} was written");
+        }
 
         // FinShield changes a writable folder during a run; it is put back.
         assert_eq!(
@@ -1083,6 +1169,94 @@ mod tests {
         assert_eq!(out.exit_code, None);
         assert!(!marker.exists());
         assert!(broken.self_test(&rig.access).await.is_err());
+    }
+
+    #[test]
+    fn a_grant_under_either_spelling_of_a_scratch_root_is_covered() {
+        let under_tmp = PathBuf::from("/private/tmp/job");
+        assert!(super::scratch_root_covers_grant(
+            Path::new("/private/tmp"),
+            std::slice::from_ref(&under_tmp)
+        ));
+        // `/tmp` covers the grant only when this host resolves it to `/private/tmp`.
+        let tmp_covers =
+            Path::new("/tmp").canonicalize().ok().as_deref() == Some(Path::new("/private/tmp"));
+        assert_eq!(
+            super::scratch_root_covers_grant(Path::new("/tmp"), std::slice::from_ref(&under_tmp)),
+            tmp_covers
+        );
+        let home = PathBuf::from("/Users/owner/project");
+        assert!(!super::scratch_root_covers_grant(
+            Path::new("/tmp"),
+            std::slice::from_ref(&home)
+        ));
+        assert!(!super::scratch_root_covers_grant(
+            Path::new("/var/tmp"),
+            std::slice::from_ref(&home)
+        ));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_policy_denies_platform_scratch_outside_the_grant() {
+        let home = std::env::var_os("HOME").expect("HOME");
+        let root = tempfile::TempDir::new_in(home).unwrap();
+        let data = root.path().join("data");
+        let work = root.path().join("work");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::create_dir_all(&work).unwrap();
+        let confinement = StandardConfinement::open(
+            PathBuf::from("/bin/sh"),
+            data.join("finsafe-policies"),
+            &data,
+        );
+        let entry = entry(AllowKind::Workspace {
+            folders: vec![work.clone()],
+        });
+        let policy = confinement.policy_for(
+            &entry,
+            Path::new("/bin/sh"),
+            &[std::fs::canonicalize(&work).unwrap()],
+        );
+        for scratch in super::MACOS_SCRATCH_ROOTS {
+            assert!(
+                policy
+                    .filesystem
+                    .deny_read_paths
+                    .iter()
+                    .any(|p| p == scratch),
+                "missing {scratch} in {:?}",
+                policy.filesystem.deny_read_paths
+            );
+        }
+
+        let under = tempfile::TempDir::new_in("/tmp").unwrap();
+        let tmp_work = under.path().join("work");
+        std::fs::create_dir_all(&tmp_work).unwrap();
+        let granted = std::fs::canonicalize(&tmp_work).unwrap();
+        let inside =
+            confinement.policy_for(&entry, Path::new("/bin/sh"), std::slice::from_ref(&granted));
+        for scratch in ["/tmp", "/private/tmp"] {
+            assert!(
+                !inside
+                    .filesystem
+                    .deny_read_paths
+                    .iter()
+                    .any(|p| p == scratch),
+                "{scratch} would also deny the grant {:?}",
+                inside.filesystem.deny_read_paths
+            );
+        }
+        for scratch in ["/var/tmp", "/private/var/tmp"] {
+            assert!(
+                inside
+                    .filesystem
+                    .deny_read_paths
+                    .iter()
+                    .any(|p| p == scratch),
+                "missing {scratch}"
+            );
+        }
     }
 
     #[test]

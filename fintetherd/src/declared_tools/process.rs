@@ -537,6 +537,7 @@ mod tests {
             data_dir: root.join("data"),
             policy_dir: root.join("policies"),
             protected: Vec::new(),
+            readable: Vec::new(),
         })
     }
 

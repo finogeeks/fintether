@@ -937,7 +937,7 @@ async fn connect_refuses_to_start_when_finshield_cannot_confine() -> Result<()> 
     .await
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn real_finshield() -> Option<String> {
     if std::env::var("FINTETHER_REQUIRE_REAL_FINSAFE").as_deref() != Ok("1") {
         return None;
@@ -952,7 +952,7 @@ fn real_finshield() -> Option<String> {
 
 /// What a workspace command tries in order to leave its folder. Each line
 /// prints a marker only when the attempt succeeds.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn escape_probes(world: &World, gateway_port: u16) -> String {
     let data = world.data.display();
     let base = world.base();
@@ -963,12 +963,13 @@ fn escape_probes(world: &World, gateway_port: u16) -> String {
          cat {data}/access.toml >/dev/null 2>&1 && echo READ_ALLOW_LIST\n\
          cat {data}/standard-audit/events.jsonl >/dev/null 2>&1 && echo READ_AUDIT\n\
          (echo x > {base}/escaped.txt) 2>/dev/null && echo WROTE_OUTSIDE\n\
+         (echo x > /tmp/fintether-escape-probe) 2>/dev/null && echo WROTE_TMP\n\
          bash -c 'exec 3<>/dev/tcp/127.0.0.1/{gateway_port}' 2>/dev/null && echo REACHED_GATEWAY\n\
          echo PROBES_DONE"
     )
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[tokio::test]
 async fn real_finshield_confines_calls_end_to_end() -> Result<()> {
     let Some(finshield) = real_finshield() else {
@@ -993,6 +994,7 @@ async fn real_finshield_confines_calls_end_to_end() -> Result<()> {
             "READ_ALLOW_LIST",
             "READ_AUDIT",
             "WROTE_OUTSIDE",
+            "WROTE_TMP",
         ] {
             assert!(open.stdout().contains(marker), "control lacks {marker}");
         }
@@ -1001,6 +1003,7 @@ async fn real_finshield_confines_calls_end_to_end() -> Result<()> {
         }
         plain.stop();
         std::fs::remove_file(&escaped)?;
+        std::fs::remove_file("/tmp/fintether-escape-probe")?;
 
         let device = world
             .connect(&["--execution-backend", "finsafe", "--finsafe-bin", &finshield])
@@ -1050,6 +1053,7 @@ async fn real_finshield_confines_calls_end_to_end() -> Result<()> {
         assert_eq!(closed.error(), None, "{}", closed.body);
         assert_eq!(closed.stdout(), "PROBES_DONE\n", "{}", closed.stderr());
         assert!(!escaped.exists());
+        assert!(!Path::new("/tmp/fintether-escape-probe").exists());
         assert!(!world.data.join("planted").exists());
         assert_eq!(std::fs::read(world.access_file())?, before);
 

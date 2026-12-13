@@ -97,6 +97,10 @@ pub struct PolicyRoots {
     /// the data folder, where a single rule over the data folder would also
     /// cover the sandbox.
     pub protected: Vec<PathBuf>,
+    /// Folders the program may read that are not `read_root`. Guarded runs
+    /// list the managed runtimes and frozen snapshots here. Seatbelt only
+    /// allows reads that a policy names, so these have to be explicit.
+    pub readable: Vec<PathBuf>,
 }
 
 impl PolicyRoots {
@@ -114,6 +118,7 @@ impl PolicyRoots {
             data_dir: canonicalize_policy_root(&data_dir),
             policy_dir: canonicalize_policy_root(&policy_dir),
             protected: Vec::new(),
+            readable: Vec::new(),
         }
     }
 
@@ -146,11 +151,13 @@ impl PolicyRoots {
         globs
     }
 
-    /// Literal read denials for the protected paths. Verified on Linux, where
-    /// FinShield mounts an empty overlay over a denied folder and refuses a
-    /// denied file. Seatbelt is unverified, so macOS policies are unchanged.
+    /// Literal read denials for the protected paths. On Linux FinShield mounts
+    /// an empty overlay over a denied folder and refuses a denied file. On
+    /// macOS the same entries become Seatbelt read and write denials, which
+    /// are emitted after the path allows, so they win over the platform
+    /// profile. Windows guarded mode is refused and gets no denials.
     fn protected_read_denials(&self) -> Vec<String> {
-        if !cfg!(target_os = "linux") {
+        if !cfg!(any(target_os = "linux", target_os = "macos")) {
             return Vec::new();
         }
         let sandbox = canonicalize_policy_root(&self.sandbox_root);
@@ -374,11 +381,17 @@ fn shell_policy(
     roots: &PolicyRoots,
     program_mode: &str,
     network: &str,
-    read_only: Vec<String>,
+    mut read_only: Vec<String>,
     read_write: Vec<String>,
     timeout_ms: Option<u64>,
     stdio: Option<StdioPolicy>,
 ) -> WrapperPolicyFile {
+    for path in &roots.readable {
+        let shown = finsafe_policy_path(path);
+        if !read_only.contains(&shown) {
+            read_only.push(shown);
+        }
+    }
     let sandbox_writable = read_write.contains(&finsafe_policy_path(&roots.sandbox_root));
     let deny_write = roots.deny_write_globs(sandbox_writable);
     // FinSafe 0.11.x: every `deny_read_paths` glob must lie under a `read_write_paths` root (#217).
@@ -662,6 +675,7 @@ mod tests {
             data_dir: PathBuf::from("/tmp/data"),
             policy_dir: PathBuf::from("/tmp/policy"),
             protected: Vec::new(),
+            readable: Vec::new(),
         }
     }
 
@@ -770,12 +784,17 @@ mod tests {
             &sandbox,
             &["runtimes", "snapshots", "tmp"],
         ));
+        let readable = ["runtimes", "snapshots"]
+            .into_iter()
+            .map(|name| store.join(name))
+            .collect();
         PolicyRoots {
             read_root: sandbox.clone(),
             sandbox_root: sandbox,
             data_dir: store,
             policy_dir: data.join("finsafe-policies"),
             protected,
+            readable,
         }
     }
 
@@ -830,7 +849,19 @@ mod tests {
             ] {
                 assert!(fs.deny_globs.contains(&expected), "missing {expected}");
             }
-            #[cfg(target_os = "linux")]
+            assert!(
+                fs.read_only_paths
+                    .contains(&finsafe_policy_path(&store.join("runtimes"))),
+                "managed runtimes stay readable: {:?}",
+                fs.read_only_paths
+            );
+            assert!(
+                fs.read_only_paths
+                    .contains(&finsafe_policy_path(&store.join("snapshots"))),
+                "frozen snapshots stay readable: {:?}",
+                fs.read_only_paths
+            );
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
             for expected in [
                 data.join("audit"),
                 data.join("device.key"),

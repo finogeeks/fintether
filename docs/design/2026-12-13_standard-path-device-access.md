@@ -63,7 +63,7 @@ Per entry the policy grants:
 |---|---|
 | Writable | The entry's `in` folders and the folders in `write`. Each must exist, must not be `/`, and must not be inside the device data folder. |
 | Readable | The system folders that exist out of `/usr`, `/bin`, `/sbin`, `/lib`, `/lib64` and `/etc`, the program the entry runs, and the folders in `read`. On Linux FinShield also lets a command read the top-level tree that holds its writable folder, apart from its built-in credential list. |
-| Never readable | The device data folder (token, key, allow-list, approval record, audit log, generated policies). |
+| Never readable | The device data folder (token, key, allow-list, approval record, audit log, generated policies). On macOS, also `/tmp`, `/private/tmp`, `/var/tmp` and `/private/var/tmp`, unless a granted folder is inside that root. |
 | Network | Off. `network = true` on the entry turns it on. |
 | Resource limits | None beyond the entry's `timeout`. FinShield requires the `resources` section, so the policy sets `max`. |
 | Fallback | `allow_fallback: false`. |
@@ -71,12 +71,13 @@ Per entry the policy grants:
 Two properties of FinShield shaped the policy. Both were found by running the real binary.
 
 - **A write-deny glob that matches a file inside a writable folder makes the whole folder read-only.** The policy therefore never emits a glob that reaches into a writable folder. The data folder is protected by a literal read denial, which FinShield implements on Linux as an empty overlay: reads fail, and writes land in the overlay and are discarded. When the data folder sits inside a writable folder (for example `in = ["~"]`), the write-deny glob over the data folder is left out for that reason, and the overlay alone protects it.
+- **macOS Seatbelt allows writes under `/tmp` and `/var/tmp` from its platform profile**, including the `/private` spellings of those paths. `deny_write_globs` only apply inside a granted folder, so they cannot close this. The policy lists those four roots in `deny_read_paths`. FinShield turns each of those into a read denial and a write denial, and emits them after the granted-folder allows. A root that contains a granted folder is left out, because that denial would also deny the grant. A command whose folder is `/tmp/job` can still write elsewhere in `/tmp`.
 - **`finsafe run` exits 0 whatever the command returned.** `fintetherd` runs FinShield with inherited output so stdout and stderr still stream, drops FinShield's own lines from stderr, and takes the command's exit code from FinShield's final status line. If that line is missing, or FinShield reports a launch or policy failure, the call fails with `confinement_failed`. The command's output is never passed on as a success in that case.
 
 **Fail closed.** Three checks keep an unconfined run from happening when the owner asked for FinShield:
 
 1. `connect` exits if the FinShield binary is missing, a symbolic link, not executable, writable by other users, not owned by the user, or older than 0.11.19.
-2. Before the device goes online, `connect` runs one test command through the same code path as a real call. The command tries to read `access.toml`, tries to create a file in the data folder, writes a file in its own scratch folder, and exits with code 7. The device starts only if both attempts failed, the write worked and 7 was reported. The probes change nothing when they do get through: the allow-list is only read, and the planted file is removed.
+2. Before the device goes online, `connect` runs one test command through the same code path as a real call. The command tries to read `access.toml`, tries to create a file in the data folder, tries to create a file under `/tmp` and `/var/tmp` (and their `/private` spellings), writes a file in its own scratch folder, and exits with code 7. The device starts only if the reads and outside writes failed, the scratch write worked and 7 was reported. The probes change nothing when they do get through: the allow-list is only read, and any planted file is removed.
 3. Each call that cannot be confined (for example a folder that no longer exists) returns `confinement_failed` and starts no process.
 
 **Environment.** Every command starts with a cleared environment, with or without FinShield: `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LANGUAGE`, `TZ`, `TERM`, `TMPDIR`, `LC_*`, and the names the entry lists in `env`. FinShield has no pass-through setting, so under FinShield the values travel as `/usr/bin/env NAME=VALUE …` arguments and are visible in the process list of that device for the lifetime of the command. `env` should not name secrets on a shared computer.
@@ -129,7 +130,7 @@ All of the following run in CI on Linux against the pinned FinShield release. Th
 | `fintether-agent` `access` | Parser, approval record, cleared environment, placeholder rule, process-tree kill. |
 | `fintether-server` `standard_access` | Cancel frames, revoke during a call, gateway audit records. |
 
-Not verified: macOS. The Standard-path self-test refuses to start a device if Seatbelt does not keep the data folder out of reach, so the failure mode is a refusal, not an open device. The end-to-end FinShield test and the guarded-mode read denials are Linux-only for now.
+Linux and macOS both run the Standard confinement tests and the guarded real-FinShield tests when `FINTETHER_REQUIRE_REAL_FINSAFE=1`. The Standard-path self-test refuses to start a device if the confined command can read the allow-list, write the data folder, or write under the platform scratch roots.
 
 ## 11. Open decisions
 
@@ -141,6 +142,6 @@ Not verified: macOS. The Standard-path self-test refuses to start a device if Se
    This is a product decision about how much standing permission an entry should carry. It needs the owner's call before any design work.
 2. **Device proof of identity.** The device authenticates its session with a bearer token. The owner path proves possession of the device key and verifies signed gateway messages. Bringing that to the Standard session would close token replay from a stolen `pairing.json`.
 3. **One call at a time per device.** Kept for now. Parallel calls need a per-call cancel map on the device and a decision on shared folders.
-4. **macOS.** Run the Standard confinement tests on Seatbelt and decide what the read denial can promise there.
+4. **macOS scratch roots.** A granted folder that sits under `/tmp` or `/var/tmp` leaves the rest of that root writable. Closing the rest without also denying the grant needs a Seatbelt rule FinShield's policy fields cannot express.
 5. **Isolation between entries.** Two entries with the same folders share them. Under FinShield an entry can also read other folders in the same top-level tree unless FinShield's built-in list denies them.
 6. **FinShield side effects.** FinShield hides `.env`, `.env.local` and `.env.production` at the top of each writable folder from the command (the same names in subfolders stay readable). To do that it creates the files that are missing, and it sets each writable folder to mode `1777`. `fintetherd` restores the mode and removes the empty files it did not find before the run. A cleaner fix belongs in FinShield.
