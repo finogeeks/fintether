@@ -14,7 +14,7 @@
 | Network for commands | Not restricted | Off unless the entry sets `network = true` |
 | The device's token, key and allow-list | Readable and writable by a workspace command | Out of reach |
 
-**Status:** `fintetherd connect --execution-backend finsafe` runs every `access.toml` entry through FinShield. It is tested on Linux x86_64 against FinShield 0.11.48 (the pinned version) and 0.11.90. It has not been run on macOS yet; there, `connect` refuses to start if its start-up test shows a command can still reach the data folder. Without the flag, commands run unconfined and `connect` says so.
+**Status:** `fintetherd connect --execution-backend finsafe` runs named commands and workspace entries through FinShield. It is tested on Linux x86_64 against FinShield 0.11.48 (the pinned version) and 0.11.90. It has not been run on macOS yet; there, `connect` refuses to start if its start-up test shows a command can still reach the data folder. Without the flag, commands run unconfined and `connect` says so. Computer-use entries are not run through FinShield. Whether a confined process can capture the screen and send input has not been tested. With the flag, those calls return `confinement_failed` and start nothing.
 
 ## 1. Get FinShield
 

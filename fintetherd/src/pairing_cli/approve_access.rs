@@ -65,6 +65,52 @@ fn entry_lines(entry: &AllowEntry) -> String {
                 out.push_str(&format!("    in: {}\n", folders(std::slice::from_ref(cwd))));
             }
         }
+        AllowKind::Computer(spec) => {
+            out.push_str(&format!(
+                "    computer-use program: {}\n",
+                inert(&spec.program.display().to_string())
+            ));
+            out.push_str("    one action per call; the agent cannot choose the program or pass a shell command\n");
+            match spec.interface {
+                access::ComputerInterface::Cli => {
+                    out.push_str("    interface: command line, then the program exits\n");
+                    for action in &spec.actions {
+                        let argv = spec
+                            .argv
+                            .get(action)
+                            .map(|v| v.join(" "))
+                            .unwrap_or_default();
+                        out.push_str(&format!(
+                            "    action {action}: {} {}\n",
+                            inert(&spec.program.display().to_string()),
+                            inert(&argv)
+                        ));
+                    }
+                }
+                access::ComputerInterface::Mcp => {
+                    let prefix = spec.mcp_args.join(" ");
+                    out.push_str(&format!(
+                        "    interface: local MCP server, started for one action and then stopped ({})\n",
+                        if prefix.is_empty() {
+                            "no extra arguments".to_string()
+                        } else {
+                            inert(&prefix)
+                        }
+                    ));
+                    for action in &spec.actions {
+                        let tool = spec
+                            .mcp_tool
+                            .get(action)
+                            .map(String::as_str)
+                            .unwrap_or(action);
+                        out.push_str(&format!("    action {action}: MCP tool {tool}\n"));
+                    }
+                }
+            }
+            out.push_str(
+                "    FinShield: not used; screen capture and input under confinement are unverified\n",
+            );
+        }
     }
     out.push_str(&format!("    timeout: {}\n", entry.timeout_label));
     out.push_str(&format!(
@@ -121,5 +167,21 @@ mod tests {
         assert!(text.contains("timeout: 5m"));
         assert!(text.contains("network when confined by FinShield: off"));
         assert!(!text.contains('\u{1b}'), "terminal escapes must be inert");
+    }
+
+    #[test]
+    fn summary_shows_a_computer_use_program_and_its_actions() {
+        let file = access::load_str(
+            "[[allow]]\nname=\"desk\"\ndescription=\"This screen\"\nprogram=\"/usr/local/bin/usecomputer\"\nactions=[\"screenshot\",\"click\"]\nenv=[\"DISPLAY\"]\n\n[allow.argv]\nscreenshot=[\"screenshot\",\"{output}\"]\nclick=[\"click\",\"-x\",\"{x}\",\"-y\",\"{y}\"]\n",
+        )
+        .unwrap();
+        let text = summary(&file);
+        assert!(text.contains("computer-use program: /usr/local/bin/usecomputer"));
+        assert!(text.contains("action screenshot:"));
+        assert!(text.contains("{output}"));
+        assert!(text.contains("action click:"));
+        assert!(text.contains("DISPLAY"));
+        assert!(text.contains("unverified"));
+        assert!(text.contains("cannot choose the program"));
     }
 }

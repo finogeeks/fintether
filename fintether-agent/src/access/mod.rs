@@ -2,6 +2,11 @@
 //! A name that is not listed does not run. A file the owner has not approved
 //! does not run either when the caller asks for the approval check.
 
+mod computer;
+pub use computer::{
+    image_mime, ComputerInterface, ComputerSpec, ImageOutput, FINSHIELD_UNVERIFIED, MAX_IMAGE_BYTES,
+};
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -12,7 +17,7 @@ use thiserror::Error;
 
 pub const DEFAULT_TIMEOUT: &str = "30m";
 pub const MAX_ENTRIES: usize = 32;
-const MAX_OUTPUT: usize = 1_048_576;
+pub(crate) const MAX_OUTPUT: usize = 1_048_576;
 
 pub const SHELL_WARNING: &str = "`in` is the starting directory for this shell or workspace entry, not a confinement wall. A command can still reach anything this user account can reach. FinShield, a separate product, can confine commands.";
 
@@ -48,6 +53,8 @@ pub enum AllowKind {
     Workspace {
         folders: Vec<PathBuf>,
     },
+    /// An installed computer-use program. The agent calls one allowed action.
+    Computer(computer::ComputerSpec),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -88,6 +95,11 @@ pub struct RunOutput {
     pub timeout_label: String,
     /// Device-side explanation of a refusal. It stays on the device.
     pub detail: Option<String>,
+    /// Screenshot or other image. Absent for ordinary command output.
+    /// Not written to the audit log.
+    pub image: Option<ImageOutput>,
+    /// Set for a computer-use call. Ordinary entries leave this empty.
+    pub action: Option<String>,
 }
 
 /// What `execute_with` starts: a program, its arguments, a starting
@@ -223,6 +235,24 @@ struct RawEntry {
     write: Vec<String>,
     #[serde(default)]
     env: Vec<String>,
+    /// Installed computer-use program. Mutually exclusive with `run` and `shell`.
+    #[serde(default)]
+    program: Option<String>,
+    /// Actions the program may perform: screenshot, click, type, key.
+    #[serde(default)]
+    actions: Vec<String>,
+    /// `cli` (default) or `mcp`.
+    #[serde(default)]
+    interface: Option<String>,
+    /// Owner-fixed argv templates for a cli program. Not chosen by the agent.
+    #[serde(default)]
+    argv: BTreeMap<String, Vec<String>>,
+    /// Owner-fixed arguments used to start a local MCP server.
+    #[serde(default)]
+    mcp_args: Vec<String>,
+    /// MCP tool name for an action, when it differs from the action name.
+    #[serde(default)]
+    mcp_tool: BTreeMap<String, String>,
 }
 
 pub fn parse_timeout(raw: &str) -> Result<Duration, AccessError> {
@@ -288,7 +318,7 @@ fn placeholders(part: &str) -> Result<Vec<String>, AccessError> {
     Ok(out)
 }
 
-fn expand_path(raw: &str) -> Result<PathBuf, AccessError> {
+pub(crate) fn expand_path(raw: &str) -> Result<PathBuf, AccessError> {
     if raw.is_empty() || raw.contains('\0') || raw.len() > 1024 {
         return Err(AccessError::Invalid("bad in path".into()));
     }
@@ -391,7 +421,32 @@ pub fn load_str(text: &str) -> Result<AccessFile, AccessError> {
         let label = raw.timeout.as_deref().unwrap_or(DEFAULT_TIMEOUT);
         let timeout = parse_timeout(label)?;
         let dirs = dirs_of(&raw.in_dir)?;
-        let kind = if raw.shell {
+        let modes = usize::from(raw.shell)
+            + usize::from(raw.run.is_some())
+            + usize::from(raw.program.is_some());
+        if modes > 1 {
+            return Err(AccessError::Invalid(format!(
+                "{}: an entry is a workspace, a named command, or computer use",
+                raw.name
+            )));
+        }
+        let kind = if raw.program.is_some() {
+            let program = raw.program.as_deref().unwrap_or("");
+            AllowKind::Computer(computer::parse(computer::ComputerDraft {
+                name: &raw.name,
+                program,
+                actions: &raw.actions,
+                interface: raw.interface.as_deref(),
+                argv: &raw.argv,
+                mcp_args: &raw.mcp_args,
+                mcp_tool: &raw.mcp_tool,
+                has_in: !dirs.is_empty(),
+                has_args: !raw.args.is_empty(),
+                network: raw.network,
+                has_read: !raw.read.is_empty(),
+                has_write: !raw.write.is_empty(),
+            })?)
+        } else if raw.shell {
             if raw.run.is_some() || !raw.args.is_empty() {
                 return Err(AccessError::Invalid(format!(
                     "{}: workspace entries do not take run or args",
@@ -464,7 +519,51 @@ pub fn load_str(text: &str) -> Result<AccessFile, AccessError> {
             env,
         });
     }
+    let mut advertised = BTreeSet::new();
+    for entry in &entries {
+        for name in advertised_names(entry) {
+            if !advertised.insert(name.clone()) {
+                return Err(AccessError::Invalid(format!("duplicate tool name {name}")));
+            }
+        }
+    }
     Ok(AccessFile { entries })
+}
+
+/// Names an agent can pass to `call_device_tool` for this entry.
+pub fn advertised_names(entry: &AllowEntry) -> Vec<String> {
+    match &entry.kind {
+        AllowKind::Computer(spec) => spec
+            .actions
+            .iter()
+            .map(|action| computer::tool_name(&entry.name, action))
+            .collect(),
+        _ => vec![entry.name.clone()],
+    }
+}
+
+/// The computer-use action behind an advertised tool name.
+pub fn computer_action<'a>(file: &'a AccessFile, tool: &str) -> Option<&'a str> {
+    call_target(file, tool).and_then(|(_, action)| action)
+}
+
+fn call_target<'a>(file: &'a AccessFile, tool: &str) -> Option<(&'a AllowEntry, Option<&'a str>)> {
+    if let Some(entry) = file.entries.iter().find(|e| e.name == tool) {
+        if matches!(entry.kind, AllowKind::Computer(_)) {
+            return None;
+        }
+        return Some((entry, None));
+    }
+    for entry in &file.entries {
+        if let AllowKind::Computer(spec) = &entry.kind {
+            for action in &spec.actions {
+                if tool == computer::tool_name(&entry.name, action) {
+                    return Some((entry, Some(action.as_str())));
+                }
+            }
+        }
+    }
+    None
 }
 
 pub fn load_path(path: &Path) -> Result<AccessFile, AccessError> {
@@ -573,6 +672,49 @@ pub fn input_schema(entry: &AllowEntry) -> Value {
                 "required": required,
                 "additionalProperties": false
             })
+        }
+        AllowKind::Computer(_) => json!({
+            "type": "object",
+            "additionalProperties": false
+        }),
+    }
+}
+
+/// What `list_devices` shows for one entry. A computer-use entry becomes one
+/// tool per allowed action. Those tools are never marked confined: computer
+/// use is not run through FinShield.
+pub fn advertise(entry: &AllowEntry, confined: bool) -> Vec<Value> {
+    match &entry.kind {
+        AllowKind::Computer(spec) => spec
+            .actions
+            .iter()
+            .map(|action| {
+                let description = format!("{} ({action})", entry.description);
+                let description = description.chars().take(512).collect::<String>();
+                json!({
+                    "name": computer::tool_name(&entry.name, action),
+                    "description": description,
+                    "input_schema": computer::action_schema(action),
+                    "shell": false,
+                    "computer": true,
+                    "action": action,
+                    "confined": false,
+                    "finshield": "unverified",
+                })
+            })
+            .collect(),
+        _ => {
+            let mut tool = json!({
+                "name": entry.name,
+                "description": entry.description,
+                "input_schema": input_schema(entry),
+                "shell": matches!(entry.kind, AllowKind::Workspace { .. }),
+                "confined": confined,
+            });
+            if confined {
+                tool["network"] = json!(entry.network);
+            }
+            vec![tool]
         }
     }
 }
@@ -706,7 +848,7 @@ where
     } else {
         load_path(path)?
     };
-    let Some(entry) = file.entries.iter().find(|e| e.name == tool) else {
+    let Some((entry, action)) = call_target(&file, tool) else {
         return Ok(blocked("not_allowed"));
     };
     #[cfg(not(unix))]
@@ -716,7 +858,7 @@ where
     }
     #[cfg(unix)]
     {
-        run_unix(entry, args, exec, &mut on_chunk).await
+        run_unix(entry, action, args, exec, &mut on_chunk).await
     }
 }
 
@@ -738,7 +880,7 @@ where
     }
     #[cfg(unix)]
     {
-        run_unix(entry, args, exec, &mut on_chunk).await
+        run_unix(entry, None, args, exec, &mut on_chunk).await
     }
 }
 
@@ -751,6 +893,8 @@ fn blocked(code: &str) -> RunOutput {
         stderr: String::new(),
         timeout_label: DEFAULT_TIMEOUT.into(),
         detail: None,
+        image: None,
+        action: None,
     }
 }
 
@@ -763,6 +907,8 @@ fn refused(entry: &AllowEntry, code: &str) -> RunOutput {
         stderr: String::new(),
         timeout_label: entry.timeout_label.clone(),
         detail: None,
+        image: None,
+        action: None,
     }
 }
 
@@ -804,6 +950,7 @@ fn starts_an_option(run: &[String], values: &BTreeMap<String, String>) -> bool {
 #[cfg(unix)]
 async fn run_unix<F>(
     entry: &AllowEntry,
+    action: Option<&str>,
     args: &Value,
     exec: Exec<'_>,
     on_chunk: &mut F,
@@ -811,6 +958,20 @@ async fn run_unix<F>(
 where
     F: FnMut(Stream, &str) + Send,
 {
+    if let AllowKind::Computer(spec) = &entry.kind {
+        let Some(action) = action else {
+            return Ok(blocked("not_allowed"));
+        };
+        // FinShield is not used. A confined process that can capture the
+        // screen and send input has not been shown, so the call does not run.
+        if exec.confinement.label() != "none" {
+            let mut out = refused(entry, "confinement_failed");
+            out.action = Some(action.to_string());
+            out.detail = Some(computer::FINSHIELD_UNVERIFIED.into());
+            return Ok(out);
+        }
+        return Ok(computer::run(entry, spec, action, args, exec.cancel, on_chunk).await);
+    }
     let (program, argv, cwd) = match &entry.kind {
         AllowKind::Command {
             run,
@@ -875,6 +1036,7 @@ where
                 Some(cwd),
             )
         }
+        AllowKind::Computer(_) => return Ok(blocked("not_allowed")),
     };
     let launch = Launch {
         program,
@@ -1174,6 +1336,8 @@ where
         stderr: err,
         timeout_label: entry.timeout_label.clone(),
         detail,
+        image: None,
+        action: None,
     })
 }
 
@@ -1830,5 +1994,496 @@ in = ["~/code/app", "~/code/other"]
         .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert_eq!(load_path(&path).unwrap_err(), AccessError::Insecure);
+    }
+
+    const PNG: &[u8] = &[
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+        0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90,
+        0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08, 0xD7, 0x63, 0xF8,
+        0xCF, 0xC0, 0x00, 0x00, 0x00, 0x03, 0x00, 0x01, 0x00, 0x05, 0xFE, 0x02, 0xFE, 0xDC, 0xCC,
+        0x59, 0xE7, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+    ];
+
+    fn python() -> &'static str {
+        if Path::new("/usr/bin/python3").is_file() {
+            "/usr/bin/python3"
+        } else {
+            "python3"
+        }
+    }
+
+    fn computer_file(dir: &Path, body: &str) -> PathBuf {
+        write_sample(dir, body)
+    }
+
+    #[test]
+    fn computer_entry_is_separate_from_a_command_and_a_workspace() {
+        let text = r#"
+[[allow]]
+name = "desk"
+description = "This screen"
+program = "/usr/local/bin/usecomputer"
+actions = ["screenshot", "click", "type", "key"]
+env = ["DISPLAY"]
+timeout = "30s"
+
+[allow.argv]
+screenshot = ["screenshot", "{output}", "--json"]
+click = ["click", "-x", "{x}", "-y", "{y}"]
+type = ["type", "{text}"]
+key = ["press", "{key}"]
+"#;
+        let file = load_str(text).unwrap();
+        assert_eq!(file.entries.len(), 1);
+        let tools = advertise(&file.entries[0], true);
+        assert_eq!(tools.len(), 4);
+        assert_eq!(tools[0]["name"], "desk_screenshot");
+        assert_eq!(tools[0]["action"], "screenshot");
+        assert_eq!(tools[0]["computer"], true);
+        assert_eq!(tools[0]["shell"], false);
+        assert_eq!(tools[0]["confined"], false);
+        assert_eq!(tools[0]["finshield"], "unverified");
+        assert!(tools[0].get("network").is_none());
+        assert_eq!(tools[3]["name"], "desk_key");
+        assert_eq!(
+            computer_action(&file, "desk_screenshot"),
+            Some("screenshot")
+        );
+        assert_eq!(computer_action(&file, "desk"), None);
+        assert!(load_str(
+            "[[allow]]\nname=\"d\"\ndescription=\"d\"\nprogram=\"/bin/tool\"\nshell=true\nactions=[\"screenshot\"]\nin=\"/tmp\"\n"
+        )
+        .is_err());
+        assert!(load_str(
+            "[[allow]]\nname=\"d\"\ndescription=\"d\"\nprogram=\"/bin/sh\"\nactions=[\"type\"]\n"
+        )
+        .is_err());
+        assert!(load_str(
+            "[[allow]]\nname=\"d\"\ndescription=\"d\"\nprogram=\"tool\"\nactions=[\"screenshot\"]\n"
+        )
+        .is_err());
+        assert!(load_str(
+            "[[allow]]\nname=\"d\"\ndescription=\"d\"\nprogram=\"/bin/tool\"\nactions=[\"drag\"]\n"
+        )
+        .is_err());
+        assert!(load_str(
+            "[[allow]]\nname=\"desk_screenshot\"\ndescription=\"d\"\nrun=[\"/bin/true\"]\n\n[[allow]]\nname=\"desk\"\ndescription=\"d\"\nprogram=\"/bin/tool\"\nactions=[\"screenshot\"]\n"
+        )
+        .is_err());
+    }
+
+    #[cfg(unix)]
+    fn write_stub(dir: &Path, source: &str) -> PathBuf {
+        let path = dir.join("stub.py");
+        std::fs::write(&path, source).unwrap();
+        path
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn screenshot_returns_an_image_and_disallowed_calls_do_not_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("marker");
+        let child_pid = dir.path().join("child");
+        let stub = write_stub(
+            dir.path(),
+            &format!(
+                r#"
+import os, pathlib, sys
+marker = pathlib.Path({marker:?})
+png = bytes({png:?})
+kind = sys.argv[1]
+marker.write_text("\n".join(sys.argv))
+if kind == "screenshot":
+    pathlib.Path(sys.argv[2]).write_bytes(png)
+    sys.stdout.write('{{"ok": true}}\n')
+elif kind == "png":
+    sys.stdout.buffer.write(png)
+elif kind == "b64":
+    import base64
+    sys.stdout.write(base64.b64encode(png).decode())
+elif kind == "big":
+    pathlib.Path(sys.argv[2]).write_bytes(b"\x89PNG\r\n\x1a\n" + b"x" * ({limit} + 8))
+elif kind == "child":
+    pid = os.fork()
+    if pid == 0:
+        import time
+        time.sleep(30)
+        os._exit(0)
+    pathlib.Path({child:?}).write_text(str(pid))
+    pathlib.Path(sys.argv[2]).write_bytes(png)
+elif kind == "env":
+    marker.write_text(os.environ.get("DISPLAY", "MISSING"))
+    pathlib.Path(sys.argv[2]).write_bytes(png)
+"#,
+                marker = marker,
+                png = PNG,
+                limit = MAX_IMAGE_BYTES,
+                child = child_pid,
+            ),
+        );
+        let toml = format!(
+            r#"
+[[allow]]
+name = "desk"
+description = "This screen"
+program = "{python}"
+actions = ["screenshot", "click", "type", "key"]
+timeout = "10s"
+
+[allow.argv]
+screenshot = ["{stub}", "screenshot", "{{output}}"]
+click = ["{stub}", "click", "{{x}}", "{{y}}"]
+type = ["{stub}", "type", "{{text}}"]
+key = ["{stub}", "key", "{{key}}"]
+"#,
+            python = python(),
+            stub = stub.display(),
+        );
+        let path = computer_file(dir.path(), &toml);
+        let out = execute(&path, "desk_screenshot", &json!({}), |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(out.exit_code, Some(0), "{out:?} stderr={}", out.stderr);
+        assert!(out.error_code.is_none());
+        assert_eq!(out.action.as_deref(), Some("screenshot"));
+        let image = out.image.expect("image");
+        assert_eq!(image.mime, "image/png");
+        assert_eq!(image.bytes, PNG);
+        assert!(out.stdout.contains("ok"));
+        assert!(!out.stdout.contains("PNG"));
+        let recorded = std::fs::read_to_string(&marker).unwrap();
+        let shot = recorded.lines().nth(2).unwrap();
+        assert!(
+            !Path::new(shot).exists(),
+            "screenshot file was kept: {shot}"
+        );
+        assert!(!recorded.contains("/bin/sh"));
+
+        let _ = std::fs::remove_file(&marker);
+        let refused = execute(
+            &path,
+            "desk_screenshot",
+            &json!({"program": "/bin/sh", "command": "id"}),
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(refused.error_code.as_deref(), Some("invalid_args"));
+        assert!(refused.image.is_none());
+        assert!(!marker.exists(), "disallowed program ran");
+
+        let missing = execute(&path, "desk_scroll", &json!({}), |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(missing.error_code.as_deref(), Some("not_allowed"));
+        assert!(!marker.exists());
+
+        let dash = execute(&path, "desk_type", &json!({"text": "-rf /"}), |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(dash.error_code.as_deref(), Some("invalid_args"));
+        assert!(!marker.exists());
+
+        let typed = execute(&path, "desk_type", &json!({"text": "hello"}), |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(typed.exit_code, Some(0), "{}", typed.stderr);
+        let ran = std::fs::read_to_string(&marker).unwrap();
+        assert!(ran.contains("hello"));
+        assert!(!ran.contains("/bin/sh -c"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stdout_png_and_base64_are_images_not_command_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let stub = write_stub(
+            dir.path(),
+            &format!(
+                "import sys\npng = bytes({png:?})\nkind = sys.argv[1]\n\
+                 \nif kind == 'png':\n    sys.stdout.buffer.write(png)\n\
+                 elif kind == 'b64':\n    import base64\n    sys.stdout.write(base64.b64encode(png).decode())\n",
+                png = PNG,
+            ),
+        );
+        let toml = format!(
+            "[[allow]]\nname=\"see\"\ndescription=\"Shot\"\nprogram=\"{py}\"\nactions=[\"screenshot\"]\ntimeout=\"10s\"\n\n[allow.argv]\nscreenshot=[\"{stub}\", \"png\"]\n",
+            py = python(),
+            stub = stub.display(),
+        );
+        let path = computer_file(dir.path(), &toml);
+        let out = execute(&path, "see_screenshot", &json!({}), |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(out.stdout, "");
+        assert_eq!(out.image.unwrap().bytes, PNG);
+
+        let b64 = format!(
+            "[[allow]]\nname=\"see\"\ndescription=\"Shot\"\nprogram=\"{py}\"\nactions=[\"screenshot\"]\ntimeout=\"10s\"\n\n[allow.argv]\nscreenshot=[\"{stub}\", \"b64\"]\n",
+            py = python(),
+            stub = stub.display(),
+        );
+        let path = computer_file(dir.path(), &b64);
+        let out = execute(&path, "see_screenshot", &json!({}), |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(out.stdout, "");
+        assert_eq!(out.image.expect("base64 image").bytes, PNG);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn base64_screenshot_larger_than_the_text_cap_is_still_an_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let stub = write_stub(
+            dir.path(),
+            "import base64, sys\n\
+             png = b'\\x89PNG\\r\\n\\x1a\\n' + b'x' * 1_100_000\n\
+             sys.stdout.write(base64.b64encode(png).decode())\n",
+        );
+        let toml = format!(
+            "[[allow]]\nname=\"see\"\ndescription=\"Shot\"\nprogram=\"{py}\"\nactions=[\"screenshot\"]\ntimeout=\"20s\"\n\n[allow.argv]\nscreenshot=[\"{stub}\"]\n",
+            py = python(),
+            stub = stub.display(),
+        );
+        let path = computer_file(dir.path(), &toml);
+        let mut chunks = Vec::new();
+        let out = execute(&path, "see_screenshot", &json!({}), |stream, text| {
+            chunks.push((stream, text.to_string()));
+        })
+        .await
+        .unwrap();
+        assert_eq!(out.error_code, None, "{}", out.stderr);
+        assert_eq!(out.stdout, "");
+        assert!(chunks.is_empty(), "image bytes were sent as text");
+        let image = out.image.expect("image");
+        assert_eq!(image.mime, "image/png");
+        assert!(image.bytes.len() > MAX_OUTPUT);
+        assert!(image.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn oversized_screenshot_is_image_limit_and_is_not_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("marker");
+        let stub = write_stub(
+            dir.path(),
+            &format!(
+                "import pathlib, sys\npathlib.Path({marker:?}).write_text(sys.argv[1])\n\
+                 pathlib.Path(sys.argv[1]).write_bytes(b'\\x89PNG\\r\\n\\x1a\\n' + b'x' * ({limit} + 8))\n",
+                marker = marker,
+                limit = MAX_IMAGE_BYTES,
+            ),
+        );
+        let toml = format!(
+            "[[allow]]\nname=\"see\"\ndescription=\"Shot\"\nprogram=\"{py}\"\nactions=[\"screenshot\"]\ntimeout=\"20s\"\n\n[allow.argv]\nscreenshot=[\"{stub}\", \"{{output}}\"]\n",
+            py = python(),
+            stub = stub.display(),
+        );
+        let path = computer_file(dir.path(), &toml);
+        let out = execute(&path, "see_screenshot", &json!({}), |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(out.error_code.as_deref(), Some("image_limit"));
+        assert!(out.image.is_none());
+        let shot = std::fs::read_to_string(&marker).unwrap();
+        assert!(!Path::new(shot.trim()).exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn finsafe_does_not_run_computer_use() {
+        struct Label;
+        impl Confinement for Label {
+            fn label(&self) -> &'static str {
+                "finsafe"
+            }
+            fn wrap(&self, _: &AllowEntry, _: Launch) -> Result<Confined, String> {
+                panic!("computer use was wrapped");
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("marker");
+        let stub = write_stub(
+            dir.path(),
+            &format!(
+                "import pathlib, sys\npathlib.Path({marker:?}).write_text('ran')\n",
+                marker = marker
+            ),
+        );
+        let toml = format!(
+            "[[allow]]\nname=\"desk\"\ndescription=\"Screen\"\nprogram=\"{py}\"\nactions=[\"screenshot\"]\ntimeout=\"5s\"\n\n[allow.argv]\nscreenshot=[\"{stub}\"]\n",
+            py = python(),
+            stub = stub.display(),
+        );
+        let path = computer_file(dir.path(), &toml);
+        let exec = Exec {
+            confinement: &Label,
+            cancel: None,
+            require_approval: false,
+        };
+        let out = execute_with(&path, "desk_screenshot", &json!({}), exec, |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(out.error_code.as_deref(), Some("confinement_failed"));
+        assert_eq!(out.detail.as_deref(), Some(FINSHIELD_UNVERIFIED));
+        assert!(!marker.exists());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn mcp_server_handles_one_action_and_then_exits() {
+        let dir = tempfile::tempdir().unwrap();
+        let seen = dir.path().join("seen");
+        let pidfile = dir.path().join("pid");
+        let stub = write_stub(
+            dir.path(),
+            &format!(
+                r#"
+import base64, json, os, sys, time
+open({pidfile:?}, "w").write(str(os.getpid()))
+png = base64.b64encode(bytes({png:?})).decode()
+while True:
+    line = sys.stdin.readline()
+    if not line:
+        break
+    msg = json.loads(line)
+    if msg.get("method") == "initialize":
+        sys.stdout.write(json.dumps({{"jsonrpc":"2.0","id":msg["id"],"result":{{"protocolVersion":"2024-11-05","capabilities":{{}},"serverInfo":{{"name":"fake","version":"0"}}}}}}) + "\n")
+        sys.stdout.flush()
+    elif msg.get("method") == "tools/call":
+        open({seen:?}, "w").write(msg["params"]["name"])
+        sys.stdout.write(json.dumps({{"jsonrpc":"2.0","id":msg["id"],"result":{{"content":[{{"type":"text","text":"seen"}},{{"type":"image","data":png,"mimeType":"image/png"}}],"isError":False}}}}) + "\n")
+        sys.stdout.flush()
+        time.sleep(30)
+"#,
+                pidfile = pidfile,
+                png = PNG,
+                seen = seen,
+            ),
+        );
+        let toml = format!(
+            r#"
+[[allow]]
+name = "hands"
+description = "Desktop MCP"
+program = "{py}"
+interface = "mcp"
+mcp_args = ["{stub}"]
+actions = ["screenshot"]
+timeout = "10s"
+
+[allow.mcp_tool]
+screenshot = "capture_display"
+"#,
+            py = python(),
+            stub = stub.display(),
+        );
+        let path = computer_file(dir.path(), &toml);
+        let started = std::time::Instant::now();
+        let out = execute(&path, "hands_screenshot", &json!({}), |_, _| {})
+            .await
+            .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "mcp server was left running: {:?}",
+            started.elapsed()
+        );
+        assert_eq!(out.exit_code, Some(0), "{out:?}");
+        assert_eq!(out.stdout, "seen");
+        assert!(!out.stdout.contains("iVBORw0KGgo"));
+        assert_eq!(out.image.expect("mcp image").bytes, PNG);
+        assert_eq!(std::fs::read_to_string(&seen).unwrap(), "capture_display");
+        let pid: i32 = std::fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!alive(pid), "mcp server still running");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn display_is_passed_only_when_the_entry_lists_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("display");
+        let stub = write_stub(
+            dir.path(),
+            &format!(
+                "import os, pathlib, sys\npathlib.Path({marker:?}).write_text(os.environ.get('DISPLAY', 'MISSING'))\npathlib.Path(sys.argv[2]).write_bytes(bytes({png:?}))\n",
+                marker = marker,
+                png = PNG,
+            ),
+        );
+        let without = format!(
+            "[[allow]]\nname=\"see\"\ndescription=\"Shot\"\nprogram=\"{py}\"\nactions=[\"screenshot\"]\ntimeout=\"10s\"\n\n[allow.argv]\nscreenshot=[\"{stub}\", \"env\", \"{{output}}\"]\n",
+            py = python(),
+            stub = stub.display(),
+        );
+        let path = computer_file(dir.path(), &without);
+        let out = execute(&path, "see_screenshot", &json!({}), |_, _| {})
+            .await
+            .unwrap();
+        assert!(out.image.is_some(), "{out:?}");
+        assert_eq!(std::fs::read_to_string(&marker).unwrap(), "MISSING");
+
+        let with = format!(
+            "[[allow]]\nname=\"see\"\ndescription=\"Shot\"\nprogram=\"{py}\"\nactions=[\"screenshot\"]\nenv=[\"DISPLAY\"]\ntimeout=\"10s\"\n\n[allow.argv]\nscreenshot=[\"{stub}\", \"env\", \"{{output}}\"]\n",
+            py = python(),
+            stub = stub.display(),
+        );
+        let path = computer_file(dir.path(), &with);
+        execute(&path, "see_screenshot", &json!({}), |_, _| {})
+            .await
+            .unwrap();
+        let recorded = std::fs::read_to_string(&marker).unwrap();
+        match std::env::var("DISPLAY") {
+            Ok(display) => assert_eq!(recorded, display),
+            Err(_) => assert_eq!(recorded, "MISSING"),
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_background_child_of_one_action_is_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let child_pid = dir.path().join("child");
+        let stub = write_stub(
+            dir.path(),
+            &format!(
+                r#"
+import os, pathlib, sys, time
+png = bytes({png:?})
+pid = os.fork()
+if pid == 0:
+    time.sleep(30)
+    os._exit(0)
+pathlib.Path({child:?}).write_text(str(pid))
+pathlib.Path(sys.argv[1]).write_bytes(png)
+"#,
+                png = PNG,
+                child = child_pid,
+            ),
+        );
+        let toml = format!(
+            "[[allow]]\nname=\"see\"\ndescription=\"Shot\"\nprogram=\"{py}\"\nactions=[\"screenshot\"]\ntimeout=\"10s\"\n\n[allow.argv]\nscreenshot=[\"{stub}\", \"{{output}}\"]\n",
+            py = python(),
+            stub = stub.display(),
+        );
+        let path = computer_file(dir.path(), &toml);
+        let out = execute(&path, "see_screenshot", &json!({}), |_, _| {})
+            .await
+            .unwrap();
+        assert!(out.image.is_some(), "{out:?}");
+        let pid: i32 = std::fs::read_to_string(&child_pid)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        assert!(!alive(pid), "background child survived the action");
     }
 }

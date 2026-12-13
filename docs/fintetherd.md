@@ -99,14 +99,32 @@ in = ["~/code/app"]
 timeout = "30m"
 ```
 
-- Listed entries run when called, including while you are away. A name that is not in the file is refused on the device.
+Computer use is a third kind of entry. You name the installed program and the actions it may perform (`screenshot`, `click`, `type`, `key`). The agent calls `{name}_{action}` and cannot choose the program or pass a shell command. `install` does not write this entry; add it here, then run `approve-access`. One call runs one action and then stops the program. A screenshot comes back as an image (PNG or JPEG, at most 8 MiB). List `DISPLAY` in `env` when the program needs the graphical session. These entries are not run through FinShield.
+
+```toml
+[[allow]]
+name = "desk"
+description = "This screen"
+program = "/usr/local/bin/usecomputer"
+actions = ["screenshot", "click", "type", "key"]
+env = ["DISPLAY"]
+timeout = "30s"
+
+[allow.argv]
+screenshot = ["screenshot", "{output}", "--json"]
+click = ["click", "-x", "{x}", "-y", "{y}"]
+type = ["type", "{text}"]
+key = ["press", "{key}"]
+```
+
+- Listed entries run when called, including while you are away. A name that is not in the file is refused on the device. The entry name of a computer-use block is not itself a tool; the agent calls `desk_screenshot` and the other `{name}_{action}` tools.
 - A workspace call passes `args.command` (run with `/bin/sh -c`) and, optionally, `args.cwd`, which must be one of the entry's `in` folders.
 - Without FinShield, `in` is a starting directory, not a confinement wall. Started with FinShield, `connect` confines each command to its entry's folders and turns the network off unless the entry sets `network = true`: [FinShield and fintetherd](finshield.md).
 - Each run stops at its `timeout` (default `30m`, at most `24h`). stdout and stderr stream to the agent; the exit code comes at the end. When a run ends, the device also stops any background processes it started. A run also stops when the agent stops waiting for it or the bind is revoked.
 - A command does not inherit the environment of `fintetherd`. It gets a short base set (`PATH`, `HOME`, `LANG` and a few more) plus the names the entry lists in `env`.
 - A value the agent fills in cannot start with `-` when the placeholder is a whole argument, so it cannot turn into an option of your command.
 - The file is read again on every call, and used only while it matches what you approved. After an edit, run `fintetherd approve-access --data-dir ~/.fintether`: it shows what each entry allows and asks for a yes. Until then calls are refused with `access_file_changed`. No gateway visit is needed.
-- Calls are recorded in `standard-audit/events.jsonl` in the data folder: which entry ran, when, and how it ended. Command lines and output are not recorded.
+- Calls are recorded in `standard-audit/events.jsonl` in the data folder: which entry ran, when, and how it ended. A computer-use record also has the action and the image length (`image_bytes`). Command lines, output and screenshots are not recorded.
 
 All fields and limits: [Standard contract § Allow-list file](standard-contract.md#allow-list-file).
 

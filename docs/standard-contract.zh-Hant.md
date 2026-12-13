@@ -56,7 +56,7 @@
 
 `fintetherd install` 提供三種選擇：工作區、命名命令，或兩者都要。檔案至少有一條、至多 32 條。
 
-每一條 `[[allow]]` 都是這台裝置上的一個工具。沒有內建工具目錄。不在檔案裡的名稱會在裝置上被拒絕，即使閘道器把呼叫轉了過來。
+命名命令或工作區條目是這台裝置上的一個工具。電腦使用條目按每個允許的動作各成為一個工具。沒有內建工具目錄。不在檔案裡的名稱會在裝置上被拒絕，即使閘道器把呼叫轉了過來。
 
 ### 欄位
 
@@ -73,6 +73,12 @@
 | `network` | 否 | 只在裝置用 FinShield 限制命令時起作用。`true` 表示命令可以使用網路。預設 `false`。 |
 | `read` | 否 | 只在裝置限制命令時起作用。命令可以額外讀取的資料夾，最多 16 個。絕對路徑或 `~/` 路徑。 |
 | `write` | 否 | 只在裝置限制命令時起作用。命令可以額外讀寫的資料夾，最多 16 個。絕對路徑或 `~/` 路徑。 |
+| `program` | 電腦使用 | 已安裝程式的絕對路徑，或載入時展開的 `~/…`。不能是 shell。不能和 `run`、`shell` 同時出現。 |
+| `actions` | 電腦使用 | `screenshot`、`click`、`type`、`key` 中的一個或多個，不能重複。 |
+| `interface` | 否 | `cli`（預設）或 `mcp`。只和 `program` 一起用。 |
+| `argv` | 否 | 僅 CLI。動作 → 參數範本（1–16 個字串）。見[電腦使用](#電腦使用)。 |
+| `mcp_args` | 否 | 僅 MCP。程式名稱之後的固定參數，最多 16 個。不是 shell 命令。 |
+| `mcp_tool` | 否 | 僅 MCP。動作 → 該服務自己的工具名稱。預設就是動作名稱。 |
 
 命名命令：
 
@@ -116,6 +122,68 @@ timeout = "30m"
 
 已列出的條目在被呼叫時就會執行，主人不在裝置旁也一樣。未列出的呼叫不會執行。這條路徑沒有逐次呼叫的主人核准。
 
+### 電腦使用
+
+電腦使用條目指定一個已安裝的程式，以及這個程式可以執行的動作。它既不是命名命令，也不是工作區。AI 代理不能選擇程式，也不能傳入 shell 命令。`fintetherd install` 不寫這種條目；編輯 `access.toml` 之後執行 `approve-access`。主人路徑的 `tools.toml` 不是退路，也沒有電腦使用這種條目。閘道器仍然只轉送 `list_devices` 和 `call_device_tool`。
+
+程式的檔案名稱不能是 shell（`sh`、`bash`、`zsh`、`dash`、`ksh`、`fish`、`csh`、`tcsh`、`pwsh`、`powershell`、`cmd`、`cmd.exe`）。`argv` 和 `mcp_args` 拒絕這些名稱，以及 `-c`、`--command`、`-lc`、`-ic`。
+
+`DISPLAY` 和 `WAYLAND_DISPLAY` 不在基本環境裡。程式需要圖形工作階段時，把它們寫進 `env`。
+
+一次呼叫只執行一個動作，然後裝置停止該行程群組，包括程式自己啟動的行程。命令列程式應當自己結束。`interface` 為 `mcp` 時，裝置用 `mcp_args` 為這一次呼叫啟動程式，在 stdin 上寫入換行分隔的 JSON-RPC（一次 `initialize`、一次 `notifications/initialized`、一次 `tools/call`），讀到對應結果後停止行程。服務不會留在執行中。
+
+`list_devices` 公布 `{條目}_{動作}`（例如 `desk_screenshot`）。條目自己的 `name` 不是工具，呼叫它回傳 `not_allowed`。每個公布的工具帶有 `computer: true`、`shell: false`、`confined: false`、`finshield: "unverified"`、`action`，以及固定的 `input_schema`。模式裡沒有的參數（包括 `program` 或 `command`）回傳 `invalid_args`，並且不會啟動程式。作為整個參數的佔位符不能以 `-` 開頭。
+
+| 動作 | 參數 |
+|---|---|
+| `screenshot` | 無（`{}`） |
+| `click` | `x` 和 `y`，0 到 100000 的整數；可選 `button`：`left`、`right` 或 `middle` |
+| `type` | `text`，1–4000 個字元，不含 NUL |
+| `key` | `key`，1–64 個 `[A-Za-z0-9_+-]` 字元 |
+
+`interface = "cli"` 時，`[allow.argv]` 是已安裝程式實際接受的參數。佔位符是 `{output}`、`{x}`、`{y}`、`{button}`、`{text}`、`{key}`，並且只能用該動作允許的那些。點擊必須包含 `{x}` 和 `{y}`；輸入必須包含 `{text}`；按鍵必須包含 `{key}`。範本含有 `{button}` 而 AI 代理沒有給時，裝置使用 `left`。範本沒有 `{button}` 時，傳入 `button` 會得到 `invalid_args`。`{output}` 是裝置為這一次呼叫在暫存目錄裡建立的檔案，呼叫結束時刪除。省略 `argv` 時的預設值是 `screenshot --output {output}`、`click --x {x} --y {y}`、`type --text {text}`、`key --key {key}`。這些預設值並不適合每一個程式；請寫成該程式接受的參數。
+
+`interface = "mcp"` 時，`[allow.mcp_tool]` 給出每個動作在該服務上的工具名稱。裝置傳送的參數是：`screenshot` 為 `{}`，`click` 為 `x`、`y` 和 `button`（預設 `left`），`type` 為 `text`，`key` 為 `key`。
+
+截圖是影像，不是命令文字。裝置接受 PNG 或 JPEG：來自 `{output}` 檔案、stdout 上的原始影像位元組、整段 stdout 都是 PNG 或 JPEG 的 base64，或 MCP 結果裡的第一個影像區塊。這些位元組不會再作為文字回傳。其他 stdout（例如檔案截圖旁邊的 JSON）仍是文字。影像上限為 8 MiB。超過後呼叫停止，`error_code` 為 `image_limit`，影像被捨棄。文字串流仍是 1 MiB（`output_limit`）。
+
+影像位元組走 `output` 訊框，`stream` 為 `image/png` 或 `image/jpeg`。裝置的結果訊框不攜帶影像。閘道器檢查魔數和 8 MiB 上限，然後在文字結果旁邊加上 MCP 內容區塊 `{ "type": "image", "data": "<base64>", "mimeType": "image/png" }` 或 `image/jpeg`。文字結果裡沒有這段 base64。閘道器稽核不保存影像。
+
+裝置稽核在 `standard_call_started` 中寫入 `action`。`standard_call_finished` 寫入 `action` 和 `image_bytes`（只是長度，包括 0）。不保存截圖。
+
+電腦使用不經由 FinShield 執行。受限行程能否截圖並傳送輸入尚未驗證。用 FinShield 啟動 `connect` 時，電腦使用呼叫回傳 `confinement_failed`，並且不會啟動程式。不用 FinShield 時，它以裝置使用者的帳戶執行，和其他不受限制的條目一樣。這裡不增加逐次呼叫的主人確認。
+
+```toml
+[[allow]]
+name = "desk"
+description = "This screen"
+program = "/usr/local/bin/usecomputer"
+actions = ["screenshot", "click", "type", "key"]
+env = ["DISPLAY"]
+timeout = "30s"
+
+[allow.argv]
+screenshot = ["screenshot", "{output}", "--json"]
+click = ["click", "-x", "{x}", "-y", "{y}"]
+type = ["type", "{text}"]
+key = ["press", "{key}"]
+```
+
+```toml
+[[allow]]
+name = "hands"
+description = "This screen, one MCP call at a time"
+program = "/usr/local/bin/open-computer-use"
+actions = ["screenshot"]
+interface = "mcp"
+mcp_args = ["mcp"]
+
+[allow.mcp_tool]
+screenshot = "capture_display"
+```
+
+`mcp_tool` 必須是該服務實際公布的工具名稱。`capture_display` 是某一個服務在 macOS 上的工具，不是 FinTether 規定的名稱。在 Linux 上，同一程式的全桌面截圖是 CLI 命令 `screenshot`，應寫成 `interface = "cli"`。
+
 ### 主人對檔案的核准
 
 - `fintetherd install` 會把它寫出的檔案的 SHA-256 摘要記錄在 `<資料目錄>/access.approved`（權限 `0600`）。
@@ -148,6 +216,7 @@ timeout = "30m"
 - FinShield 缺失或無法使用時，`connect` 結束。
 - 上線之前，`connect` 會經由 FinShield 執行一條測試命令。只有當這條命令進不了資料目錄、能寫入自己的資料夾、並且結束碼被正確回報時，裝置才會啟動。
 - 無法被限制的呼叫回傳 `confinement_failed`，絕不會改為不受限制地執行。
+- 電腦使用條目不受限制。帶上這個參數時，這類呼叫回傳 `confinement_failed`，並且不會啟動。見[電腦使用](#電腦使用)。
 
 `list_devices` 裡的每個工具都會說明它是否受到限制（見 [MCP](#mcp)）。安裝和侷限：[FinShield and fintetherd](finshield.md)（英文）。
 
@@ -159,7 +228,8 @@ timeout = "30m"
 - 一台裝置一次只執行一個呼叫。發給這台裝置的其他呼叫依序等待。
 - 行程仍在執行時，stdout 和 stderr 就會發給 AI 代理（工具呼叫回應串流上的 MCP `notifications/message`）。最終結果會再次帶上已擷取的輸出，並在行程結束時帶上 `exit_code`。逾時沒有結束碼。
 - 輸出是 UTF-8 文字。跨兩次讀取被拆開的字元會保持完整；不是有效 UTF-8 的位元組變成 `U+FFFD`。
-- 每路輸出最多 1 MiB。超過後執行停止，`error_code` 為 `output_limit`。截斷點落在字元邊界上。
+- 每路文字輸出最多 1 MiB。超過後執行停止，`error_code` 為 `output_limit`。截斷點落在字元邊界上。
+- 電腦使用的影像另有 8 MiB 上限。超過後呼叫停止，`error_code` 為 `image_limit`。見[電腦使用](#電腦使用)。
 - 在裝置和閘道器之間，輸出只透過串流訊框傳送，每個訊框最多 4 KiB 文字；裝置的最後一個訊框只帶狀態，不帶輸出。閘道器用這些訊框拼出最終結果。序列化後超過 48,000 位元組的 `args` 會被拒絕，回傳 `invalid_args`。
 
 ## MCP
@@ -168,8 +238,8 @@ AI 代理帶著 bearer 權杖呼叫 `{閘道器來源}/mcp`。
 
 `tools/list` 公布兩個閘道器工具：
 
-- `list_devices` — 登記到這個 AI 代理的每一台裝置，包括離線的。每條包含 `device_id`、`display_name`、`status`（`online` 或 `offline`）、`last_seen_unix_ms`，以及裝置上次連線時的 `tools`。每個工具有 `name`、`description`、`input_schema`、`shell` 和 `confined`：裝置經由 FinShield 執行它時為 `true`。受限制的工具還帶有 `network`（`true` 或 `false`）。
-- `call_device_tool` — 一台裝置。參數：`device_id`、`tool`（允許清單裡的 `name`）、`args`（物件）。
+- `list_devices` — 登記到這個 AI 代理的每一台裝置，包括離線的。每條包含 `device_id`、`display_name`、`status`（`online` 或 `offline`）、`last_seen_unix_ms`，以及裝置上次連線時的 `tools`。每個工具有 `name`、`description`、`input_schema`、`shell` 和 `confined`：裝置經由 FinShield 執行它時為 `true`。受限制的工具還帶有 `network`（`true` 或 `false`）。電腦使用工具還帶有 `computer: true`、`action` 和 `finshield: "unverified"`，並且 `confined` 始終為 `false`。
+- `call_device_tool` — 一台裝置。參數：`device_id`、`tool`（允許清單裡的 `name`，電腦使用則是 `{條目}_{動作}`）、`args`（物件）。
 
 結果：
 
@@ -180,7 +250,8 @@ AI 代理帶著 bearer 權杖呼叫 `{閘道器來源}/mcp`。
 | 名稱不在 `access.toml` 裡 | `not_allowed` |
 | 執行到達時限 | `timed_out` |
 | 參數與條目不符 | `invalid_args` |
-| 某一路輸出超過 1 MiB | `output_limit` |
+| 某一路文字輸出超過 1 MiB | `output_limit` |
+| 電腦使用的影像超過 8 MiB | `image_limit` |
 | 裝置上的 `access.toml` 缺失或無法解析 | `access_file_invalid` |
 | `access.toml` 在主人核准之後被改動 | `access_file_changed` |
 | FinShield 無法限制該命令，或沒有回報它的結果 | `confinement_failed` |
@@ -197,7 +268,7 @@ AI 代理帶著 bearer 權杖呼叫 `{閘道器來源}/mcp`。
 
 | 位置 | 檔案 | 紀錄 |
 |---|---|---|
-| 裝置 | `<資料目錄>/standard-audit/events.jsonl` | `standard_start`（限制方式、FinShield 版本、允許清單的摘要）、`standard_call_started`（`call_id`、`tool`、`args_digest`、`confinement`）、`standard_call_finished`（`duration_ms`、`exit_code`、`timed_out`、`error_code`、輸出大小） |
+| 裝置 | `<資料目錄>/standard-audit/events.jsonl` | `standard_start`（限制方式、FinShield 版本、允許清單的摘要）、`standard_call_started`（`call_id`、`tool`、`args_digest`、`confinement`；電腦使用還有 `action`）、`standard_call_finished`（`duration_ms`、`exit_code`、`timed_out`、`error_code`、輸出大小；電腦使用還有 `action` 和 `image_bytes`，只是影像長度） |
 | 閘道器 | 閘道器資料目錄下的 `owner-audit.jsonl` | `standard_call`，`result` 先是 `dispatched`，然後是 `completed`、某個錯誤碼、`offline`、`cancelled` 或 `revoked` 之一；`standard_revoke` |
 
 如果閘道器寫不了 `dispatched` 紀錄，或裝置寫不了開始紀錄，呼叫會被拒絕，回傳 `audit_unavailable`。

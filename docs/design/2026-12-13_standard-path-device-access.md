@@ -1,6 +1,6 @@
 # Standard path: device access control and FinShield confinement
 
-**Status:** Draft for owner review. Sections 4 to 9 describe what is implemented and tested. Section 11 lists decisions that are still open; the first one (per-call approval) needs an owner decision.
+**Status:** Draft for owner review. Sections 4 to 9 describe what is implemented and tested. Section 11 lists decisions that are still open; the first one (per-call approval) needs an owner decision. Section 12 describes computer use, which is implemented on this path and is not run through FinShield.
 **Scope:** the path that v0.2.0 ships: `fintetherd install`, `access.toml`, `fintetherd connect`, and the gateway tools `list_devices` and `call_device_tool`. Field-level rules are in the [Standard contract](../standard-contract.md).
 **Relation to earlier specs:** the [21 Nov spec](2026-11-21_remote-approval-and-finshield-governance.md) describes the owner path (`fintetherd pair`, grants, per-call approval on the owner page). In that document "Standard" means the owner path. Since v0.2.0 "Standard" means the `access.toml` path described here. The owner path still exists in the code and is not changed by this document.
 
@@ -127,8 +127,9 @@ All of the following run in CI on Linux against the pinned FinShield release. Th
 | `fintether-integration/tests/standard_access_e2e.rs` | Real gateway and real `fintetherd`: `install` and `approve-access` on a pseudo-terminal, `connect`, calls through `/mcp`. Builtin and FinShield runs, a control that shows the escape probes succeed without FinShield, refusal to start with a missing or non-confining FinShield, cancel, revoke, both audit chains. |
 | `fintetherd` `finsafe::standard` | Policy shape, exit code and stderr handling, self-test, network, timeout and cancel under real FinShield, a data folder inside a workspace. |
 | `fintetherd` `guarded_boundary::real_finshield` | Guarded workspace task and preparation steps under real FinShield. |
-| `fintether-agent` `access` | Parser, approval record, cleared environment, placeholder rule, process-tree kill. |
-| `fintether-server` `standard_access` | Cancel frames, revoke during a call, gateway audit records. |
+| `fintether-agent` `access` | Parser, approval record, cleared environment, placeholder rule, process-tree kill. Computer-use entry, image result, refusals, one-shot MCP, and the FinShield refusal. |
+| `fintether-server` `standard_access` | Cancel frames, revoke during a call, gateway audit records. Image content is assembled from `image/png` and `image/jpeg` frames and is not stored. |
+| `fintetherd` `approve_access`, `standard_session` | Computer-use approval summary. Image frames are not written to the device audit; the record has `action` and `image_bytes`. |
 
 Linux and macOS both run the Standard confinement tests and the guarded real-FinShield tests when `FINTETHER_REQUIRE_REAL_FINSAFE=1`. The Standard-path self-test refuses to start a device if the confined command can read the allow-list, write the data folder, or write under the platform scratch roots.
 
@@ -139,9 +140,23 @@ Linux and macOS both run the Standard confinement tests and the guarded real-Fin
    - **Per-entry confirmation on the device.** An entry could carry `confirm = true`; the device would hold the call until the owner says yes at the device (terminal or desktop prompt). It needs a channel to reach an owner who is not at a terminal, a queue with expiry, and an answer for unattended devices.
    - **Reuse the owner path's approvals.** Route flagged entries through the owner web page that already exists. It brings back a gateway-side owner login, which the Standard path was designed to avoid.
 
-   This is a product decision about how much standing permission an entry should carry. It needs the owner's call before any design work.
+   This is a product decision about how much standing permission an entry should carry. It needs the owner's call before any design work. Computer use (section 12) does not add a confirmation step. A listed action still runs when called.
 2. **Device proof of identity.** The device authenticates its session with a bearer token. The owner path proves possession of the device key and verifies signed gateway messages. Bringing that to the Standard session would close token replay from a stolen `pairing.json`.
 3. **One call at a time per device.** Kept for now. Parallel calls need a per-call cancel map on the device and a decision on shared folders.
 4. **macOS scratch roots.** A granted folder that sits under `/tmp` or `/var/tmp` leaves the rest of that root writable. Closing the rest without also denying the grant needs a Seatbelt rule FinShield's policy fields cannot express.
 5. **Isolation between entries.** Two entries with the same folders share them. Under FinShield an entry can also read other folders in the same top-level tree unless FinShield's built-in list denies them.
 6. **FinShield side effects.** FinShield hides `.env`, `.env.local` and `.env.production` at the top of each writable folder from the command (the same names in subfolders stay readable). To do that it creates the files that are missing, and it sets each writable folder to mode `1777`. `fintetherd` restores the mode and removes the empty files it did not find before the run. A cleaner fix belongs in FinShield.
+
+## 12. Computer use
+
+A computer-use entry is its own kind in `access.toml`. The owner names one installed program (`program`, an absolute path) and the actions it may perform (`screenshot`, `click`, `type`, `key`). The agent calls `list_devices`, then `call_device_tool` with `{entry}_{action}`. It does not choose the program and it does not pass a shell command. A workspace shell command is not computer use. `tools.toml` is unchanged.
+
+`interface` is `cli` (default) or `mcp`. For a CLI, `[allow.argv]` is the owner-fixed argument template, with placeholders `{output}`, `{x}`, `{y}`, `{button}`, `{text}` and `{key}`. For MCP, the device starts the program with `mcp_args`, sends one newline-delimited `tools/call` (the name in `[allow.mcp_tool]`, or the action name), and then stops the process group. One call is one action. The program does not stay running.
+
+A screenshot is PNG or JPEG: the `{output}` file, raw image stdout, base64 image stdout, or the first MCP image block. It is a separate result from text, capped at 8 MiB (`image_limit`). Text streams stay at 1 MiB. The gateway adds an MCP image content block. Neither audit log stores the image. The device record has `action` and `image_bytes` (the length).
+
+`DISPLAY` and `WAYLAND_DISPLAY` are passed only when the entry lists them in `env`.
+
+FinShield is not used. A test of whether a confined process can capture the screen and send input has not been run, so that result is unverified. When `connect` is started with FinShield, a computer-use call returns `confinement_failed` and starts nothing. It is not run unconfined as a fallback. Without FinShield it runs as the device user's account. `list_devices` marks these tools `confined: false` and `finshield: "unverified"`.
+
+There is no per-call owner confirmation. Open decision 1 is unchanged.

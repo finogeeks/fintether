@@ -56,7 +56,7 @@
 
 `fintetherd install` 提供三种选择：工作区、命名命令，或两者都要。文件至少有一条、至多 32 条。
 
-每一条 `[[allow]]` 都是这台设备上的一个工具。没有内置工具目录。不在文件里的名字会在设备上被拒绝，即使网关把调用转了过来。
+命名命令或工作区条目是这台设备上的一个工具。计算机使用条目按每个允许的动作各成为一个工具。没有内置工具目录。不在文件里的名字会在设备上被拒绝，即使网关把调用转了过来。
 
 ### 字段
 
@@ -73,6 +73,12 @@
 | `network` | 否 | 只在设备用 FinShield 限制命令时起作用。`true` 表示命令可以使用网络。默认 `false`。 |
 | `read` | 否 | 只在设备限制命令时起作用。命令可以额外读取的文件夹，最多 16 个。绝对路径或 `~/` 路径。 |
 | `write` | 否 | 只在设备限制命令时起作用。命令可以额外读写的文件夹，最多 16 个。绝对路径或 `~/` 路径。 |
+| `program` | 计算机使用 | 已安装程序的绝对路径，或加载时展开的 `~/…`。不能是 shell。不能和 `run`、`shell` 同时出现。 |
+| `actions` | 计算机使用 | `screenshot`、`click`、`type`、`key` 中的一个或多个，不能重复。 |
+| `interface` | 否 | `cli`（默认）或 `mcp`。只和 `program` 一起用。 |
+| `argv` | 否 | 仅 CLI。动作 → 参数模板（1–16 个字符串）。见[计算机使用](#计算机使用)。 |
+| `mcp_args` | 否 | 仅 MCP。程序名之后的固定参数，最多 16 个。不是 shell 命令。 |
+| `mcp_tool` | 否 | 仅 MCP。动作 → 该服务自己的工具名。默认就是动作名。 |
 
 命名命令：
 
@@ -116,6 +122,68 @@ timeout = "30m"
 
 已列出的条目在被调用时就会运行，主人不在设备旁也一样。未列出的调用不会运行。这条路径没有逐次调用的主人批准。
 
+### 计算机使用
+
+计算机使用条目指定一个已安装的程序，以及这个程序可以执行的动作。它既不是命名命令，也不是工作区。智能体不能选择程序，也不能传入 shell 命令。`fintetherd install` 不写这种条目；编辑 `access.toml` 之后运行 `approve-access`。主人路径的 `tools.toml` 不是退路，也没有计算机使用这种条目。网关仍然只转发 `list_devices` 和 `call_device_tool`。
+
+程序的文件名不能是 shell（`sh`、`bash`、`zsh`、`dash`、`ksh`、`fish`、`csh`、`tcsh`、`pwsh`、`powershell`、`cmd`、`cmd.exe`）。`argv` 和 `mcp_args` 拒绝这些名字，以及 `-c`、`--command`、`-lc`、`-ic`。
+
+`DISPLAY` 和 `WAYLAND_DISPLAY` 不在基本环境里。程序需要图形会话时，把它们写进 `env`。
+
+一次调用只执行一个动作，然后设备停止该进程组，包括程序自己启动的进程。命令行程序应当自己退出。`interface` 为 `mcp` 时，设备用 `mcp_args` 为这一次调用启动程序，在 stdin 上写入换行分隔的 JSON-RPC（一次 `initialize`、一次 `notifications/initialized`、一次 `tools/call`），读到对应结果后停止进程。服务不会留在运行中。
+
+`list_devices` 公布 `{条目}_{动作}`（例如 `desk_screenshot`）。条目自己的 `name` 不是工具，调用它返回 `not_allowed`。每个公布的工具带有 `computer: true`、`shell: false`、`confined: false`、`finshield: "unverified"`、`action`，以及固定的 `input_schema`。模式里没有的参数（包括 `program` 或 `command`）返回 `invalid_args`，并且不会启动程序。作为整个参数的占位符不能以 `-` 开头。
+
+| 动作 | 参数 |
+|---|---|
+| `screenshot` | 无（`{}`） |
+| `click` | `x` 和 `y`，0 到 100000 的整数；可选 `button`：`left`、`right` 或 `middle` |
+| `type` | `text`，1–4000 个字符，不含 NUL |
+| `key` | `key`，1–64 个 `[A-Za-z0-9_+-]` 字符 |
+
+`interface = "cli"` 时，`[allow.argv]` 是已安装程序实际接受的参数。占位符是 `{output}`、`{x}`、`{y}`、`{button}`、`{text}`、`{key}`，并且只能用该动作允许的那些。点击必须包含 `{x}` 和 `{y}`；输入必须包含 `{text}`；按键必须包含 `{key}`。模板含有 `{button}` 而智能体没有给时，设备使用 `left`。模板没有 `{button}` 时，传入 `button` 会得到 `invalid_args`。`{output}` 是设备为这一次调用在临时目录里创建的文件，调用结束时删除。省略 `argv` 时的默认值是 `screenshot --output {output}`、`click --x {x} --y {y}`、`type --text {text}`、`key --key {key}`。这些默认值并不适合每一个程序；请写成该程序接受的参数。
+
+`interface = "mcp"` 时，`[allow.mcp_tool]` 给出每个动作在该服务上的工具名。设备发送的参数是：`screenshot` 为 `{}`，`click` 为 `x`、`y` 和 `button`（默认 `left`），`type` 为 `text`，`key` 为 `key`。
+
+截屏是图像，不是命令文本。设备接受 PNG 或 JPEG：来自 `{output}` 文件、stdout 上的原始图像字节、整段 stdout 都是 PNG 或 JPEG 的 base64，或 MCP 结果里的第一个图像块。这些字节不会再作为文本返回。其他 stdout（例如文件截屏旁边的 JSON）仍是文本。图像上限为 8 MiB。超过后调用停止，`error_code` 为 `image_limit`，图像被丢弃。文本流仍是 1 MiB（`output_limit`）。
+
+图像字节走 `output` 帧，`stream` 为 `image/png` 或 `image/jpeg`。设备的结果帧不携带图像。网关检查魔数和 8 MiB 上限，然后在文本结果旁边加上 MCP 内容块 `{ "type": "image", "data": "<base64>", "mimeType": "image/png" }` 或 `image/jpeg`。文本结果里没有这段 base64。网关审计不保存图像。
+
+设备审计在 `standard_call_started` 中写入 `action`。`standard_call_finished` 写入 `action` 和 `image_bytes`（只是长度，包括 0）。不保存截屏。
+
+计算机使用不经由 FinShield 运行。受限进程能否截屏并发送输入尚未验证。用 FinShield 启动 `connect` 时，计算机使用调用返回 `confinement_failed`，并且不会启动程序。不用 FinShield 时，它以设备用户的账户运行，和其他不受限制的条目一样。这里不增加逐次调用的主人确认。
+
+```toml
+[[allow]]
+name = "desk"
+description = "This screen"
+program = "/usr/local/bin/usecomputer"
+actions = ["screenshot", "click", "type", "key"]
+env = ["DISPLAY"]
+timeout = "30s"
+
+[allow.argv]
+screenshot = ["screenshot", "{output}", "--json"]
+click = ["click", "-x", "{x}", "-y", "{y}"]
+type = ["type", "{text}"]
+key = ["press", "{key}"]
+```
+
+```toml
+[[allow]]
+name = "hands"
+description = "This screen, one MCP call at a time"
+program = "/usr/local/bin/open-computer-use"
+actions = ["screenshot"]
+interface = "mcp"
+mcp_args = ["mcp"]
+
+[allow.mcp_tool]
+screenshot = "capture_display"
+```
+
+`mcp_tool` 必须是该服务实际公布的工具名。`capture_display` 是某一个服务在 macOS 上的工具，不是 FinTether 规定的名字。在 Linux 上，同一程序的全桌面截屏是 CLI 命令 `screenshot`，应写成 `interface = "cli"`。
+
 ### 主人对文件的批准
 
 - `fintetherd install` 会把它写出的文件的 SHA-256 摘要记录在 `<数据目录>/access.approved`（权限 `0600`）。
@@ -148,6 +216,7 @@ timeout = "30m"
 - FinShield 缺失或不可用时，`connect` 退出。
 - 上线之前，`connect` 会经由 FinShield 运行一条测试命令。只有当这条命令进不了数据目录、能写入自己的文件夹、并且退出码被正确报告时，设备才会启动。
 - 无法被限制的调用返回 `confinement_failed`，绝不会改为不受限制地运行。
+- 计算机使用条目不受限制。带上这个参数时，这类调用返回 `confinement_failed`，并且不会启动。见[计算机使用](#计算机使用)。
 
 `list_devices` 里的每个工具都会说明它是否受到限制（见 [MCP](#mcp)）。安装和局限：[FinShield 与 fintetherd](finshield.zh-Hans.md)。
 
@@ -159,7 +228,8 @@ timeout = "30m"
 - 一台设备一次只运行一个调用。发给这台设备的其他调用依次等待。
 - 进程仍在运行时，stdout 和 stderr 就会发给智能体（工具调用响应流上的 MCP `notifications/message`）。最终结果会再次带上已捕获的输出，并在进程退出时带上 `exit_code`。超时没有退出码。
 - 输出是 UTF-8 文本。跨两次读取被拆开的字符会保持完整；不是有效 UTF-8 的字节变成 `U+FFFD`。
-- 每路输出最多 1 MiB。超过后运行停止，`error_code` 为 `output_limit`。截断点落在字符边界上。
+- 每路文本输出最多 1 MiB。超过后运行停止，`error_code` 为 `output_limit`。截断点落在字符边界上。
+- 计算机使用的图像另有 8 MiB 上限。超过后调用停止，`error_code` 为 `image_limit`。见[计算机使用](#计算机使用)。
 - 在设备和网关之间，输出只通过流式帧传送，每帧最多 4 KiB 文本；设备的最后一帧只带状态，不带输出。网关用这些帧拼出最终结果。序列化后超过 48,000 字节的 `args` 会被拒绝，返回 `invalid_args`。
 
 ## MCP
@@ -168,8 +238,8 @@ timeout = "30m"
 
 `tools/list` 公布两个网关工具：
 
-- `list_devices` — 登记到这个智能体的每一台设备，包括离线的。每条包含 `device_id`、`display_name`、`status`（`online` 或 `offline`）、`last_seen_unix_ms`，以及设备上次连接时的 `tools`。每个工具有 `name`、`description`、`input_schema`、`shell` 和 `confined`：设备经由 FinShield 运行它时为 `true`。受限制的工具还带有 `network`（`true` 或 `false`）。
-- `call_device_tool` — 一台设备。参数：`device_id`、`tool`（允许清单里的 `name`）、`args`（对象）。
+- `list_devices` — 登记到这个智能体的每一台设备，包括离线的。每条包含 `device_id`、`display_name`、`status`（`online` 或 `offline`）、`last_seen_unix_ms`，以及设备上次连接时的 `tools`。每个工具有 `name`、`description`、`input_schema`、`shell` 和 `confined`：设备经由 FinShield 运行它时为 `true`。受限制的工具还带有 `network`（`true` 或 `false`）。计算机使用工具还带有 `computer: true`、`action` 和 `finshield: "unverified"`，并且 `confined` 始终为 `false`。
+- `call_device_tool` — 一台设备。参数：`device_id`、`tool`（允许清单里的 `name`，计算机使用则是 `{条目}_{动作}`）、`args`（对象）。
 
 结果：
 
@@ -180,7 +250,8 @@ timeout = "30m"
 | 名字不在 `access.toml` 里 | `not_allowed` |
 | 运行到达时限 | `timed_out` |
 | 参数与条目不符 | `invalid_args` |
-| 某一路输出超过 1 MiB | `output_limit` |
+| 某一路文本输出超过 1 MiB | `output_limit` |
+| 计算机使用的图像超过 8 MiB | `image_limit` |
 | 设备上的 `access.toml` 缺失或无法解析 | `access_file_invalid` |
 | `access.toml` 在主人批准之后被改动 | `access_file_changed` |
 | FinShield 无法限制该命令，或没有报告它的结果 | `confinement_failed` |
@@ -197,7 +268,7 @@ timeout = "30m"
 
 | 位置 | 文件 | 记录 |
 |---|---|---|
-| 设备 | `<数据目录>/standard-audit/events.jsonl` | `standard_start`（限制方式、FinShield 版本、允许清单的摘要）、`standard_call_started`（`call_id`、`tool`、`args_digest`、`confinement`）、`standard_call_finished`（`duration_ms`、`exit_code`、`timed_out`、`error_code`、输出大小） |
+| 设备 | `<数据目录>/standard-audit/events.jsonl` | `standard_start`（限制方式、FinShield 版本、允许清单的摘要）、`standard_call_started`（`call_id`、`tool`、`args_digest`、`confinement`；计算机使用还有 `action`）、`standard_call_finished`（`duration_ms`、`exit_code`、`timed_out`、`error_code`、输出大小；计算机使用还有 `action` 和 `image_bytes`，只是图像长度） |
 | 网关 | 网关数据目录下的 `owner-audit.jsonl` | `standard_call`，`result` 先是 `dispatched`，然后是 `completed`、某个错误码、`offline`、`cancelled` 或 `revoked` 之一；`standard_revoke` |
 
 如果网关写不了 `dispatched` 记录，或设备写不了开始记录，调用会被拒绝，返回 `audit_unavailable`。

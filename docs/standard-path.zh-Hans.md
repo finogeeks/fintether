@@ -90,13 +90,13 @@ fintetherd approve-access --data-dir ~/.fintether
 
 ## 4. 使用
 
-`list_devices` 返回登记到这个智能体的每一台设备，包括离线的（`status` 为 `online` 或 `offline`）。`call_device_tool` 指定一个 `device_id` 和一个允许清单里的 `name`。
+`list_devices` 返回登记到这个智能体的每一台设备，包括离线的（`status` 为 `online` 或 `offline`）。`call_device_tool` 指定一个 `device_id` 和一个允许清单里的 `name`；计算机使用条目则是 `{条目}_{动作}`。
 
-工作区调用传入 `args.command`，可选地传入 `args.cwd`，且必须是该条目 `in` 中的一个路径。命名命令传入 `args` 里声明的占位符。
+工作区调用传入 `args.command`，可选地传入 `args.cwd`，且必须是该条目 `in` 中的一个路径。命名命令传入 `args` 里声明的占位符。计算机使用调用传入一个允许的动作（`screenshot`、`click`、`type` 或 `key`）以及该动作的字段。智能体不能选择程序，也不能传入 shell 命令。这种条目要编辑 `access.toml` 来添加，`install` 不会写它。一次调用只执行一个动作，然后停止程序。截屏以图像返回。只有条目在 `env` 里列出 `DISPLAY` 时才会传入它。计算机使用不经由 FinShield 运行：带上 FinShield 参数时，这类调用返回 `confinement_failed`，并且不会启动。细节见[Standard 契约 § 计算机使用](standard-contract.zh-Hans.md#计算机使用)。
 
 进程运行期间，stdout 和 stderr 会流式返回。最终结果包含 `exit_code`；若到达条目的 `timeout`（默认 `30m`），则为 `error_code: "timed_out"`。命令退出或超时时，设备也会停止它启动的后台进程。不在文件里的名字返回 `not_allowed`。从未绑定到这个智能体的设备返回 `unbound`。参数与条目不符返回 `invalid_args`，`access.toml` 无法读取返回 `access_file_invalid`，`access.toml` 在主人批准之后被改动返回 `access_file_changed`。
 
-`list_devices` 里的每个工具都有 `confined`。`true` 表示设备经由 FinShield 运行它；这时 `network` 说明它是否可以使用网络。设备无法限制的调用返回 `confinement_failed`。
+`list_devices` 里的每个工具都有 `confined`。`true` 表示设备经由 FinShield 运行它；这时 `network` 说明它是否可以使用网络。计算机使用工具带有 `computer: true`、`confined: false` 和 `finshield: "unverified"`。设备无法限制的调用返回 `confinement_failed`。超过 8 MiB 的图像返回 `image_limit`。
 
 如果你不再等待某次调用（关闭请求或事件流），设备会停止该命令以及它启动的一切。
 

@@ -90,13 +90,13 @@ It shows what each entry allows and waits for yes. Until then every call is refu
 
 ## 4. Work
 
-`list_devices` returns every device registered to this agent, including offline ones (`status` is `online` or `offline`). `call_device_tool` names one `device_id` and one allow-list `name`.
+`list_devices` returns every device registered to this agent, including offline ones (`status` is `online` or `offline`). `call_device_tool` names one `device_id` and one allow-list `name`, or `{entry}_{action}` for a computer-use entry.
 
-A workspace call passes `args.command` and, optionally, `args.cwd` set to one of that entry's `in` paths. A named command passes the placeholders declared in `args`.
+A workspace call passes `args.command` and, optionally, `args.cwd` set to one of that entry's `in` paths. A named command passes the placeholders declared in `args`. A computer-use call passes one allowed action (`screenshot`, `click`, `type`, or `key`) and that action's fields. The agent does not choose the program and does not pass a shell command. Add that entry by editing `access.toml`; `install` does not write it. One call runs one action and then stops the program. A screenshot comes back as an image. `DISPLAY` is passed only when the entry lists it in `env`. Computer use is not run through FinShield: with the FinShield flag those calls return `confinement_failed` and start nothing. Details: [Standard contract § Computer use](standard-contract.md#computer-use).
 
 stdout and stderr stream while the process runs. The final result includes `exit_code`, or `error_code: "timed_out"` when the entry's `timeout` (default `30m`) is reached. When the command exits or times out, the device also stops any background processes it started. A name that is not in the file comes back as `not_allowed`. A device that was never bound to this agent comes back as `unbound`. Arguments that do not fit the entry come back as `invalid_args`, an unreadable `access.toml` as `access_file_invalid`, and one that changed since the owner approved it as `access_file_changed`.
 
-Each tool in `list_devices` has `confined`. `true` means the device runs it through FinShield; `network` then says whether it has network access. A call the device cannot confine comes back as `confinement_failed`.
+Each tool in `list_devices` has `confined`. `true` means the device runs it through FinShield; `network` then says whether it has network access. A computer-use tool has `computer: true`, `confined: false` and `finshield: "unverified"`. A call the device cannot confine comes back as `confinement_failed`. An image larger than 8 MiB comes back as `image_limit`.
 
 If you stop waiting for a call (close the request or the event stream), the device stops the command and everything it started.
 

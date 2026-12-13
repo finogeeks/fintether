@@ -90,13 +90,13 @@ fintetherd approve-access --data-dir ~/.fintether
 
 ## 4. 使用
 
-`list_devices` 回傳登記到這個 AI 代理的每一台裝置，包括離線的（`status` 為 `online` 或 `offline`）。`call_device_tool` 指定一個 `device_id` 和一個允許清單裡的 `name`。
+`list_devices` 回傳登記到這個 AI 代理的每一台裝置，包括離線的（`status` 為 `online` 或 `offline`）。`call_device_tool` 指定一個 `device_id` 和一個允許清單裡的 `name`；電腦使用條目則是 `{條目}_{動作}`。
 
-工作區呼叫傳入 `args.command`，可選地傳入 `args.cwd`，且必須是該條目 `in` 中的一個路徑。命名命令傳入 `args` 裡宣告的佔位符。
+工作區呼叫傳入 `args.command`，可選地傳入 `args.cwd`，且必須是該條目 `in` 中的一個路徑。命名命令傳入 `args` 裡宣告的佔位符。電腦使用呼叫傳入一個允許的動作（`screenshot`、`click`、`type` 或 `key`）以及該動作的欄位。AI 代理不能選擇程式，也不能傳入 shell 命令。這種條目要編輯 `access.toml` 來新增，`install` 不會寫它。一次呼叫只執行一個動作，然後停止程式。截圖以影像回傳。只有條目在 `env` 裡列出 `DISPLAY` 時才會傳入它。電腦使用不經由 FinShield 執行：帶上 FinShield 參數時，這類呼叫回傳 `confinement_failed`，並且不會啟動。細節見[Standard 契約 § 電腦使用](standard-contract.zh-Hant.md#電腦使用)。
 
 行程執行期間，stdout 和 stderr 會串流返回。最終結果包含 `exit_code`；若到達條目的 `timeout`（預設 `30m`），則為 `error_code: "timed_out"`。命令結束或逾時時，裝置也會停止它啟動的背景行程。不在檔案裡的名稱回傳 `not_allowed`。從未綁定到這個 AI 代理的裝置回傳 `unbound`。參數與條目不符回傳 `invalid_args`，`access.toml` 無法讀取回傳 `access_file_invalid`，`access.toml` 在主人核准之後被改動回傳 `access_file_changed`。
 
-`list_devices` 裡的每個工具都有 `confined`。`true` 表示裝置經由 FinShield 執行它；這時 `network` 說明它是否可以使用網路。裝置無法限制的呼叫回傳 `confinement_failed`。
+`list_devices` 裡的每個工具都有 `confined`。`true` 表示裝置經由 FinShield 執行它；這時 `network` 說明它是否可以使用網路。電腦使用工具帶有 `computer: true`、`confined: false` 和 `finshield: "unverified"`。裝置無法限制的呼叫回傳 `confinement_failed`。超過 8 MiB 的影像回傳 `image_limit`。
 
 如果你不再等待某次呼叫（關閉請求或事件串流），裝置會停止該命令以及它啟動的一切。
 

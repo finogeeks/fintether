@@ -14,7 +14,7 @@
 | 命令的网络访问 | 不限制 | 关闭，除非条目设置了 `network = true` |
 | 设备的令牌、密钥和允许清单 | 工作区命令可以读写 | 接触不到 |
 
-**状态：**`fintetherd connect --execution-backend finsafe` 会让 `access.toml` 中的每个条目都经由 FinShield 运行。已在 Linux x86_64 上用 FinShield 0.11.48（固定版本）和 0.11.90 测试。尚未在 macOS 上运行过；在 macOS 上，如果启动测试发现命令仍能进入数据目录，`connect` 会拒绝启动。不带这个参数时，命令不受限制，`connect` 会说明这一点。
+**状态：**`fintetherd connect --execution-backend finsafe` 会让命名命令和工作区条目经由 FinShield 运行。已在 Linux x86_64 上用 FinShield 0.11.48（固定版本）和 0.11.90 测试。尚未在 macOS 上运行过；在 macOS 上，如果启动测试发现命令仍能进入数据目录，`connect` 会拒绝启动。不带这个参数时，命令不受限制，`connect` 会说明这一点。计算机使用条目不经由 FinShield 运行。受限进程能否截屏并发送输入尚未测试。带这个参数时，这类调用返回 `confinement_failed`，并且不会启动程序。
 
 ## 1. 获取 FinShield
 

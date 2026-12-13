@@ -69,6 +69,9 @@ impl StandardConfinement {
         let mut raw: Vec<PathBuf> = match &entry.kind {
             AllowKind::Workspace { folders } => folders.clone(),
             AllowKind::Command { cwd, .. } => cwd.iter().cloned().collect(),
+            AllowKind::Computer(_) => {
+                return Err(fintether_agent::access::FINSHIELD_UNVERIFIED.into());
+            }
         };
         raw.extend(launch.cwd.iter().cloned());
         raw.extend(entry.write.iter().cloned());

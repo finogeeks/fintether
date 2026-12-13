@@ -2,6 +2,10 @@
 
 Short notes for operators and first-time installers. Engineering release automation is in [releasing.md](releasing.md).
 
+## Unreleased
+
+- **Computer use on the Standard path.** An `access.toml` entry can name one installed program and the actions it may perform (`screenshot`, `click`, `type`, `key`). The agent calls `{entry}_{action}` through `list_devices` and `call_device_tool`. It cannot choose the program or pass a shell command. One call runs one action and then stops the program, including a local MCP server started for that call. A screenshot comes back as an image (PNG or JPEG, 8 MiB cap, `image_limit`), not as command text. The device audit records the action and the image length, not the screenshot. `install` does not write this entry; edit `access.toml` and run `approve-access`. `tools.toml` is unchanged. Computer use is not run through FinShield: with `--execution-backend finsafe` those calls return `confinement_failed` and start nothing, because screen capture and input under confinement are unverified. There is still no per-call owner confirmation. → [Standard contract](standard-contract.md#computer-use)
+
 ## v0.3.0 (2026-12-13)
 
 Device access control on the Standard path (`access.toml`). Design: [Standard path: device access control and FinShield confinement](design/2026-12-13_standard-path-device-access.md).

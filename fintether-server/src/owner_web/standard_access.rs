@@ -640,6 +640,9 @@ impl OwnerApp {
         }
         let mut stdout = String::new();
         let mut stderr = String::new();
+        let mut image_b64 = String::new();
+        let mut image_mime = None;
+        let mut image_overflow = false;
         let result = loop {
             tokio::select! {
                 biased;
@@ -658,15 +661,29 @@ impl OwnerApp {
                     let Some((stream, text)) = chunk else {
                         break done_rx.await.unwrap_or_else(|_| json!({"error_code":"offline","device_id":device_id}));
                     };
-                    if stream == "stderr" { stderr.push_str(&text); } else { stdout.push_str(&text); }
-                    if let Some(events) = &events {
-                        let level = if stream == "stderr" { "error" } else { "info" };
-                        let note = json!({
-                            "jsonrpc":"2.0",
-                            "method":"notifications/message",
-                            "params":{"level":level,"logger":stream,"data":text}
-                        });
-                        let _ = events.send(sse(&note.to_string()));
+                    if stream == "stderr" {
+                        stderr.push_str(&text);
+                    } else if is_image_stream(&stream) {
+                        // A screenshot is an image, not a text log line.
+                        if image_b64.len() + text.len() > max_image_base64() {
+                            image_overflow = true;
+                        } else {
+                            image_b64.push_str(&text);
+                            image_mime = Some(stream.clone());
+                        }
+                    } else {
+                        stdout.push_str(&text);
+                    }
+                    if !is_image_stream(&stream) {
+                        if let Some(events) = &events {
+                            let level = if stream == "stderr" { "error" } else { "info" };
+                            let note = json!({
+                                "jsonrpc":"2.0",
+                                "method":"notifications/message",
+                                "params":{"level":level,"logger":stream,"data":text}
+                            });
+                            let _ = events.send(sse(&note.to_string()));
+                        }
                     }
                 }
                 done = &mut done_rx => {
@@ -685,10 +702,18 @@ impl OwnerApp {
                 obj.insert("stderr".into(), json!(stderr));
             }
         }
+        let image = image_attachment(&image_b64, image_mime.as_deref(), image_overflow);
+        if image.is_none() && image_overflow {
+            if let Some(obj) = body.as_object_mut() {
+                if !obj.contains_key("error_code") {
+                    obj.insert("error_code".into(), json!("image_limit"));
+                }
+            }
+        }
         let error = body.get("error_code").and_then(|v| v.as_str());
         audit.finish(error.unwrap_or("completed"));
         let is_error = error.is_some();
-        tool_text(body, is_error)
+        tool_result(body, image, is_error)
     }
 
     fn standard_register(&self, req: Request<String>) -> Result<Response<String>, StatusCode> {
@@ -1019,7 +1044,44 @@ fn tools_catalog() -> Value {
 }
 
 fn tool_text(body: Value, is_error: bool) -> Value {
-    json!({"content":[{"type":"text","text":body.to_string()}],"isError":is_error})
+    tool_result(body, None, is_error)
+}
+
+fn is_image_stream(stream: &str) -> bool {
+    stream == "image/png" || stream == "image/jpeg"
+}
+
+fn max_image_base64() -> usize {
+    fintether_agent::access::MAX_IMAGE_BYTES.div_ceil(3) * 4
+}
+
+/// Base64 image bytes from the device, checked before they are relayed as an
+/// MCP image. Invalid or oversized bytes are dropped rather than returned as text.
+fn image_attachment(data: &str, mime: Option<&str>, overflow: bool) -> Option<(String, String)> {
+    if overflow || data.is_empty() {
+        return None;
+    }
+    let mime = mime?;
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .ok()?;
+    if bytes.len() > fintether_agent::access::MAX_IMAGE_BYTES {
+        return None;
+    }
+    let detected = fintether_agent::access::image_mime(&bytes)?;
+    if detected != mime {
+        return None;
+    }
+    Some((mime.to_string(), data.to_string()))
+}
+
+fn tool_result(body: Value, image: Option<(String, String)>, is_error: bool) -> Value {
+    let mut content = vec![json!({"type":"text","text":body.to_string()})];
+    if let Some((mime, data)) = image {
+        content.push(json!({"type":"image","data":data,"mimeType":mime}));
+    }
+    json!({"content":content,"isError":is_error})
 }
 
 fn rpc_error(id: Value, code: i64, message: &str) -> Response<String> {
@@ -1217,4 +1279,47 @@ pub(super) fn attach_for_test(
 #[allow(dead_code)]
 pub(super) fn detach_for_test(app: &OwnerApp, device_id: &str, generation: u64) {
     app.standard_live.lock().detach(device_id, generation);
+}
+
+#[cfg(test)]
+mod image_relay {
+    use super::*;
+    use base64::Engine;
+
+    fn png() -> Vec<u8> {
+        vec![
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+            0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08,
+            0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00, 0x00, 0x03, 0x00, 0x01, 0x00, 0x05, 0xFE,
+            0x02, 0xFE, 0xDC, 0xCC, 0x59, 0xE7, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44,
+            0xAE, 0x42, 0x60, 0x82,
+        ]
+    }
+
+    #[test]
+    fn screenshot_is_an_image_content_block() {
+        let data = base64::engine::general_purpose::STANDARD.encode(png());
+        let body = json!({"exit_code":0,"tool":"desk_screenshot"});
+        let result = tool_result(
+            body,
+            image_attachment(&data, Some("image/png"), false),
+            false,
+        );
+        assert_eq!(result["content"][0]["type"], "text");
+        assert!(!result["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains(&data));
+        assert_eq!(result["content"][1]["type"], "image");
+        assert_eq!(result["content"][1]["mimeType"], "image/png");
+        assert_eq!(result["content"][1]["data"], data);
+        assert_eq!(result["isError"], false);
+    }
+
+    #[test]
+    fn a_text_stream_is_not_accepted_as_an_image() {
+        assert!(image_attachment("not-an-image", Some("image/png"), false).is_none());
+        assert!(image_attachment("aaaa", Some("image/png"), true).is_none());
+    }
 }

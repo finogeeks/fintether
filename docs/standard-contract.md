@@ -56,7 +56,7 @@ Path: `<data-dir>/access.toml`, mode `0600`, owned by the user running `fintethe
 
 `fintetherd install` offers three choices: workspace, named commands, or both. The file must contain at least one entry and at most 32.
 
-Each `[[allow]]` entry is one tool on that device. There is no built-in tool catalog. A name that is not in the file is refused on the device, including when the gateway forwarded the call.
+A named command or a workspace entry is one tool on that device. A computer-use entry is one tool per allowed action. There is no built-in tool catalog. A name that is not in the file is refused on the device, including when the gateway forwarded the call.
 
 ### Fields
 
@@ -73,6 +73,12 @@ Each `[[allow]]` entry is one tool on that device. There is no built-in tool cat
 | `network` | no | Only used when the device confines commands with FinShield. `true` lets the command use the network. Default `false`. |
 | `read` | no | Only used when the device confines commands. Up to 16 extra folders the command may read. Absolute or `~/` paths. |
 | `write` | no | Only used when the device confines commands. Up to 16 extra folders the command may read and write. Absolute or `~/` paths. |
+| `program` | computer use | Absolute path of the installed program, or `~/…` expanded when the file is loaded. Not a shell. Mutually exclusive with `run` and `shell`. |
+| `actions` | computer use | One or more of `screenshot`, `click`, `type`, `key`. No duplicates. |
+| `interface` | no | `cli` (default) or `mcp`. Only with `program`. |
+| `argv` | no | CLI only. Table of action → argument template (1–16 strings). See [Computer use](#computer-use). |
+| `mcp_args` | no | MCP only. Fixed arguments after the program, at most 16. Not a shell command. |
+| `mcp_tool` | no | MCP only. Map of action → that server's tool name. Default is the action name. |
 
 Named command:
 
@@ -116,6 +122,68 @@ Without FinShield, `in` is a starting directory. It is not a confinement wall. A
 
 Listed entries run when called, including while the owner is away from the device. Unlisted calls do not run. There is no per-call owner approval on this path.
 
+### Computer use
+
+A computer-use entry names one installed program and the actions that program may perform. It is separate from a named command and from a workspace. The agent cannot choose the program and cannot pass a shell command. `fintetherd install` does not offer this entry; add it by editing `access.toml`, then run `approve-access`. The owner path's `tools.toml` is not a fallback and has no computer-use kind. The gateway still only relays `list_devices` and `call_device_tool`.
+
+The program's file name must not be a shell (`sh`, `bash`, `zsh`, `dash`, `ksh`, `fish`, `csh`, `tcsh`, `pwsh`, `powershell`, `cmd`, `cmd.exe`). `argv` and `mcp_args` reject those names and the flags `-c`, `--command`, `-lc` and `-ic`.
+
+`DISPLAY` and `WAYLAND_DISPLAY` are not in the base environment. List them in `env` when the program needs the graphical session.
+
+One call runs one action, then the device stops that process group, including anything the program started. A command-line program is expected to exit. When `interface` is `mcp`, the device starts the program with `mcp_args` for that call, writes one JSON-RPC `initialize`, one `notifications/initialized`, and one `tools/call` as newline-delimited JSON on stdin, reads the matching result, and then stops the process. It does not leave the server running.
+
+`list_devices` advertises `{entry}_{action}` (for example `desk_screenshot`). The entry's own `name` is not a tool: calling it returns `not_allowed`. Each advertised tool has `computer: true`, `shell: false`, `confined: false`, `finshield: "unverified"`, `action`, and a fixed `input_schema`. An argument the schema does not list, including `program` or `command`, returns `invalid_args` and starts nothing. A placeholder that is a whole argument cannot start with `-`.
+
+| Action | Arguments |
+|---|---|
+| `screenshot` | none (`{}`) |
+| `click` | `x` and `y`, integers from 0 to 100000; optional `button`: `left`, `right`, or `middle` |
+| `type` | `text`, 1–4000 characters, no NUL |
+| `key` | `key`, 1–64 characters of `[A-Za-z0-9_+-]` |
+
+For `interface = "cli"`, `[allow.argv]` is the argument list the installed program expects. Placeholders are `{output}`, `{x}`, `{y}`, `{button}`, `{text}` and `{key}`, and only those that belong to that action. Click must include `{x}` and `{y}`; type must include `{text}`; key must include `{key}`. If the template contains `{button}` and the agent omits it, the device sends `left`. If the template has no `{button}`, sending `button` is `invalid_args`. `{output}` is a file the device creates for that call under its temp directory and deletes when the call ends. When `argv` is omitted, the defaults are `screenshot --output {output}`, `click --x {x} --y {y}`, `type --text {text}` and `key --key {key}`. Those defaults are not a match for every program; set `argv` to the flags that program accepts.
+
+For `interface = "mcp"`, `[allow.mcp_tool]` names the server's tool for each action. The device sends `screenshot` with `{}`, `click` with `x`, `y` and `button` (default `left`), `type` with `text`, and `key` with `key`.
+
+A screenshot is an image, not command text. The device accepts PNG or JPEG from the `{output}` file, from raw image bytes on stdout, from a stdout that is entirely the base64 of a PNG or JPEG, or from the first image block in an MCP result. Those bytes are not also returned as text. Other stdout, such as JSON next to a file screenshot, stays text. An image is capped at 8 MiB. Past that the call stops with `error_code: "image_limit"` and the image is discarded. Text streams stay at 1 MiB (`output_limit`).
+
+Image bytes travel in `output` frames whose `stream` is `image/png` or `image/jpeg`. The device's result frame does not carry them. The gateway checks the magic bytes and the 8 MiB cap, then adds an MCP content block `{ "type": "image", "data": "<base64>", "mimeType": "image/png" }` or `image/jpeg` beside the text result. The text result does not contain that base64. The gateway audit does not store the image.
+
+The device audit adds `action` to `standard_call_started`. `standard_call_finished` adds `action` and `image_bytes` (the length, including 0). It does not store the screenshot.
+
+Computer use is not run through FinShield. Whether a confined process can capture the screen and send input has not been shown. When `connect` is started with FinShield, a computer-use call returns `confinement_failed` and starts nothing. Without FinShield it runs as the device user's account, like any other unconfined entry. This does not add per-call owner confirmation.
+
+```toml
+[[allow]]
+name = "desk"
+description = "This screen"
+program = "/usr/local/bin/usecomputer"
+actions = ["screenshot", "click", "type", "key"]
+env = ["DISPLAY"]
+timeout = "30s"
+
+[allow.argv]
+screenshot = ["screenshot", "{output}", "--json"]
+click = ["click", "-x", "{x}", "-y", "{y}"]
+type = ["type", "{text}"]
+key = ["press", "{key}"]
+```
+
+```toml
+[[allow]]
+name = "hands"
+description = "This screen, one MCP call at a time"
+program = "/usr/local/bin/open-computer-use"
+actions = ["screenshot"]
+interface = "mcp"
+mcp_args = ["mcp"]
+
+[allow.mcp_tool]
+screenshot = "capture_display"
+```
+
+`mcp_tool` must be a tool that server actually publishes. `capture_display` is a macOS tool of one particular server, not a FinTether name. On Linux, that server's whole-desktop capture is the CLI command `screenshot`, which is an `interface = "cli"` entry.
+
 ### Owner approval of the file
 
 - `fintetherd install` records a SHA-256 digest of the file it wrote in `<data-dir>/access.approved` (mode `0600`).
@@ -148,6 +216,7 @@ The device fails closed:
 - `connect` exits when FinShield is missing or unusable.
 - Before going online, `connect` runs one test command through FinShield and exits unless the command was kept out of the data folder, could write in its own folder, and had its exit code reported.
 - A call that cannot be confined returns `confinement_failed`. It is never run unconfined instead.
+- A computer-use entry is not confined. When this flag is set, those calls return `confinement_failed` and start nothing. See [Computer use](#computer-use).
 
 Each tool in `list_devices` says whether it is confined (see [MCP](#mcp)). Setup and limits: [FinShield and fintetherd](finshield.md).
 
@@ -159,7 +228,8 @@ Each tool in `list_devices` says whether it is confined (see [MCP](#mcp)). Setup
 - A device runs one call at a time. Other calls for that device wait their turn.
 - stdout and stderr are sent to the agent while the process is still running (MCP `notifications/message` on the tool-call response stream). The final result repeats the captured output and includes `exit_code` when the process exits. A timeout has no exit code.
 - Output is UTF-8 text. A character split across reads is kept whole; bytes that are not valid UTF-8 become `U+FFFD`.
-- Each stream is capped at 1 MiB. Past that the run stops with `error_code: "output_limit"`. The cut falls on a character boundary.
+- Each text stream is capped at 1 MiB. Past that the run stops with `error_code: "output_limit"`. The cut falls on a character boundary.
+- A computer-use image is capped at 8 MiB, separately from the text streams. Past that the call stops with `error_code: "image_limit"`. See [Computer use](#computer-use).
 - Between the device and the gateway, output travels only in streamed frames of at most 4 KiB of text each; the device's final frame carries the status, not the output. The gateway rebuilds the final result from the frames. Serialized `args` larger than 48,000 bytes are refused with `invalid_args`.
 
 ## MCP
@@ -168,8 +238,8 @@ The agent calls `{gateway-origin}/mcp` with its bearer token.
 
 `tools/list` advertises two gateway tools:
 
-- `list_devices` — every device registered to this agent, including offline ones. Each item has `device_id`, `display_name`, `status` (`online` or `offline`), `last_seen_unix_ms`, and `tools` from the last time the device connected. Each tool has `name`, `description`, `input_schema`, `shell`, and `confined`: `true` when the device runs it through FinShield. A confined tool also has `network` (`true` or `false`).
-- `call_device_tool` — one device. Arguments: `device_id`, `tool` (an allow-list `name`), `args` (object).
+- `list_devices` — every device registered to this agent, including offline ones. Each item has `device_id`, `display_name`, `status` (`online` or `offline`), `last_seen_unix_ms`, and `tools` from the last time the device connected. Each tool has `name`, `description`, `input_schema`, `shell`, and `confined`: `true` when the device runs it through FinShield. A confined tool also has `network` (`true` or `false`). A computer-use tool also has `computer: true`, `action`, and `finshield: "unverified"`, and its `confined` is always `false`.
+- `call_device_tool` — one device. Arguments: `device_id`, `tool` (an allow-list `name`, or `{entry}_{action}` for computer use), `args` (object).
 
 Results:
 
@@ -180,7 +250,8 @@ Results:
 | The name is not in `access.toml` | `not_allowed` |
 | The run reached its time limit | `timed_out` |
 | Arguments do not match the entry | `invalid_args` |
-| The run produced more than 1 MiB on one stream | `output_limit` |
+| The run produced more than 1 MiB on one text stream | `output_limit` |
+| A computer-use image is larger than 8 MiB | `image_limit` |
 | `access.toml` on the device is missing or does not parse | `access_file_invalid` |
 | `access.toml` changed since the owner approved it | `access_file_changed` |
 | FinShield could not confine the command, or did not report its result | `confinement_failed` |
@@ -197,7 +268,7 @@ Both sides keep a hash-chained JSON-lines log. Neither log holds command lines, 
 
 | Where | File | Records |
 |---|---|---|
-| Device | `<data-dir>/standard-audit/events.jsonl` | `standard_start` (confinement, FinShield version, digest of the allow-list), `standard_call_started` (`call_id`, `tool`, `args_digest`, `confinement`), `standard_call_finished` (`duration_ms`, `exit_code`, `timed_out`, `error_code`, output sizes) |
+| Device | `<data-dir>/standard-audit/events.jsonl` | `standard_start` (confinement, FinShield version, digest of the allow-list), `standard_call_started` (`call_id`, `tool`, `args_digest`, `confinement`; computer use also has `action`), `standard_call_finished` (`duration_ms`, `exit_code`, `timed_out`, `error_code`, output sizes; computer use also has `action` and `image_bytes`, the image length only) |
 | Gateway | `owner-audit.jsonl` in the gateway data folder | `standard_call` with `result` `dispatched`, then one of `completed`, an error code, `offline`, `cancelled` or `revoked`; `standard_revoke` |
 
 A call is refused with `audit_unavailable` when the gateway cannot write the `dispatched` record or the device cannot write the start record.

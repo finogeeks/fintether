@@ -2,7 +2,7 @@
 use super::private_identity;
 use crate::owner_backend::{self, OwnerBackendKind, OwnerBackendSelection};
 use anyhow::{anyhow, Result};
-use fintether_agent::access::{self, AccessError, AllowKind, Confinement, Exec, Stream};
+use fintether_agent::access::{self, AccessError, Confinement, Exec, Stream};
 use fintether_agent::pairing_state::PairingPins;
 use fintether_audit::{hash_json, ChainedJsonl, JsonlOptions};
 use futures::{SinkExt, StreamExt};
@@ -150,19 +150,7 @@ fn standard_hello_frame(device_token: &str, tools: &[Value], display_name: Optio
 fn advertised_tools(file: &access::AccessFile, confined: bool) -> Vec<Value> {
     file.entries
         .iter()
-        .map(|entry| {
-            let mut tool = json!({
-                "name": entry.name,
-                "description": entry.description,
-                "input_schema": access::input_schema(entry),
-                "shell": matches!(entry.kind, AllowKind::Workspace { .. }),
-                "confined": confined,
-            });
-            if confined {
-                tool["network"] = json!(entry.network);
-            }
-            tool
-        })
+        .flat_map(|entry| access::advertise(entry, confined))
         .collect()
 }
 
@@ -248,15 +236,19 @@ async fn connect_once(device: &Device, pins: &PairingPins) -> Result<()> {
             .to_string();
         let args = frame.get("args").cloned().unwrap_or(json!({}));
         let started = Instant::now();
-        let audited = device.audit.append(
-            "standard_call_started",
-            json!({
-                "call_id": call_id,
-                "tool": tool,
-                "args_digest": hash_json(&args),
-                "confinement": device.confinement.label(),
-            }),
-        );
+        let action = access::load_approved(access)
+            .ok()
+            .and_then(|(file, _)| access::computer_action(&file, &tool).map(str::to_string));
+        let mut started_fields = json!({
+            "call_id": call_id,
+            "tool": tool,
+            "args_digest": hash_json(&args),
+            "confinement": device.confinement.label(),
+        });
+        if let Some(action) = &action {
+            started_fields["action"] = json!(action);
+        }
+        let audited = device.audit.append("standard_call_started", started_fields);
         let (stop, cancel) = watch::channel(false);
         let mut session_open = true;
         let output = if audited.is_err() {
@@ -328,6 +320,14 @@ async fn connect_once(device: &Device, pins: &PairingPins) -> Result<()> {
         if !session_open {
             anyhow::bail!("session closed during a call; the command was stopped");
         }
+        if let Ok(out) = &output {
+            if let Some(image) = &out.image {
+                for frame in image_chunk_frames(&call_id, image) {
+                    tx.send(frame.to_string())
+                        .map_err(|_| anyhow!("session closed"))?;
+                }
+            }
+        }
         tx.send(result_frame(&call_id, output).to_string())
             .map_err(|_| anyhow!("session closed"))?;
     }
@@ -362,6 +362,14 @@ fn finished_record(
             record["error_code"] = json!(out.error_code);
             record["stdout_bytes"] = json!(out.stdout.len());
             record["stderr_bytes"] = json!(out.stderr.len());
+            if let Some(action) = &out.action {
+                record["action"] = json!(action);
+                record["image_bytes"] = json!(out
+                    .image
+                    .as_ref()
+                    .map(|image| image.bytes.len())
+                    .unwrap_or(0));
+            }
         }
         Err(code) => record["error_code"] = json!(code),
     }
@@ -385,6 +393,24 @@ fn pieces(text: &str, max: usize) -> Vec<&str> {
         rest = &rest[cut..];
     }
     out
+}
+
+/// Image bytes travel in `output` frames with stream `image/png` or
+/// `image/jpeg`. The result frame stays small and does not carry them.
+fn image_chunk_frames(call_id: &str, image: &access::ImageOutput) -> Vec<Value> {
+    use base64::Engine;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(&image.bytes);
+    pieces(&encoded, CHUNK_BYTES)
+        .into_iter()
+        .map(|piece| {
+            json!({
+                "type": "output",
+                "call_id": call_id,
+                "stream": image.mime,
+                "chunk": piece,
+            })
+        })
+        .collect()
 }
 
 /// The final frame for a call. Output was already sent in `output` frames,
@@ -476,11 +502,81 @@ mod tests {
             stderr: "y".repeat(1_000_000),
             timeout_label: "30m".into(),
             detail: None,
+            image: None,
+            action: None,
         };
         let frame = result_frame("c1", Ok(output)).to_string();
         assert!(frame.len() < 512, "{frame}");
         assert!(frame.contains("\"exit_code\":0"));
         let refused = result_frame("c2", Err("invalid_args"));
         assert_eq!(refused["error_code"], "invalid_args");
+    }
+
+    #[test]
+    fn image_frames_are_not_stored_in_the_audit_record() {
+        use base64::Engine;
+        let png: Vec<u8> = vec![
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48,
+            0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+            0x00, 0x90, 0x77, 0x53, 0xDE, 0x00, 0x00, 0x00, 0x0C, 0x49, 0x44, 0x41, 0x54, 0x08,
+            0xD7, 0x63, 0xF8, 0xCF, 0xC0, 0x00, 0x00, 0x00, 0x03, 0x00, 0x01, 0x00, 0x05, 0xFE,
+            0x02, 0xFE, 0xDC, 0xCC, 0x59, 0xE7, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44,
+            0xAE, 0x42, 0x60, 0x82,
+        ];
+        let image = access::ImageOutput {
+            mime: "image/png".into(),
+            bytes: png.clone(),
+        };
+        let output = access::RunOutput {
+            exit_code: Some(0),
+            timed_out: false,
+            error_code: None,
+            stdout: String::new(),
+            stderr: String::new(),
+            timeout_label: "30s".into(),
+            detail: None,
+            image: Some(image.clone()),
+            action: Some("screenshot".into()),
+        };
+        let record = finished_record(
+            "c1",
+            "desk_screenshot",
+            &Ok(output),
+            Duration::from_millis(12),
+        );
+        assert_eq!(record["action"], "screenshot");
+        assert_eq!(record["image_bytes"], png.len());
+        let text = record.to_string();
+        assert!(!text.contains("PNG"), "{text}");
+        assert!(!text.contains(&base64::engine::general_purpose::STANDARD.encode(&png)));
+        let frames = image_chunk_frames("c1", &image);
+        assert!(!frames.is_empty());
+        let joined: String = frames
+            .iter()
+            .map(|frame| frame["chunk"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            base64::engine::general_purpose::STANDARD
+                .decode(joined)
+                .unwrap(),
+            png
+        );
+        assert!(frames.iter().all(|frame| frame["stream"] == "image/png"));
+        let result = result_frame(
+            "c1",
+            Ok(access::RunOutput {
+                exit_code: Some(0),
+                timed_out: false,
+                error_code: None,
+                stdout: String::new(),
+                stderr: String::new(),
+                timeout_label: "30s".into(),
+                detail: None,
+                image: Some(image),
+                action: Some("screenshot".into()),
+            }),
+        );
+        assert!(result.get("image").is_none());
+        assert!(!result.to_string().contains("iVBORw0KGgo"));
     }
 }
