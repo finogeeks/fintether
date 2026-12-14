@@ -12,6 +12,8 @@ pub mod spki;
 #[cfg(feature = "wss")]
 pub mod tls_client;
 pub mod transport;
+#[cfg(windows)]
+pub mod win_job;
 
 pub use agent::{Agent, AgentConfig, AgentHandle, AgentHosts};
 pub use hosts::{

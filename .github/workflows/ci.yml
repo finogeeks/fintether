@@ -402,13 +402,14 @@ jobs:
       - name: test workspace (device-focused crates)
         shell: bash
         run: |
-          cargo build -p fintether-testkit --bin ftest_sleep --bin ftest_tree
-          test -f target/debug/ftest_sleep.exe
-          test -f target/debug/ftest_tree.exe
+          bins="ftest_sleep ftest_tree ftest_echo ftest_probe ftest_large"
+          cargo build -p fintether-testkit $(printf -- '--bin %s ' $bins)
           # Export in this step. GITHUB_ENV is only visible to later steps, and a Git Bash
           # /d/a/... path is not a file for the Windows Rust std library.
-          export CARGO_BIN_EXE_ftest_sleep="${{ github.workspace }}/target/debug/ftest_sleep.exe"
-          export CARGO_BIN_EXE_ftest_tree="${{ github.workspace }}/target/debug/ftest_tree.exe"
+          for bin in $bins; do
+            test -f "target/debug/$bin.exe"
+            export "CARGO_BIN_EXE_$bin=${{ github.workspace }}/target/debug/$bin.exe"
+          done
           cargo test -p fintetherd -p fintether-runtime -p fintether-protocol -p fintether-agent -p fintether-audit -p fintether-testkit -- --test-threads=1
       - name: release build fintetherd (smoke)
         shell: bash

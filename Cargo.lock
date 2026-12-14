@@ -826,6 +826,7 @@ dependencies = [
  "ulid",
  "url",
  "webpki-roots 0.26.11",
+ "windows-sys 0.59.0",
  "x509-parser",
 ]
 

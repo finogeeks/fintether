@@ -39,6 +39,10 @@ name = "ftest_tree"
 path = "src/bin/ftest_tree.rs"
 
 [[bin]]
+name = "ftest_probe"
+path = "src/bin/ftest_probe.rs"
+
+[[bin]]
 name = "tiny_mcp_stdio"
 path = "src/bin/tiny_mcp_stdio.rs"
 
