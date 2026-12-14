@@ -33,7 +33,7 @@ pub(super) fn posture(dir: &Path) -> Result<DevicePosture> {
         }
         None => (None, None, "absent".to_owned()),
     };
-    let owner_grant_signer = super::connection::owner_grant_signer_id(dir)?;
+    let owner_grant_signer = enrolled_owner_signer(dir)?;
     Ok(DevicePosture {
         device_id,
         key_backing,
@@ -45,6 +45,16 @@ pub(super) fn posture(dir: &Path) -> Result<DevicePosture> {
         plaintext_disclosure: TOOL_ARGUMENTS_ARE_PLAINTEXT.to_owned(),
         measured_at: super::now_ms()?,
     })
+}
+
+#[cfg(unix)]
+fn enrolled_owner_signer(dir: &Path) -> Result<Option<String>> {
+    super::connection::owner_grant_signer_id(dir)
+}
+
+#[cfg(not(unix))]
+fn enrolled_owner_signer(_dir: &Path) -> Result<Option<String>> {
+    Ok(None)
 }
 
 fn data_dir(values: &[std::ffi::OsString]) -> Result<PathBuf> {
@@ -90,6 +100,7 @@ mod tests {
         assert_eq!(hardware.live_device_key, "file");
     }
 
+    #[cfg(unix)]
     #[test]
     fn file_key_and_enrolled_signer_are_reported() {
         let dir = tempfile::tempdir().unwrap();

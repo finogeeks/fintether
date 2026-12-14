@@ -266,25 +266,10 @@ fn read(path: &Path) -> Result<DiskRecord> {
     serde_json::from_slice(&bytes).map_err(|_| PairingStateError::Invalid)
 }
 #[cfg(windows)]
-fn is_reparse(metadata: &std::fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt;
-    /// `FILE_ATTRIBUTE_REPARSE_POINT`.
-    const REPARSE: u32 = 0x400;
-    metadata.file_attributes() & REPARSE != 0
-}
-
-#[cfg(windows)]
-fn private_dir(path: &Path) -> Result<()> {
-    match fintether_runtime::ensure_private_file(path) {
-        Ok(()) => Ok(()),
-        Err(err)
-            if err
-                .downcast_ref::<fintether_runtime::NotPrivate>()
-                .is_some() =>
-        {
-            Err(PairingStateError::InsecureStorage)
-        }
-        Err(err) => Err(storage("directory", err)),
+fn map_private(err: fintether_runtime::private_fs::PrivateError) -> PairingStateError {
+    match err {
+        fintether_runtime::private_fs::PrivateError::Insecure => PairingStateError::InsecureStorage,
+        _ => PairingStateError::Storage("private storage unavailable".into()),
     }
 }
 
@@ -294,18 +279,19 @@ fn parent(path: &Path) -> Result<&Path> {
         .parent()
         .filter(|dir| !dir.as_os_str().is_empty())
         .ok_or(PairingStateError::InsecureStorage)?;
-    let metadata =
-        std::fs::symlink_metadata(parent).map_err(|_| PairingStateError::InsecureStorage)?;
-    if !metadata.is_dir() || is_reparse(&metadata) {
-        return Err(PairingStateError::InsecureStorage);
-    }
-    private_dir(parent)?;
+    fintether_runtime::private_fs::check_dir(parent).map_err(map_private)?;
     Ok(parent)
 }
 
 #[cfg(windows)]
 fn publish(path: &Path, record: &DiskRecord) -> Result<()> {
     let parent = parent(path)?;
+    if std::fs::symlink_metadata(path).is_ok() {
+        return match fintether_runtime::private_fs::check_file(path) {
+            Ok(()) => Err(PairingStateError::AlreadyPaired),
+            Err(err) => Err(map_private(err)),
+        };
+    }
     let bytes = serde_json::to_vec(record).map_err(|_| PairingStateError::Invalid)?;
     if bytes.len() > MAX_BYTES {
         return Err(PairingStateError::Invalid);
@@ -317,7 +303,7 @@ fn publish(path: &Path, record: &DiskRecord) -> Result<()> {
             let _ = std::fs::remove_file(&self.0);
         }
     }
-    fintether_runtime::write_private_bytes(&temp, &bytes).map_err(|err| storage("write", err))?;
+    fintether_runtime::private_fs::write_file(&temp, &bytes).map_err(map_private)?;
     let cleanup = Cleanup(temp);
     std::fs::hard_link(&cleanup.0, path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
@@ -327,6 +313,8 @@ fn publish(path: &Path, record: &DiskRecord) -> Result<()> {
         }
     })?;
     drop(cleanup);
+    // A directory flush often returns ERROR_INVALID_FUNCTION or ACCESS_DENIED
+    // after the bytes are already durable. That must not fail publish.
     fintether_runtime::sync_directory(parent).map_err(|err| storage("sync_directory", err))
 }
 
@@ -373,6 +361,7 @@ fn clear(path: &Path) -> Result<()> {
 #[cfg(windows)]
 fn clear(path: &Path) -> Result<()> {
     let dir = parent(path)?;
+    fintether_runtime::private_fs::check_file(path).map_err(map_private)?;
     std::fs::remove_file(path).map_err(|err| storage("remove", err))?;
     fintether_runtime::sync_directory(dir).map_err(|err| storage("sync_directory", err))
 }

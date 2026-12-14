@@ -106,6 +106,24 @@ impl Drop for ProcessJob {
     }
 }
 
+/// Stops a process that never joined the job. `TerminateJobObject` cannot see it.
+pub fn terminate_pid(pid: u32) -> io::Result<()> {
+    use windows_sys::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+    let proc = unsafe { OpenProcess(PROCESS_TERMINATE, 0, pid) };
+    if proc.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let ok = unsafe { TerminateProcess(proc, 1) };
+    let err = io::Error::last_os_error();
+    unsafe {
+        CloseHandle(proc);
+    }
+    if ok == 0 {
+        return Err(err);
+    }
+    Ok(())
+}
+
 /// Resumes the threads of `pid` after it was created suspended and assigned.
 pub fn resume_process_threads(pid: u32) -> io::Result<()> {
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;

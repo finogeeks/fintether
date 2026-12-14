@@ -4,6 +4,8 @@
 //!        `ftest_probe orphan <seconds> <pid_file>` — starts a sleeping child that keeps
 //!        stdout open, writes both process IDs, prints `started` and exits.
 //!        `ftest_probe sleep <seconds>` — sleeps.
+//!        `ftest_probe cwd` — prints the current directory.
+//!        `ftest_probe mcp [pid_file]` — answers one MCP initialize and tools/call, then sleeps.
 
 use std::io::Write;
 use std::process::Command;
@@ -40,6 +42,52 @@ fn main() {
             println!("started");
         }
         "sleep" => std::thread::sleep(Duration::from_secs(arg(1).parse().unwrap_or(30))),
+        "cwd" => println!(
+            "{}",
+            std::env::current_dir().expect("current_dir").display()
+        ),
+        "mcp" => {
+            if !arg(1).is_empty() {
+                std::fs::write(arg(1), format!("{}\n", std::process::id())).expect("pid file");
+            }
+            let stdin = std::io::stdin();
+            let mut line = String::new();
+            loop {
+                line.clear();
+                if std::io::BufRead::read_line(&mut stdin.lock(), &mut line).unwrap_or(0) == 0 {
+                    break;
+                }
+                let value: serde_json::Value = match serde_json::from_str(line.trim()) {
+                    Ok(value) => value,
+                    Err(_) => continue,
+                };
+                let method = value
+                    .get("method")
+                    .and_then(|item| item.as_str())
+                    .unwrap_or("");
+                if method == "notifications/initialized" {
+                    continue;
+                }
+                let Some(id) = value.get("id").cloned() else {
+                    continue;
+                };
+                let reply = if method == "tools/call" {
+                    serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": id,
+                        "result": {"content": [{"type": "text", "text": "pressed"}]}
+                    })
+                } else {
+                    serde_json::json!({"jsonrpc": "2.0", "id": id, "result": {}})
+                };
+                println!("{reply}");
+                let _ = std::io::stdout().flush();
+                if method == "tools/call" {
+                    std::thread::sleep(Duration::from_secs(30));
+                    break;
+                }
+            }
+        }
         other => {
             eprintln!("unknown mode {other:?}");
             std::process::exit(2);

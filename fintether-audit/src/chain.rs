@@ -34,16 +34,37 @@ fn audit_io_lock() -> parking_lot::MutexGuard<'static, ()> {
 /// Used by sidecar writers (e.g. MCP stdio diagnostics) so they cannot race ChainedJsonl::open.
 pub fn append_sidecar_jsonl(path: &Path, value: &Value) -> anyhow::Result<()> {
     let _io = audit_io_lock();
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+    #[cfg(windows)]
+    {
+        if let Some(parent) = path.parent() {
+            fintether_runtime::private_fs::ensure_dir(parent).map_err(|err| {
+                anyhow::anyhow!(match err {
+                    fintether_runtime::private_fs::PrivateError::Insecure => {
+                        "audit directory is not private"
+                    }
+                    _ => "audit directory unavailable",
+                })
+            })?;
+        }
+        let mut file = open_append(path)?;
+        let mut bytes = serde_json::to_vec(value)?;
+        bytes.push(b'\n');
+        file.write_all(&bytes)?;
+        let _ = file.sync_data();
+        return Ok(());
     }
-    let mut file = OpenOptions::new().create(true).append(true).open(path)?;
-    restrict(path)?;
-    let mut bytes = serde_json::to_vec(value)?;
-    bytes.push(b'\n');
-    file.write_all(&bytes)?;
-    let _ = file.sync_data();
-    Ok(())
+    #[cfg(not(windows))]
+    {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+        let mut bytes = serde_json::to_vec(value)?;
+        bytes.push(b'\n');
+        file.write_all(&bytes)?;
+        let _ = file.sync_data();
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -79,7 +100,21 @@ impl ChainedJsonl {
     pub fn open(path: PathBuf, opts: JsonlOptions) -> anyhow::Result<Self> {
         let _io = audit_io_lock();
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
+            #[cfg(windows)]
+            {
+                fintether_runtime::private_fs::ensure_dir(parent).map_err(|err| {
+                    anyhow::anyhow!(match err {
+                        fintether_runtime::private_fs::PrivateError::Insecure => {
+                            "audit directory is not private"
+                        }
+                        _ => "audit directory unavailable",
+                    })
+                })?;
+            }
+            #[cfg(not(windows))]
+            {
+                fs::create_dir_all(parent)?;
+            }
         }
         let base_stem = path
             .file_stem()
@@ -158,6 +193,23 @@ impl ChainedJsonl {
 }
 
 fn open_append(path: &Path) -> anyhow::Result<File> {
+    #[cfg(windows)]
+    {
+        use fintether_runtime::private_fs::{self, PrivateError};
+        let refused = |err: PrivateError| {
+            anyhow::anyhow!(match err {
+                PrivateError::Insecure => "audit file is not private",
+                _ => "audit file unavailable",
+            })
+        };
+        match std::fs::symlink_metadata(path) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                private_fs::write_file(path, b"").map_err(refused)?;
+            }
+            Ok(_) => private_fs::check_file(path).map_err(refused)?,
+            Err(_) => anyhow::bail!("audit file unavailable"),
+        }
+    }
     let file = OpenOptions::new()
         .create(true)
         .append(true)
@@ -370,10 +422,16 @@ mod tests {
         String::from_utf8(bytes).unwrap()
     }
 
+    /// The log lives under a directory `open` creates. On Windows that directory
+    /// has to be born private; a pre-existing temp directory is refused.
+    fn log_path(dir: &TempDir) -> PathBuf {
+        dir.path().join("audit").join("events.jsonl")
+    }
+
     #[test]
     fn chain_and_tamper_detected_on_verify() {
         let dir = TempDir::new().unwrap();
-        let path = dir.path().join("audit.jsonl");
+        let path = log_path(&dir);
         let log = ChainedJsonl::open(path.clone(), JsonlOptions::default()).unwrap();
         log.append("connect", json!({"device_id": "d1"})).unwrap();
         log.append("tool_call", json!({"call_id": "c1", "args_hash": "abc"}))
@@ -390,7 +448,7 @@ mod tests {
     #[test]
     fn rotation_keeps_chain() {
         let dir = TempDir::new().unwrap();
-        let path = dir.path().join("audit.jsonl");
+        let path = log_path(&dir);
         let log = ChainedJsonl::open(
             path.clone(),
             JsonlOptions {
@@ -411,7 +469,7 @@ mod tests {
     #[test]
     fn open_tolerates_truncated_last_line() {
         let dir = TempDir::new().unwrap();
-        let path = dir.path().join("audit.jsonl");
+        let path = log_path(&dir);
         let log = ChainedJsonl::open(path.clone(), JsonlOptions::default()).unwrap();
         log.append("connect", json!({"device_id": "d1"})).unwrap();
         log.append("tool_call", json!({"call_id": "c1", "args_hash": "abc"}))
@@ -470,7 +528,7 @@ mod tests {
     #[test]
     fn open_still_rejects_corrupt_middle_line() {
         let dir = TempDir::new().unwrap();
-        let path = dir.path().join("audit.jsonl");
+        let path = log_path(&dir);
         let log = ChainedJsonl::open(path.clone(), JsonlOptions::default()).unwrap();
         log.append("connect", json!({"device_id": "d1"})).unwrap();
         log.append("tool_call", json!({"call_id": "c1", "args_hash": "abc"}))
@@ -505,7 +563,7 @@ mod tests {
     fn open_tolerates_torn_sidecar_last_line() {
         install_warning_capture();
         let dir = TempDir::new().unwrap();
-        let path = dir.path().join("audit.jsonl");
+        let path = log_path(&dir);
         let log = ChainedJsonl::open(path.clone(), JsonlOptions::default()).unwrap();
         log.append("connect", json!({"device_id": "d1"})).unwrap();
         drop(log);
@@ -530,7 +588,7 @@ mod tests {
     #[test]
     fn redacts_secrets() {
         let dir = TempDir::new().unwrap();
-        let path = dir.path().join("audit.jsonl");
+        let path = log_path(&dir);
         let log = ChainedJsonl::open(path.clone(), JsonlOptions::default()).unwrap();
         log.append(
             "enroll",
