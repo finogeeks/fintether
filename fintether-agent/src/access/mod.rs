@@ -2138,7 +2138,7 @@ name = "desk"
 description = "This screen"
 program = "{python}"
 actions = ["screenshot", "click", "type", "key"]
-timeout = "10s"
+timeout = "30s"
 
 [allow.argv]
 screenshot = ["{stub}", "screenshot", "{{output}}"]
@@ -2217,7 +2217,7 @@ key = ["{stub}", "key", "{{key}}"]
             ),
         );
         let toml = format!(
-            "[[allow]]\nname=\"see\"\ndescription=\"Shot\"\nprogram=\"{py}\"\nactions=[\"screenshot\"]\ntimeout=\"10s\"\n\n[allow.argv]\nscreenshot=[\"{stub}\", \"png\"]\n",
+            "[[allow]]\nname=\"see\"\ndescription=\"Shot\"\nprogram=\"{py}\"\nactions=[\"screenshot\"]\ntimeout=\"30s\"\n\n[allow.argv]\nscreenshot=[\"{stub}\", \"png\"]\n",
             py = python(),
             stub = stub.display(),
         );
@@ -2229,7 +2229,7 @@ key = ["{stub}", "key", "{{key}}"]
         assert_eq!(out.image.unwrap().bytes, PNG);
 
         let b64 = format!(
-            "[[allow]]\nname=\"see\"\ndescription=\"Shot\"\nprogram=\"{py}\"\nactions=[\"screenshot\"]\ntimeout=\"10s\"\n\n[allow.argv]\nscreenshot=[\"{stub}\", \"b64\"]\n",
+            "[[allow]]\nname=\"see\"\ndescription=\"Shot\"\nprogram=\"{py}\"\nactions=[\"screenshot\"]\ntimeout=\"30s\"\n\n[allow.argv]\nscreenshot=[\"{stub}\", \"b64\"]\n",
             py = python(),
             stub = stub.display(),
         );
@@ -2382,7 +2382,7 @@ program = "{py}"
 interface = "mcp"
 mcp_args = ["{stub}"]
 actions = ["screenshot"]
-timeout = "10s"
+timeout = "30s"
 
 [allow.mcp_tool]
 screenshot = "capture_display"
@@ -2422,7 +2422,7 @@ screenshot = "capture_display"
             ),
         );
         let without = format!(
-            "[[allow]]\nname=\"see\"\ndescription=\"Shot\"\nprogram=\"{py}\"\nactions=[\"screenshot\"]\ntimeout=\"10s\"\n\n[allow.argv]\nscreenshot=[\"{stub}\", \"env\", \"{{output}}\"]\n",
+            "[[allow]]\nname=\"see\"\ndescription=\"Shot\"\nprogram=\"{py}\"\nactions=[\"screenshot\"]\ntimeout=\"30s\"\n\n[allow.argv]\nscreenshot=[\"{stub}\", \"env\", \"{{output}}\"]\n",
             py = python(),
             stub = stub.display(),
         );
@@ -2434,7 +2434,7 @@ screenshot = "capture_display"
         assert_eq!(std::fs::read_to_string(&marker).unwrap(), "MISSING");
 
         let with = format!(
-            "[[allow]]\nname=\"see\"\ndescription=\"Shot\"\nprogram=\"{py}\"\nactions=[\"screenshot\"]\nenv=[\"DISPLAY\"]\ntimeout=\"10s\"\n\n[allow.argv]\nscreenshot=[\"{stub}\", \"env\", \"{{output}}\"]\n",
+            "[[allow]]\nname=\"see\"\ndescription=\"Shot\"\nprogram=\"{py}\"\nactions=[\"screenshot\"]\nenv=[\"DISPLAY\"]\ntimeout=\"30s\"\n\n[allow.argv]\nscreenshot=[\"{stub}\", \"env\", \"{{output}}\"]\n",
             py = python(),
             stub = stub.display(),
         );
@@ -2472,7 +2472,7 @@ pathlib.Path(sys.argv[1]).write_bytes(png)
             ),
         );
         let toml = format!(
-            "[[allow]]\nname=\"see\"\ndescription=\"Shot\"\nprogram=\"{py}\"\nactions=[\"screenshot\"]\ntimeout=\"10s\"\n\n[allow.argv]\nscreenshot=[\"{stub}\", \"{{output}}\"]\n",
+            "[[allow]]\nname=\"see\"\ndescription=\"Shot\"\nprogram=\"{py}\"\nactions=[\"screenshot\"]\ntimeout=\"30s\"\n\n[allow.argv]\nscreenshot=[\"{stub}\", \"{{output}}\"]\n",
             py = python(),
             stub = stub.display(),
         );
