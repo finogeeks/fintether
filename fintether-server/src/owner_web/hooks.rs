@@ -84,6 +84,8 @@ impl GateTask {
                 args_digest: &f.args_digest,
                 channel: f.channel,
                 password_confirmed: f.password_confirmed,
+                grant_signature: f.grant_signature.as_deref(),
+                signer_id: f.signer_id.as_deref(),
             };
             gate.check_approve(&input).await.is_ok()
         })

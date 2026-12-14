@@ -147,6 +147,8 @@ curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/instal
 | 裝置上 | `access.toml`。列出的條目在被呼叫時執行；未列出的名稱會被拒絕，即使閘道器轉送了它們。檔案被修改後，在你到終端機上核准（`fintetherd approve-access`）之前會被拒絕。`in` 是起始目錄；如果用 FinShield（另一個產品）執行裝置，命令會被限制在各自的資料夾內 |
 | 停止與紀錄 | AI 代理不再等待、綁定被撤銷或到達時限時，呼叫連同它啟動的一切都會停止。裝置和閘道器各自保存一份可發現竄改的呼叫日誌，不含命令列和輸出 |
 | 撤銷 | AI 代理可以移除一台裝置（`POST /v1/device-binds/revoke`）。擴大一台裝置允許的範圍只能在那台裝置上進行 |
+| 擁有者簽名的寫入 | 在裝置上執行 `fintetherd enroll-owner-grant-key` 之後，除非擁有者頁面為這一次呼叫簽了名，裝置會拒絕寫入。密碼不能代替這個簽名。在登記金鑰之前，裝置仍接受閘道器的決定 |
+| 工具參數 | 工具參數和結果以明文經過閘道器。在加密載荷發布之前，閘道器可以讀到它們 |
 
 詳情：[安全檢查清單](docs/gateway-setup.zh-Hans.md#安全检查清单)（簡體中文）、[SECURITY.md](SECURITY.md)。
 

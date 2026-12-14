@@ -32,9 +32,15 @@ pub use session_policy::{
 pub use task::{DelegateTaskParams, TaskProgress, TaskResult, TaskScope, TaskStatus};
 pub use tool::{ToolCallRequest, ToolCallResponse, ToolDescriptor, ToolIntent};
 
+pub use device_surface::{
+    DevicePosture, HardwareDeviceKey, SealedToolPayload, HARDWARE_KEY_UNAVAILABLE,
+    PAYLOAD_ENCRYPTION_ALGORITHM, TOOL_ARGUMENTS_ARE_PLAINTEXT,
+};
 pub use principal::Principal;
 
 pub mod daemon_version;
+
+pub mod device_surface;
 
 pub mod owner_frame;
 

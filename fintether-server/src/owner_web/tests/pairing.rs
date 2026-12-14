@@ -937,6 +937,139 @@ async fn owner_grant_routes_are_inert_guarded_and_require_fresh_explicit_consent
 }
 
 #[tokio::test]
+async fn signed_grant_and_device_surface_fail_closed() {
+    let (_dir, app, _clock) = make();
+    provision(&app).await;
+    let device = grant_device(&app, 76);
+    let (auth, csrf) = login(&app).await;
+    let owner = app.state.lock().owner.clone().unwrap();
+    let device_id = device.device.device_id.clone();
+    let client = "https://unverified.example/client.json";
+    let scope = vec!["fs_read".to_owned(), "fs_list".to_owned()];
+    let digest =
+        fintether_protocol::owner_read::owner_grant_args_digest(client, &device_id, &scope)
+            .unwrap();
+    let page = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            req("GET", "/owner/grants", ORIGIN, &auth, &[]),
+        )
+        .await;
+    assert_eq!(page.status(), 200);
+    assert!(page
+        .body()
+        .contains(fintether_protocol::TOOL_ARGUMENTS_ARE_PLAINTEXT));
+    assert!(page.body().contains("/owner/grant-signer.js"));
+    assert!(page
+        .body()
+        .contains("A password does not replace the signature."));
+    assert!(page
+        .headers()
+        .get("content-security-policy")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .contains("script-src 'self'"));
+    let mut partial = grant_body(&device_id);
+    partial["grant_signature"] = serde_json::json!("ab".repeat(64));
+    assert_eq!(
+        app.route(
+            Context::PublicTls,
+            peer(),
+            json_request("/v1/grants", partial, Some((&auth, &csrf)))
+        )
+        .await
+        .status(),
+        400
+    );
+    let expires = 1000 + 3_600_000;
+    let mut signed = grant_body(&device_id);
+    signed["request_id"] = serde_json::json!("01ARZ3NDEKTSV4RRFFQ69G5FAV");
+    signed["args_digest"] = serde_json::json!("sha256:not-this-grant");
+    signed["expires_at"] = serde_json::json!(expires);
+    signed["nonce"] = serde_json::json!("ab".repeat(16));
+    signed["grant_signature"] = serde_json::json!("cd".repeat(64));
+    signed["signer_id"] = serde_json::json!("owner-key");
+    assert_eq!(
+        app.route(
+            Context::PublicTls,
+            peer(),
+            json_request("/v1/grants", signed.clone(), Some((&auth, &csrf)))
+        )
+        .await
+        .status(),
+        400
+    );
+    signed["args_digest"] = serde_json::json!(digest);
+    let response = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            json_request("/v1/grants", signed, Some((&auth, &csrf))),
+        )
+        .await;
+    assert_eq!(response.status(), 201, "{}", response.body());
+    let grant: serde_json::Value = serde_json::from_str(response.body()).unwrap();
+    assert_eq!(grant["expires_at"], expires);
+    assert_eq!(grant["signer_id"], "owner-key");
+    assert_eq!(grant["grant_signature"].as_str().unwrap().len(), 128);
+    let stored = app.pairing_store.lock().list_grants(&owner).unwrap();
+    assert!(!stored[0].expired_at(expires));
+    assert!(stored[0].expired_at(expires + 1));
+    for path in ["/v1/device-posture", "/v1/hardware-device-key"] {
+        assert_eq!(
+            app.route(
+                Context::PublicTls,
+                peer(),
+                req("GET", path, ORIGIN, "", &[])
+            )
+            .await
+            .status(),
+            401
+        );
+    }
+    let posture = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            req("GET", "/v1/device-posture", ORIGIN, &auth, &[]),
+        )
+        .await;
+    assert_eq!(posture.status(), 200);
+    let body: serde_json::Value = serde_json::from_str(posture.body()).unwrap();
+    assert_eq!(
+        body,
+        serde_json::to_value(fintether_protocol::DevicePosture::gateway(1000)).unwrap()
+    );
+    assert_eq!(
+        body["plaintext_disclosure"],
+        fintether_protocol::TOOL_ARGUMENTS_ARE_PLAINTEXT
+    );
+    let hardware = app
+        .route(
+            Context::PublicTls,
+            peer(),
+            req("GET", "/v1/hardware-device-key", ORIGIN, &auth, &[]),
+        )
+        .await;
+    assert_eq!(hardware.status(), 200);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(hardware.body()).unwrap(),
+        serde_json::to_value(fintether_protocol::HardwareDeviceKey::unavailable()).unwrap()
+    );
+    let mut bearer = req("GET", "/v1/device-posture", ORIGIN, &auth, &[]);
+    bearer.headers_mut().insert(
+        hyper::header::AUTHORIZATION,
+        "Bearer deliberately-not-a-credential".parse().unwrap(),
+    );
+    assert_eq!(
+        app.route(Context::PublicTls, peer(), bearer).await.status(),
+        401
+    );
+}
+
+#[tokio::test]
 async fn oauth_discovery_advertises_s256_and_client_registration() {
     let (_dir, app, _clock) = make();
     provision(&app).await;

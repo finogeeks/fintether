@@ -87,7 +87,10 @@ pub(super) fn refreshed(
         r.state.as_str(),
         "pending" | "approved" | "executing" | "deciding"
     ) {
-        let new = if !live(tx, &r)? {
+        let grant_expired = grants::read(tx, &r.grant_id, &r.owner)
+            .map(|grant| grant.expired_at(now))
+            .unwrap_or(false);
+        let new = if !live(tx, &r)? || grant_expired {
             Some("cancelled")
         } else if now > r.needs.expires_at {
             Some("expired")

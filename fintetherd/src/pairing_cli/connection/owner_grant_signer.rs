@@ -18,7 +18,7 @@ const MAX_BYTES: u64 = 512;
 
 #[derive(Debug, Clone)]
 pub(super) struct OwnerGrantSigner {
-    signer_id: String,
+    pub(super) signer_id: String,
     key: VerifyingKey,
 }
 

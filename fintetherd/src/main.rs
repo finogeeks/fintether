@@ -145,6 +145,8 @@ async fn main() -> anyhow::Result<()> {
             || value == "diagnose"
             || value == "rename"
             || value == "enroll-owner-grant-key"
+            || value == "device-posture"
+            || value == "hardware-device-key"
     ) {
         #[cfg(unix)]
         let sub = std::env::args_os().nth(1).unwrap_or_default();
@@ -205,6 +207,15 @@ async fn main() -> anyhow::Result<()> {
                 == Some(std::ffi::OsStr::new("enroll-owner-grant-key"))
             {
                 return pairing_cli::enroll_owner_grant_key(rest).await;
+            }
+            if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("device-posture"))
+            {
+                return pairing_cli::device_posture(rest).await;
+            }
+            if std::env::args_os().nth(1).as_deref()
+                == Some(std::ffi::OsStr::new("hardware-device-key"))
+            {
+                return pairing_cli::hardware_device_key(rest).await;
             }
             return pairing_cli::run(rest).await;
         }

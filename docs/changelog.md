@@ -2,6 +2,13 @@
 
 Short notes for operators and first-time installers. Engineering release automation is in [releasing.md](releasing.md).
 
+## Unreleased
+
+- **Owner-signed writes.** On the owner approval page, Approve signs `{request_id, args_digest, device_id, expires_at, nonce}` in the browser. Run `fintetherd enroll-owner-grant-key` on the device and type `enroll`. After that, the device refuses the write if the signature is missing, wrong, or expired. A password does not replace the signature. Until a key is enrolled, the device still accepts the gateway's decision.
+- **Signed grants expire.** A grant created on the owner grants page carries the same signature and an expiry of at most 24 hours. Unsigned grants (including OAuth consent) do not expire. An expired signed grant is no longer live.
+- **Device posture.** `fintetherd device-posture` and `GET /v1/device-posture` report the file-backed key and that tool payloads are plaintext. `fintetherd hardware-device-key` and `GET /v1/hardware-device-key` report that no hardware module is enrolled.
+- **Tool arguments stay plaintext.** The gateway can read tool arguments and results. Encrypted payloads are specified and are not accepted on a live tool call.
+
 ## v0.4.0 (2026-12-14)
 
 Remote computer use on the Standard path. An existing device keeps working. Computer use stays off until you add an entry to `access.toml` and run `fintetherd approve-access`.

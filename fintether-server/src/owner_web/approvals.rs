@@ -121,7 +121,7 @@ impl OwnerApp {
                 .get(&id, self.clock.now())
                 .ok_or(StatusCode::UNAUTHORIZED)?;
             let a = &record.needs;
-            let mut body = format!("<h1>Device approval</h1><p>Unverified client: {}</p><p>Device: {}</p><p>Tool: {} · {:?}</p><pre>{}</pre><pre>{}</pre><p>Digest: {}</p><p>Expires: {} · State: {}</p><p>Argument preview omitted; device-generated summary and target above are not redacted. This single-use decision can continue only the exact paused operation. A write requires the explicitly granted tool, selected device write root and current local policy. No permission for future calls is created.</p>",escape(&record.client_name),escape(&record.call.device_id),escape(&a.tool),a.intent,escape(&a.summary),escape(&a.target.value),escape(&a.args_digest[7..19]),a.expires_at,escape(&record.state));
+            let mut body = format!("<h1>Device approval</h1><p>Unverified client: {}</p><p>Device: {}</p><p>Tool: {} · {:?}</p><pre>{}</pre><pre>{}</pre><p>Digest: {}</p><p>Expires: {} · State: {}</p><p>Argument preview omitted; device-generated summary and target above are not redacted. This single-use decision can continue only the exact paused operation. A write requires the explicitly granted tool, selected device write root and current local policy. No permission for future calls is created.</p><p>{}</p>",escape(&record.client_name),escape(&record.call.device_id),escape(&a.tool),a.intent,escape(&a.summary),escape(&a.target.value),escape(&a.args_digest[7..19]),a.expires_at,escape(&record.state),escape(fintether_protocol::TOOL_ARGUMENTS_ARE_PLAINTEXT));
             if record.state == "pending" {
                 let hidden_fields = format!(
                     "{}{}{}",
@@ -129,21 +129,21 @@ impl OwnerApp {
                     hidden("request_id", &a.request_id),
                     hidden("args_digest", &a.args_digest)
                 );
-                let action = format!("/v1/approvals/{}/decision", escape(&a.request_id));
-                if gate.is_some() {
-                    let password = if password_confirmation {
-                        "<label>Password <input type=\"password\" name=\"password\" autocomplete=\"current-password\" required></label>"
-                    } else {
-                        ""
-                    };
-                    body.push_str(&format!(
-                        "<form method=\"post\" action=\"{action}\">{hidden_fields}{password}<button name=\"decision\" value=\"approve\">Approve this exact call</button></form><form method=\"post\" action=\"{action}\">{hidden_fields}<button name=\"decision\" value=\"deny\">Deny</button></form>"
-                    ));
-                } else {
-                    body.push_str(&format!(
-                        "<form method=\"post\" action=\"{action}\">{hidden_fields}<button name=\"decision\" value=\"approve\">Approve this exact call</button><button name=\"decision\" value=\"deny\">Deny</button></form>"
-                    ));
-                }
+                let action = format!("/v1/approvals/{}/decision", a.request_id);
+                body.push_str(&format!(
+                    "<div id=\"owner-grant-sign\" data-request-id=\"{}\" data-args-digest=\"{}\" data-device-id=\"{}\" data-expires-at=\"{}\" data-nonce=\"{}\" data-csrf=\"{}\" data-action=\"{}\"><p>Owner signing key: <span id=\"owner-grant-signer-id\"></span></p><p>Public key: <code id=\"owner-grant-public-key\"></code></p><p>Enroll this key on the device with <code>fintetherd enroll-owner-grant-key --signer-id ID --public-key HEX</code> and type enroll there. After that, the device refuses this write if the signature is missing, wrong, or expired. A password does not replace the signature.</p><button type=\"button\" id=\"owner-grant-approve\">Approve this exact call</button> <button type=\"button\" id=\"owner-grant-replace\">Replace signing key</button><p id=\"owner-grant-status\"></p></div><script src=\"{GRANT_SIGNER_SCRIPT}\"></script><form method=\"post\" action=\"{}\">{hidden}<button name=\"decision\" value=\"deny\">Deny</button></form>",
+                    escape(&a.request_id),
+                    escape(&a.args_digest),
+                    escape(&a.device_id),
+                    a.expires_at,
+                    escape(&a.nonce),
+                    escape(&session.csrf),
+                    escape(&action),
+                    escape(&action),
+                    GRANT_SIGNER_SCRIPT = GRANT_SIGNER_SCRIPT,
+                    hidden = hidden_fields,
+                ));
+                return Ok(html_with_script(200, &body));
             }
             return Ok(html(200, &body));
         }

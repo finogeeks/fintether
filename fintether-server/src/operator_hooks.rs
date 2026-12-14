@@ -299,8 +299,16 @@ pub struct ApprovalGateInput<'a> {
     pub args_digest: &'a str,
     pub channel: ApprovalChannel,
     /// True only when the owner re-entered their password in this request
-    /// and the gateway verified it.
+    /// and the gateway verified it. A password does not replace
+    /// `grant_signature`. Once a key is enrolled, the device refuses the
+    /// write when the signature is missing, wrong, or expired.
     pub password_confirmed: bool,
+    /// Owner signature over `{request_id, args_digest, device_id, expires_at, nonce}`.
+    /// `None` when this approve did not carry one. The device, not this gate,
+    /// verifies it.
+    pub grant_signature: Option<&'a str>,
+    /// Signer id that goes with `grant_signature`.
+    pub signer_id: Option<&'a str>,
 }
 
 /// Optional check run before an owner approve decision is recorded.

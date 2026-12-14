@@ -16,6 +16,7 @@ mod connection;
 mod device_profile;
 mod diagnostics;
 mod install;
+mod posture;
 mod private_identity;
 
 /// Longest `client_id` accepted from gateway bind/sign-in replies (matches CIMD URL cap).
@@ -31,6 +32,12 @@ pub(super) async fn diagnose(values: Vec<OsString>) -> anyhow::Result<()> {
 }
 pub(super) async fn enroll_owner_grant_key(values: Vec<OsString>) -> anyhow::Result<()> {
     connection::enroll_owner_grant_key(values).await
+}
+pub(super) async fn device_posture(values: Vec<OsString>) -> anyhow::Result<()> {
+    posture::device_posture(values).await
+}
+pub(super) async fn hardware_device_key(values: Vec<OsString>) -> anyhow::Result<()> {
+    posture::hardware_device_key(values).await
 }
 #[cfg(unix)]
 pub(super) async fn connect(
@@ -95,7 +102,9 @@ pub fn subcommand_help(sub: &str, flag: &str) -> Option<&'static str> {
         "approve-access" => Some("Usage: fintetherd approve-access [--data-dir PATH]\n\nShow what the current access.toml allows and record your approval. `fintetherd connect`\nrefuses an access.toml that changed since the last approval.\nRequires a real terminal. See docs/standard-contract.md."),
         "bootstrap-proof" => Some("Usage: fintetherd bootstrap-proof [--data-dir PATH]\n\nUnbound key-proof for a signed-in first-party owner app. Prompts for the bootstrap\ncontext JSON and explicit confirmation. See docs/http-api.md."),
         "diagnose" => diagnostics::subcommand_help(flag),
-        "enroll-owner-grant-key" => Some("Usage: fintetherd enroll-owner-grant-key --signer-id ID --public-key HEX [--data-dir PATH]\n\nStore an owner-held Ed25519 public key on this device. Later approvals must carry that key's signature over request_id, args_digest, device_id, expires_at and nonce. Requires a real terminal and the exact confirmation line enroll.\nPATH must be a private 0700 directory (default ./fintetherd-data)."),
+        "enroll-owner-grant-key" => Some("Usage: fintetherd enroll-owner-grant-key --signer-id ID --public-key HEX [--data-dir PATH]\n\nStore an owner-held Ed25519 public key on this device. Later approvals must carry that key's signature over request_id, args_digest, device_id, expires_at and nonce. Requires a real terminal and the exact confirmation line enroll. A password does not replace that signature.\nPATH must be a private 0700 directory (default ./fintetherd-data)."),
+        "device-posture" => Some("Usage: fintetherd device-posture [--data-dir PATH]\n\nPrint this device's posture: file-backed key, enrolled owner grant signer, and that tool arguments are still plaintext on the gateway. Hardware backing is reported and is not available."),
+        "hardware-device-key" => Some("Usage: fintetherd hardware-device-key [--data-dir PATH]\n\nPrint the hardware-backed device key status. This release has no hardware module enrolled. The live device key stays the file device.key."),
         _ => None,
     }
 }
@@ -110,6 +119,8 @@ mod help_tests {
             "bootstrap-proof",
             "diagnose",
             "enroll-owner-grant-key",
+            "device-posture",
+            "hardware-device-key",
         ] {
             for flag in ["--help", "-h"] {
                 let text = subcommand_help(sub, flag).expect("usage");

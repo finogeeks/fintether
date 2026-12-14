@@ -336,6 +336,19 @@ pub(super) async fn enroll_owner_grant_key(values: Vec<OsString>) -> Result<()> 
     owner_grant_signer::enroll(values).await
 }
 
+pub(super) fn owner_grant_signer_id(dir: &std::path::Path) -> Result<Option<String>> {
+    Ok(owner_grant_signer::load(dir)?.map(|signer| signer.signer_id))
+}
+
+#[cfg(test)]
+pub(super) fn install_owner_grant_signer_for_test(
+    dir: &std::path::Path,
+    signer_id: &str,
+    public_key: &str,
+) -> Result<()> {
+    owner_grant_signer::install(dir, signer_id, public_key)
+}
+
 fn retryable_transport(e: &anyhow::Error) -> bool {
     use tokio_tungstenite::tungstenite::{error::ProtocolError, Error};
     let io = |e: &std::io::Error| {

@@ -52,7 +52,9 @@ Device-side binding, expiry, and replay checks protect the per-request integrity
 
 ### Hardened profile (deferred, out of v1 implementation scope)
 
-The device verifies a grant or approval signed by a signer **not controlled by the gateway**. A gateway-held key, or any key service the gateway can freely invoke, does **not** meet this bar. The owner approval UI channel must also be independently provisioned. If this profile is enabled, there is **no silent fallback** to a gateway-only decision. Generic OIDC ID or access tokens are **not** device-verifiable tool-call grants. Hardened mode addresses authorization of execution, not E2E confidentiality of brokered data. It is not implemented in v1; the fields it needs later are reserved in §5.9.
+The device verifies a grant or approval signed by a signer **not controlled by the gateway**. A gateway-held key, or any key service the gateway can freely invoke, does **not** meet this bar. The owner approval UI channel must also be independently provisioned. If this profile is enabled, there is **no silent fallback** to a gateway-only decision. Generic OIDC ID or access tokens are **not** device-verifiable tool-call grants. Hardened mode addresses authorization of execution, not E2E confidentiality of brokered data.
+
+A device that has run `fintetherd enroll-owner-grant-key` now refuses a write whose approval signature is missing, wrong, or expired. The Standard owner page signs that approval in the browser; the gateway does not hold the private key. The page is still served by the gateway, so the independent approval channel in this paragraph is not met. Hardware-backed device keys and encrypted tool payloads are specified and are not available. Tool arguments stay plaintext on the gateway. See §5.9.
 
 ### What current code already does (not this design)
 
@@ -780,7 +782,7 @@ approved → approval_stale | cancelled          (device-side refusal after deci
 
 **HTTP gate change.** Today one admin-token gate covers all HTTP routes. v1 replaces that with per-route authentication, because `/v1/enroll` (code + proof), the owner APIs (owner credential), and `/.well-known/*` (unauthenticated) each need different rules.
 
-**Reserved for hardened mode** (ignored in v1 except to preserve shape): optional `grant_signature` and `signer_id` on `approval_decision`. v1 devices ignore these. A future hardened device that has the profile enabled must **not** accept a v1 unsigned decision as sufficient (§0).
+**Owner-signed approval.** `grant_signature` and `signer_id` on `approval_decision` are the Ed25519 signature and signer id over the canonical object `{args_digest, device_id, expires_at, nonce, request_id}`. A device with no enrolled owner key still accepts an unsigned decision. A device with an enrolled key refuses a missing, wrong, or expired signature. A password does not replace that signature. The gateway checks that a signed grant's `args_digest` matches the grant body and that `expires_at` is within 24 hours; it does not hold the owner private key, so it cannot tell a forged signature from a real one. The device check is the one the gateway cannot forge. `SealedToolPayload` names the later encryption (`hpke-x25519-hkdf-sha256-chacha20poly1305`) and is not accepted on a live tool call.
 
 ```mermaid
 sequenceDiagram

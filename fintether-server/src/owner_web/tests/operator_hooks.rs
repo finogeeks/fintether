@@ -321,6 +321,8 @@ struct Seen {
     args_digest: String,
     channel: ApprovalChannel,
     password_confirmed: bool,
+    grant_signature: Option<String>,
+    signer_id: Option<String>,
 }
 
 type Probe = Box<dyn Fn(&str) + Send + Sync>;
@@ -376,6 +378,8 @@ impl ApprovalGate for TestGate {
             args_digest: input.args_digest.to_owned(),
             channel: input.channel,
             password_confirmed: input.password_confirmed,
+            grant_signature: input.grant_signature.map(str::to_owned),
+            signer_id: input.signer_id.map(str::to_owned),
         });
         if let Some(probe) = self.during.lock().as_ref() {
             probe(input.request_id);
@@ -2064,6 +2068,8 @@ async fn operator_plane_unpairs_without_an_owner_session() {
 async fn json_approve_stores_an_owner_grant_signature() {
     let (_dir, app, _) = make();
     let o = signed_in_owner(&app, 182).await;
+    let gate = TestGate::new(false, GateMode::Allow);
+    install(&app, Some(&gate), None);
     let r = pending(&app, &o);
     let signature = "ab".repeat(64);
     let body = serde_json::json!({
@@ -2094,6 +2100,12 @@ async fn json_approve_stores_an_owner_grant_signature() {
     assert_eq!(saved.state, "approved");
     assert_eq!(saved.grant_signature.as_deref(), Some(signature.as_str()));
     assert_eq!(saved.signer_id.as_deref(), Some("owner.key"));
+    assert_eq!(
+        gate.last().grant_signature.as_deref(),
+        Some(signature.as_str())
+    );
+    assert_eq!(gate.last().signer_id.as_deref(), Some("owner.key"));
+    assert_eq!(gate.last().channel, ApprovalChannel::Json);
     let parsed: serde_json::Value = serde_json::from_str(response.body()).unwrap();
     assert_eq!(parsed["state"], "approved");
     assert_eq!(parsed["execution_available"], false);
@@ -2136,4 +2148,53 @@ async fn json_approve_rejects_a_partial_or_short_grant_signature() {
         assert_eq!(response.status(), 400, "{}", response.body());
         assert_eq!(state(&app, &o, &r), "pending");
     }
+}
+
+#[tokio::test]
+async fn approval_page_signs_in_the_browser_and_states_plaintext() {
+    let (_dir, app, _) = make();
+    let o = signed_in_owner(&app, 184).await;
+    let r = pending(&app, &o);
+    let page = call(
+        &app,
+        req(
+            "GET",
+            &format!("/approvals/{}", r.needs.request_id),
+            ORIGIN,
+            &o.cookie,
+            &[],
+        ),
+    )
+    .await;
+    assert_eq!(page.status(), 200, "{}", page.body());
+    let csp = page.headers()["content-security-policy"].to_str().unwrap();
+    assert!(csp.contains("script-src 'self'"));
+    assert!(csp.contains("connect-src 'self'"));
+    assert!(csp.contains("frame-ancestors 'none'"));
+    let body = page.body();
+    assert!(body.contains("/owner/grant-signer.js"));
+    assert!(body.contains(&format!("data-request-id=\"{}\"", r.needs.request_id)));
+    assert!(body.contains(&format!("data-args-digest=\"{}\"", r.needs.args_digest)));
+    assert!(body.contains(&format!("data-device-id=\"{}\"", r.needs.device_id)));
+    assert!(body.contains(&format!("data-expires-at=\"{}\"", r.needs.expires_at)));
+    assert!(body.contains(&format!("data-nonce=\"{}\"", r.needs.nonce)));
+    assert!(body.contains("id=\"owner-grant-approve\""));
+    assert!(body.contains(fintether_protocol::TOOL_ARGUMENTS_ARE_PLAINTEXT));
+    assert!(body.contains("A password does not replace"));
+    assert!(!body.contains("type=\"password\""));
+    let script = call(
+        &app,
+        req("GET", "/owner/grant-signer.js", ORIGIN, &o.cookie, &[]),
+    )
+    .await;
+    assert_eq!(script.status(), 200);
+    assert_eq!(
+        script.headers()["content-type"],
+        "application/javascript; charset=utf-8"
+    );
+    assert!(script
+        .body()
+        .contains(r#"{"args_digest":"sha256:ab","device_id":"device","expires_at":5000,"nonce":"nonce","request_id":"req-1"}"#));
+    let anonymous = call(&app, req("GET", "/owner/grant-signer.js", ORIGIN, "", &[])).await;
+    assert_eq!(anonymous.status(), 401);
 }

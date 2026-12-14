@@ -596,6 +596,17 @@ impl OwnerApp {
         if let Some(mount) = &mount {
             return self.owner_route(mount, peer, req, auth, diag).await;
         }
+        if path == GRANT_SIGNER_SCRIPT {
+            if req.method() != "GET" {
+                return Err(StatusCode::METHOD_NOT_ALLOWED);
+            }
+            let _session = session.ok_or(StatusCode::UNAUTHORIZED)?;
+            return Ok(response(
+                StatusCode::OK,
+                GRANT_SIGNER_JS,
+                "application/javascript; charset=utf-8",
+            ));
+        }
         if path.starts_with("/v1/approvals/") || path.starts_with("/approvals/") {
             if approval_integrator {
                 return self.approval_decision_integrator(req, hooks).await;
@@ -693,6 +704,22 @@ impl OwnerApp {
                         .to_string(),
                         "application/json",
                     ))
+                }
+                "/v1/device-posture" => {
+                    let _session = session.ok_or(StatusCode::UNAUTHORIZED)?;
+                    let body = serde_json::to_string(&fintether_protocol::DevicePosture::gateway(
+                        self.clock.now(),
+                    ))
+                    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+                    Ok(response(StatusCode::OK, &body, "application/json"))
+                }
+                "/v1/hardware-device-key" => {
+                    let _session = session.ok_or(StatusCode::UNAUTHORIZED)?;
+                    let body = serde_json::to_string(
+                        &fintether_protocol::HardwareDeviceKey::unavailable(),
+                    )
+                    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+                    Ok(response(StatusCode::OK, &body, "application/json"))
                 }
                 "/owner" if session.is_some() => Ok(account_page(session.as_ref().unwrap())),
                 "/owner" | "/owner/login" => self.login_page(&req, peer, now, diag),
@@ -1200,8 +1227,21 @@ fn response_with_form_action(
         .body(body.to_string())
         .expect("static response headers")
 }
+const GRANT_SIGNER_SCRIPT: &str = "/owner/grant-signer.js";
+const GRANT_SIGNER_JS: &str = include_str!("grant_signer.js");
+
 fn html(status: u16, body: &str) -> Response<String> {
     html_allowing_redirect(status, body, None)
+}
+fn html_with_script(status: u16, body: &str) -> Response<String> {
+    let mut result = html(status, body);
+    result.headers_mut().insert(
+        "content-security-policy",
+        "default-src 'none'; base-uri 'none'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'none'"
+            .parse()
+            .expect("static script policy"),
+    );
+    result
 }
 fn html_allowing_redirect(status: u16, body: &str, redirect: Option<&str>) -> Response<String> {
     let mut result = response_with_form_action(StatusCode::from_u16(status).unwrap(),&format!("<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>FinTether owner</title><body>{body}</body></html>"),"text/html; charset=utf-8",&form_action_value(redirect));

@@ -268,12 +268,13 @@ fn validate_request(
     }
     Ok(())
 }
-fn live(c: &Connection, owner: &Principal, origin: &str, claims: &Claims) -> Result<()> {
+fn live(c: &Connection, owner: &Principal, origin: &str, claims: &Claims, now: i64) -> Result<()> {
     if &claims.owner != owner || claims.iss != origin || claims.aud != format!("{origin}/mcp") {
         return Err(PairingError::Denied);
     }
     let grant = grants::read(c, &claims.grant_id, owner)?;
     if grant.revoked_at.is_some()
+        || grant.expired_at(now)
         || grant.client_id != claims.client_id
         || grant.device_ids != claims.device_ids
         || grant.scope != claims.scope
@@ -470,7 +471,7 @@ impl PairingStore {
             scope: grant.scope,
             exp: 0,
         };
-        live(&tx, owner, &origin, &claims)?;
+        live(&tx, owner, &origin, &claims, now)?;
         if &a.owner != owner
             || claims.device_ids != [a.device_id.clone()]
             || device.connection_count
@@ -648,6 +649,7 @@ impl PairingStore {
                     device_ids: vec![d.device_id],
                     scope: d.scope,
                 },
+                None,
                 now,
             )?;
             let claims = Claims {
@@ -749,7 +751,7 @@ impl PairingStore {
                 {
                     return Err(PairingError::Denied);
                 }
-                live(&tx, owner, &origin, &code_data.claims)?;
+                live(&tx, owner, &origin, &code_data.claims, now)?;
                 if let Some(f) = family {
                     revoke_family(&tx, &f, now, "code_reuse_detected")?;
                     tx.commit()?;
@@ -796,7 +798,7 @@ impl PairingStore {
                 {
                     return Err(PairingError::Denied);
                 }
-                live(&tx, owner, &origin, &claims)?;
+                live(&tx, owner, &origin, &claims, now)?;
                 if used {
                     revoke_family(&tx, &family, now, "refresh_reuse_detected")?;
                     tx.commit()?;
@@ -911,7 +913,7 @@ impl PairingStore {
         if expires <= now || claims.exp <= now / 1000 || revoked {
             return Err(PairingError::Denied);
         }
-        live(&tx, owner, &self.origin, &claims)?;
+        live(&tx, owner, &self.origin, &claims, now)?;
         let device = read_device(&tx, &claims.device_ids[0])?.ok_or(PairingError::Denied)?;
         Ok(McpAuthorization { claims, device })
     }
@@ -951,7 +953,7 @@ impl PairingStore {
             Ok(g) => g,
             Err(_) => return McpAccessState::GrantRevoked,
         };
-        if grant.revoked_at.is_some() {
+        if grant.revoked_at.is_some() || grant.expired_at(now_ms) {
             return McpAccessState::GrantRevoked;
         }
         if grant.client_id != claims.client_id
@@ -960,7 +962,15 @@ impl PairingStore {
         {
             return McpAccessState::PolicyDenied;
         }
-        if live(&self.connection, &claims.owner, &self.origin, &claims).is_err() {
+        if live(
+            &self.connection,
+            &claims.owner,
+            &self.origin,
+            &claims,
+            now_ms,
+        )
+        .is_err()
+        {
             return McpAccessState::PolicyDenied;
         }
         McpAccessState::Valid {

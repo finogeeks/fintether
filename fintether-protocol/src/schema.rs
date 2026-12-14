@@ -67,6 +67,18 @@ pub fn root_schemas() -> Vec<(&'static str, RootSchema)> {
             "read_call",
             schemars::schema_for!(crate::owner_read::ReadCall),
         ),
+        (
+            "device_posture",
+            schemars::schema_for!(crate::device_surface::DevicePosture),
+        ),
+        (
+            "hardware_device_key",
+            schemars::schema_for!(crate::device_surface::HardwareDeviceKey),
+        ),
+        (
+            "sealed_tool_payload",
+            schemars::schema_for!(crate::device_surface::SealedToolPayload),
+        ),
     ]
 }
 
@@ -123,8 +135,10 @@ mod tests {
             "delegate_task",
             "device_hello",
             "device_list_entry",
+            "device_posture",
             "device_rename_request",
             "device_welcome",
+            "hardware_device_key",
             "enroll_request",
             "enroll_response",
             "envelope",
@@ -133,6 +147,7 @@ mod tests {
             "pair_confirm_request",
             "pair_enroll_request",
             "read_call",
+            "sealed_tool_payload",
             "task_result",
             "tool_call_request",
         ];
