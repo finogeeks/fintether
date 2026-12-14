@@ -8,13 +8,13 @@ use tokio::process::Command;
 use tokio::sync::watch;
 
 use super::config::ToolDecl;
-#[cfg(windows)]
-use super::windows_job::ProcessJob;
 use crate::finsafe::{
     exec_meta_finsafe, policy_for_declared_tool, policy_for_environment_https_fetch,
     policy_for_environment_prep, policy_for_workspace_task, FinSafeInvoker, FinSafeRunRequest,
     PolicyRoots,
 };
+#[cfg(windows)]
+use fintether_agent::win_job::{resume_process_threads, ProcessJob};
 
 #[derive(Clone)]
 pub struct RunCommandContext {
@@ -232,11 +232,9 @@ pub async fn run_command_tool(
         }
     }
     #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const CREATE_SUSPENDED: u32 = 0x0000_0004;
-        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_SUSPENDED);
-    }
+    cmd.creation_flags(
+        fintether_agent::win_job::CREATE_NO_WINDOW | fintether_agent::win_job::CREATE_SUSPENDED,
+    );
 
     #[cfg(windows)]
     let mut job = Some(ProcessJob::new().map_err(|e| anyhow::anyhow!("windows job object: {e}"))?);
@@ -248,8 +246,7 @@ pub async fn run_command_tool(
             .expect("job")
             .assign_process_id(pid)
             .map_err(|e| anyhow::anyhow!("assign process to job: {e}"))?;
-        super::windows_job::resume_process_threads(pid)
-            .map_err(|e| anyhow::anyhow!("resume suspended child: {e}"))?;
+        resume_process_threads(pid).map_err(|e| anyhow::anyhow!("resume suspended child: {e}"))?;
     }
     let pid = child.id();
     #[cfg(unix)]
@@ -277,7 +274,7 @@ pub async fn run_command_tool(
                     #[cfg(windows)]
                     {
                         if let Some(j) = job.take() {
-                            j.terminate_all();
+                            let _ = j.terminate_all();
                             drop(j);
                         }
                     }
@@ -294,7 +291,7 @@ pub async fn run_command_tool(
                         #[cfg(windows)]
                         {
                             if let Some(j) = job.take() {
-                                j.terminate_all();
+                                let _ = j.terminate_all();
                                 drop(j);
                             }
                         }
