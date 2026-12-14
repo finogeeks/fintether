@@ -377,8 +377,13 @@ Generated artifacts (run `cargo run -p fintether-protocol --bin export-schemas -
 | `envelope` | Signed WS wire envelope |
 | `device_hello` | Device session hello |
 | `device_welcome` | Gateway welcome after auth |
+| `device_posture` | Device key backing and the plaintext-payload disclosure |
+| `hardware_device_key` | Hardware-backed device key status (`available: false` in this release) |
+| `sealed_tool_payload` | Reserved HPKE seal. Not accepted on a live tool call |
 
 File: `fintether-protocol/artifacts/schemas.json`
+
+`SealedToolPayload` is `version`, `algorithm` (`hpke-x25519-hkdf-sha256-chacha20poly1305`), `recipient` (`device` or `owner`), `encapsulated_key`, `ciphertext`, and `aad_digest`. Live `ReadCall` and MCP `call_device_tool` do not carry it. Tool arguments and results pass through the gateway in plaintext. The gateway can read them until encrypted payloads ship.
 
 ---
 
@@ -432,18 +437,26 @@ never owner authentication. The session is rechecked after worker acquisition.
 
 | Route | Contract |
 |---|---|
-| GET `/owner/grants` | Owner-cookie HTML. Inert GET, escaped client host/identifier, device, tool names and `grant_kind`; all clients labelled **Unverified**. Explicit create/revoke forms; no wildcard grant. Listed rows include explicit grants and `current_device_default` history; a disabled default shows a re-enable review link, which never itself restores permission. No identity metadata is fetched. |
-| GET `/v1/grants` | Owner cookie; JSON array of this full Principal's grants, including revoked history and any `current_device_default` grants from the bootstrap flow below. |
-| POST `/v1/grants` | Owner cookie, exact Origin, password authentication at most 15 minutes old, CSRF. JSON `{client_id,device_ids:[device_id],scope:[tool_name,...]}` plus `X-CSRF-Token`; alternatively form `csrf,client_id,device_id,scope` (space-separated tools). Exactly **one** currently owned, enrolled, non-denylisted device per grant. Returns201 with the grant, never credentials. An identical live intent returns the existing grant ID without widening or another event. |
+| GET `/owner/grants` | Owner-cookie HTML. Inert GET, escaped client host/identifier, device, tool names and `grant_kind`; all clients labelled **Unverified**. The page loads `/owner/grant-signer.js` and signs a new explicit grant in the browser (1 hour or 24 hours). A password does not replace the signature. The page states that tool arguments are plaintext. Listed rows include explicit grants and `current_device_default` history; a disabled default shows a re-enable review link, which never itself restores permission. No identity metadata is fetched. |
+| GET `/owner/grant-signer.js` | Owner cookie. Same-origin script that signs approvals and grants. Anonymous GET is 401. |
+| GET `/v1/grants` | Owner cookie; JSON array of this full Principal's grants, including revoked history and any `current_device_default` grants from the bootstrap flow below. A signed grant also includes `expires_at`, `grant_signature`, and `signer_id`. |
+| GET `/v1/device-posture` | Owner cookie. JSON `DevicePosture` from the gateway's clock: payloads are plaintext, hardware backing is unavailable. Bearer credentials are 401. |
+| GET `/v1/hardware-device-key` | Owner cookie. JSON `HardwareDeviceKey` with `available: false` and `reason: hardware_backend_not_enrolled`. The live device key remains the file `device.key`. |
+| POST `/v1/grants` | Owner cookie, exact Origin, password authentication at most 15 minutes old, CSRF. JSON `{client_id,device_ids:[device_id],scope:[tool_name,...]}` plus `X-CSRF-Token`. Optional owner signature, all six or none: `request_id` (26 alphanumeric), `args_digest` (`sha256:` of the canonical `{client_id,device_id,scope}` with scope sorted), `expires_at` (unix ms, after now and at most 24 hours plus 10 minutes of skew), `nonce` (32 lowercase hex), `grant_signature` (128 lowercase hex), `signer_id`. A partial set is 400. The gateway checks shape, expiry, and the digest. It does not hold the owner private key. Form `csrf,client_id,device_id,scope` stays unsigned. Exactly **one** currently owned, enrolled, non-denylisted device per grant. Returns201 with the grant, never credentials. An identical live intent returns the existing grant ID without widening or another event. |
 | POST `/v1/grants/revoke` | Same fresh-owner/Origin/CSRF gates. JSON `{grant_id}` or form `csrf,grant_id`;200 with revoked grant. Idempotent for that owner's existing grant; original revocation time retained. |
 
 Grant response: `grant_id,owner` (full Principal), `client_id,device_ids,scope,
 grant_kind` (`"explicit"` for create/identical-intent reuse from these routes,
 or `"current_device_default"` for a first-party default listed from the bootstrap
 flow below), `created_at,revoked_at` (Unix milliseconds; revoked_at may
-be null). IDs are identifiers, **not bearer credentials**. Explicit grants do
-not expire by themselves; future OAuth access/refresh credentials require their
-separate lifetimes. This grant-management slice itself issues no credentials; the separate OAuth flow below now supplies guarded issuance/refresh.
+be null). A signed grant also returns `expires_at`, `grant_signature`, and
+`signer_id`. IDs are identifiers, **not bearer credentials**. Unsigned explicit
+grants, including OAuth consent, do not expire by themselves. A signed grant
+stops being live after `expires_at`. Future OAuth access/refresh credentials
+require their separate lifetimes. This grant-management slice itself issues no
+credentials; the separate OAuth flow below now supplies guarded issuance/refresh.
+An unsigned grant does not authorize a write on a device that has an enrolled
+owner key: that write still needs the per-call approval signature.
 
 Current client identifiers must be HTTPS metadata-document URLs with a host and
 non-root path, <=2048 bytes, without userinfo, query or fragment. This records
@@ -745,8 +758,8 @@ alone does not authorize a tool call.
 | Route | Contract |
 |---|---|
 | GET `/v1/approvals/{request_id}` | Owner cookie. `request_id` is a ULID; any other path shape is404. Returns200 JSON of the durable record for this Principal, including `state`, `client_name`, `call` and `needs` (`request_id`, tool, intent, `args_digest`, device-generated `summary`/`target`, `expires_at`). Unknown request404; a record owned by a different Principal403. |
-| GET `/approvals/{request_id}` | Same owner cookie and ID rule;200 HTML. Clients are labelled unverified. Device summary and target are escaped, not redacted. A pending page includes a CSRF-protected form posting to `/v1/approvals/{request_id}/decision`. |
-| POST `/v1/approvals/{request_id}/decision` | Fresh owner cookie (password authentication at most15 minutes old), exact Origin and CSRF. JSON `{request_id,args_digest,decision}` plus `X-CSRF-Token`, or form `csrf,request_id,args_digest,decision`. `decision` is `approve` or `deny`. The path ID must equal the body `request_id`. Returns200 JSON `{request_id,state,execution_available}`. HTML `/approvals/…/decision` is not a decision route. |
+| GET `/approvals/{request_id}` | Same owner cookie and ID rule;200 HTML. Clients are labelled unverified. Device summary and target are escaped, not redacted. A pending page loads `/owner/grant-signer.js` and offers Approve, which signs `{request_id, args_digest, device_id, expires_at, nonce}` and POSTs JSON. Deny stays a CSRF form. The page states that tool arguments are plaintext and that a password does not replace the signature. There is no password field. |
+| POST `/v1/approvals/{request_id}/decision` | Fresh owner cookie (password authentication at most15 minutes old), exact Origin and CSRF. JSON `{request_id,args_digest,decision}` plus optional `grant_signature` (128 lowercase hex) and `signer_id`, and `X-CSRF-Token`. Form `csrf,request_id,args_digest,decision` sends no signature. `decision` is `approve` or `deny`. A JSON body must not include `password`. The path ID must equal the body `request_id`. Returns200 JSON `{request_id,state,execution_available}`. HTML `/approvals/…/decision` is not a decision route. The gateway stores the signature and forwards it. The device verifies it when an owner key is enrolled. |
 
 A decision continues only the exact paused operation; it never creates permission
 for future calls. Stale owner freshness is401; bad CSRF/Origin403; malformed

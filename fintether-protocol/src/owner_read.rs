@@ -159,10 +159,13 @@ pub struct ApprovalDecision {
     pub decision: String,
     pub expires_at: i64,
     pub decided_at: i64,
-    /// Reserved for a later hardened edition. v1 devices ignore these when present (§5.9).
+    /// Owner Ed25519 signature over [`owner_grant_signature_bytes`].
+    /// With no enrolled owner key the device ignores it. After
+    /// `fintetherd enroll-owner-grant-key`, a missing, wrong, or expired
+    /// signature refuses the write. A password is not a substitute.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant_signature: Option<String>,
-    /// Reserved for a later hardened edition. v1 devices ignore these when present (§5.9).
+    /// Signer id enrolled with the owner grant key. Present only with `grant_signature`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signer_id: Option<String>,
 }
@@ -232,8 +235,14 @@ impl ApprovalDecision {
     }
 }
 
+/// Longest lifetime of an owner-signed agent grant, measured from gateway time.
+pub const OWNER_SIGNED_GRANT_MAX_MS: i64 = 86_400_000;
+/// Extra room so a browser clock a few minutes ahead of the gateway still fits.
+pub const OWNER_SIGNED_GRANT_SKEW_MS: i64 = 600_000;
+
 /// Canonical bytes an owner-held key signs for one approval or grant.
-/// The signed object is exactly `{request_id, args_digest, device_id, expires_at, nonce}`.
+/// The signed object is exactly `{request_id, args_digest, device_id, expires_at, nonce}`
+/// in RFC 8785 order: `args_digest`, `device_id`, `expires_at`, `nonce`, `request_id`.
 pub fn owner_grant_signature_bytes(
     request_id: &str,
     args_digest: &str,
@@ -256,6 +265,29 @@ pub fn owner_grant_signature_bytes(
         expires_at,
         nonce,
     })
+}
+
+/// `sha256:` digest of the grant body an owner signs, via [`owner_grant_signature_bytes`].
+/// Scope is sorted so the browser and the gateway hash the same bytes.
+pub fn owner_grant_args_digest(
+    client_id: &str,
+    device_id: &str,
+    scope: &[String],
+) -> Result<String, serde_json::Error> {
+    #[derive(Serialize)]
+    struct Body<'a> {
+        client_id: &'a str,
+        device_id: &'a str,
+        scope: &'a [String],
+    }
+    let mut scope = scope.to_vec();
+    scope.sort();
+    let bytes = serde_jcs::to_vec(&Body {
+        client_id,
+        device_id,
+        scope: &scope,
+    })?;
+    Ok(format!("sha256:{}", hex::encode(Sha256::digest(bytes))))
 }
 
 /// Both absent is an unsigned v1 decision. Both present must be a 64-byte
@@ -659,6 +691,10 @@ mod tests {
         let key = ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]);
         let bytes =
             owner_grant_signature_bytes("req-1", "sha256:ab", "device", 5_000, "nonce").unwrap();
+        assert_eq!(
+            std::str::from_utf8(&bytes).unwrap(),
+            r#"{"args_digest":"sha256:ab","device_id":"device","expires_at":5000,"nonce":"nonce","request_id":"req-1"}"#
+        );
         let signature = hex::encode(key.sign(&bytes).to_bytes());
         assert!(owner_grant_fields_well_formed(
             Some(&signature),
@@ -702,5 +738,42 @@ mod tests {
             ),
             "expires_at equal to now is already expired"
         );
+    }
+
+    #[test]
+    fn owner_grant_args_digest_sorts_scope_and_matches_jcs() {
+        let digest = owner_grant_args_digest(
+            "https://client.example/client.json",
+            "device-1",
+            &["fs_write".into(), "fs_read".into()],
+        )
+        .unwrap();
+        let json = br#"{"client_id":"https://client.example/client.json","device_id":"device-1","scope":["fs_read","fs_write"]}"#;
+        let expected = format!("sha256:{}", hex::encode(Sha256::digest(json)));
+        assert_eq!(digest, expected);
+        // Same bytes as grant_signer.js canonicalGrantBody + sha256Label.
+        assert_eq!(
+            digest,
+            "sha256:8d2309bff237b12ff8418c135ca409752ce791c19c2757965a65700e8673cf93"
+        );
+    }
+
+    #[test]
+    fn browser_webcrypto_signature_verifies_on_the_canonical_approval() {
+        // Node WebCrypto Ed25519 over the locked sample in grant_signer.js.
+        let raw = hex::decode("f06acca2b346d6f29778fd77cc9d6884df315d6f8bc4de1bd1fa8a9acec919aa")
+            .unwrap();
+        let key = VerifyingKey::from_bytes(raw.as_slice().try_into().unwrap()).unwrap();
+        let signature = "559a41cb5382591be5f1b10c550f5a2219de7a46a4a42ec24be4d9a338d26a650cbfe724e370a8445235ebf927cccccd602ed5e0eaae0df5c836a4712b8f1706";
+        assert!(verify_owner_grant_signature(
+            &key,
+            signature,
+            "req-1",
+            "sha256:ab",
+            "device",
+            5_000,
+            "nonce",
+            4_000,
+        ));
     }
 }

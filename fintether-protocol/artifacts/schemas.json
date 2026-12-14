@@ -36,7 +36,7 @@
         "type": "integer"
       },
       "grant_signature": {
-        "description": "Reserved for a later hardened edition. v1 devices ignore these when present (§5.9).",
+        "description": "Owner Ed25519 signature over [`owner_grant_signature_bytes`]. With no enrolled owner key the device ignores it. After `fintetherd enroll-owner-grant-key`, a missing, wrong, or expired signature refuses the write. A password is not a substitute.",
         "type": [
           "string",
           "null"
@@ -52,7 +52,7 @@
         "type": "string"
       },
       "signer_id": {
-        "description": "Reserved for a later hardened edition. v1 devices ignore these when present (§5.9).",
+        "description": "Signer id enrolled with the owner grant key. Present only with `grant_signature`.",
         "type": [
           "string",
           "null"
@@ -270,6 +270,12 @@
       "device_id": {
         "type": "string"
       },
+      "display_name": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
       "paused_request_ids": {
         "items": {
           "type": "string"
@@ -351,6 +357,62 @@
       "platform"
     ],
     "title": "DeviceListEntry",
+    "type": "object"
+  },
+  "device_posture": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false,
+    "description": "What this device can prove about its key and about payload confidentiality.",
+    "properties": {
+      "device_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "hardware_key_available": {
+        "type": "boolean"
+      },
+      "key_backing": {
+        "description": "`file` when `device.key` is the live key. `absent` when that file is missing.",
+        "type": "string"
+      },
+      "measured_at": {
+        "format": "int64",
+        "type": "integer"
+      },
+      "owner_grant_signer": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "payload_encryption": {
+        "description": "False until [`SealedToolPayload`] is accepted on a live tool call.",
+        "type": "boolean"
+      },
+      "plaintext_disclosure": {
+        "type": "string"
+      },
+      "plaintext_tool_payloads": {
+        "type": "boolean"
+      },
+      "public_key": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "hardware_key_available",
+      "key_backing",
+      "measured_at",
+      "payload_encryption",
+      "plaintext_disclosure",
+      "plaintext_tool_payloads"
+    ],
+    "title": "DevicePosture",
     "type": "object"
   },
   "device_rename_request": {
@@ -569,6 +631,12 @@
               "device_id": {
                 "type": "string"
               },
+              "display_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "kind": {
                 "enum": [
                   "hello"
@@ -774,6 +842,12 @@
           },
           {
             "properties": {
+              "display_name": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "kind": {
                 "enum": [
                   "heartbeat"
@@ -1717,6 +1791,46 @@
     "title": "Reply",
     "type": "object"
   },
+  "hardware_device_key": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false,
+    "description": "Hardware-backed device key. `available` is false until a module is enrolled.",
+    "properties": {
+      "algorithm": {
+        "type": "string"
+      },
+      "available": {
+        "type": "boolean"
+      },
+      "backing": {
+        "type": "string"
+      },
+      "live_device_key": {
+        "description": "`file` while the live device key remains `device.key`.",
+        "type": "string"
+      },
+      "public_key": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "reason": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "algorithm",
+      "available",
+      "backing",
+      "live_device_key"
+    ],
+    "title": "HardwareDeviceKey",
+    "type": "object"
+  },
   "key_proof_payload": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "additionalProperties": false,
@@ -2057,6 +2171,47 @@
       "tool"
     ],
     "title": "ReadCall",
+    "type": "object"
+  },
+  "sealed_tool_payload": {
+    "$schema": "http://json-schema.org/draft-07/schema#",
+    "additionalProperties": false,
+    "description": "Reserved seal for one tool-argument or tool-result blob.\n\nLive `ReadCall` and MCP `call_device_tool` do not carry this object. Arguments and results on those paths are plaintext the gateway can read. A later release encrypts to the device key and the owner key with [`PAYLOAD_ENCRYPTION_ALGORITHM`], binds the ciphertext to the call with `aad_digest`, and only then may set [`DevicePosture::payload_encryption`].",
+    "properties": {
+      "aad_digest": {
+        "description": "`sha256:` of the call binding (`request_id`, `device_id`, `args_digest`).",
+        "type": "string"
+      },
+      "algorithm": {
+        "type": "string"
+      },
+      "ciphertext": {
+        "description": "Base64 ciphertext and tag.",
+        "type": "string"
+      },
+      "encapsulated_key": {
+        "description": "Base64 HPKE encapsulated key.",
+        "type": "string"
+      },
+      "recipient": {
+        "description": "`device` or `owner`.",
+        "type": "string"
+      },
+      "version": {
+        "format": "uint32",
+        "minimum": 0.0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "aad_digest",
+      "algorithm",
+      "ciphertext",
+      "encapsulated_key",
+      "recipient",
+      "version"
+    ],
+    "title": "SealedToolPayload",
     "type": "object"
   },
   "task_result": {

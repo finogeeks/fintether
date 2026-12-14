@@ -147,6 +147,8 @@ curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/instal
 | On the device | `access.toml`. Listed entries run when called; unlisted names are refused, even if the gateway forwards them. An edited file is refused until you approve it at a terminal (`fintetherd approve-access`). `in` is a starting directory unless you run the device with FinShield, a separate product, which confines commands to their folders |
 | Stopping and records | A call stops when the agent stops waiting, when the bind is revoked, or at its time limit, with everything it started. The device and the gateway each keep a tamper-evident log of calls, without command lines or output |
 | Revoke | The agent can drop a device (`POST /v1/device-binds/revoke`). Widening what a device allows is done only on that device |
+| Owner-signed writes | After `fintetherd enroll-owner-grant-key`, the device refuses a write unless the owner page signed that exact call. A password does not replace the signature. Until a key is enrolled, the device still accepts the gateway's decision |
+| Tool arguments | Tool arguments and results pass through the gateway in plaintext. The gateway can read them until encrypted payloads ship |
 
 Details: [security checklist](docs/gateway-setup.md#security-checklist), [SECURITY.md](SECURITY.md).
 

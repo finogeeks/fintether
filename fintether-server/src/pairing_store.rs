@@ -14,7 +14,7 @@ pub(crate) use approvals::ApprovalKeys;
 pub use approvals::ApprovalRecord;
 pub(crate) use defaults::DefaultAdmission;
 mod oauth;
-pub use grants::{AgentGrant, CreateGrant};
+pub use grants::{AgentGrant, CreateGrant, OwnerSignatureInput};
 pub(crate) use oauth::validate_redirect as validate_oauth_redirect;
 pub use oauth::McpAccessState;
 pub(crate) use oauth::McpAuthorization;

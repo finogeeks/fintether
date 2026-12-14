@@ -21,11 +21,38 @@ pub struct AgentGrant {
     pub grant_kind: &'static str,
     pub created_at: i64,
     pub revoked_at: Option<i64>,
+    /// Set only when the owner page signed this grant. Unsigned grants do not expire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_signature: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer_id: Option<String>,
+}
+
+impl AgentGrant {
+    /// An unsigned grant does not expire. A signed grant expires at `expires_at`.
+    pub fn expired_at(&self, now: i64) -> bool {
+        self.expires_at.is_some_and(|expires| now > expires)
+    }
+}
+
+/// Owner signature fields for one explicit grant. The device key check uses the
+/// same canonical bytes as an approval. The gateway checks shape, expiry, and
+/// that `args_digest` is this grant; it does not hold the owner's private key.
+pub struct OwnerSignatureInput {
+    pub request_id: String,
+    pub args_digest: String,
+    pub expires_at: i64,
+    pub nonce: String,
+    pub grant_signature: String,
+    pub signer_id: String,
 }
 pub(super) fn initialize(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch("CREATE TABLE IF NOT EXISTS agent_grants(grant_id TEXT PRIMARY KEY,owner TEXT NOT NULL,client_id TEXT NOT NULL,device_id TEXT NOT NULL,scope TEXT NOT NULL,created INTEGER NOT NULL,revoked INTEGER);
         CREATE INDEX IF NOT EXISTS agent_grants_owner ON agent_grants(owner,created);
-        CREATE TABLE IF NOT EXISTS agent_grant_events(sequence INTEGER PRIMARY KEY,kind TEXT NOT NULL,grant_id TEXT NOT NULL,at INTEGER NOT NULL);")?;
+        CREATE TABLE IF NOT EXISTS agent_grant_events(sequence INTEGER PRIMARY KEY,kind TEXT NOT NULL,grant_id TEXT NOT NULL,at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS owner_signed_grants(grant_id TEXT PRIMARY KEY,request_id TEXT NOT NULL,args_digest TEXT NOT NULL,nonce TEXT NOT NULL,expires_at INTEGER NOT NULL,grant_signature TEXT NOT NULL,signer_id TEXT NOT NULL);")?;
     Ok(())
 }
 fn validate(request: &mut CreateGrant) -> Result<()> {
@@ -78,6 +105,13 @@ pub(super) fn read(connection: &Connection, id: &str, owner: &Principal) -> Resu
         [id],
         |r| r.get(0),
     )?;
+    let signed: Option<(i64, String, String)> = connection
+        .query_row(
+            "SELECT expires_at,grant_signature,signer_id FROM owner_signed_grants WHERE grant_id=?1",
+            [id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
     Ok(AgentGrant {
         grant_id: id.into(),
         owner: owner.clone(),
@@ -91,6 +125,9 @@ pub(super) fn read(connection: &Connection, id: &str, owner: &Principal) -> Resu
         },
         created_at,
         revoked_at,
+        expires_at: signed.as_ref().map(|row| row.0),
+        grant_signature: signed.as_ref().map(|row| row.1.clone()),
+        signer_id: signed.as_ref().map(|row| row.2.clone()),
     })
 }
 pub(super) fn owned_device(connection: &Connection, owner: &Principal, id: &str) -> Result<()> {
@@ -119,7 +156,23 @@ impl PairingStore {
         let tx = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let result = create_in_transaction(&tx, owner, &mut request, now)?;
+        let result = create_in_transaction(&tx, owner, &mut request, None, now)?;
+        tx.commit()?;
+        Ok(result)
+    }
+    /// Same as [`Self::create_grant`]. `signed` is required to be well formed
+    /// for this grant body and to expire within 24 hours.
+    pub fn create_grant_with_owner_signature(
+        &mut self,
+        owner: &Principal,
+        mut request: CreateGrant,
+        signed: Option<OwnerSignatureInput>,
+        now: i64,
+    ) -> Result<AgentGrant> {
+        let tx = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let result = create_in_transaction(&tx, owner, &mut request, signed.as_ref(), now)?;
         tx.commit()?;
         Ok(result)
     }
@@ -234,10 +287,14 @@ pub(super) fn create_in_transaction(
     tx: &Transaction<'_>,
     owner: &Principal,
     request: &mut CreateGrant,
+    signed: Option<&OwnerSignatureInput>,
     now: i64,
 ) -> Result<AgentGrant> {
     validate_time(now)?;
     validate(request)?;
+    if let Some(signed) = signed {
+        validate_owner_signature(request, signed, now)?;
+    }
     owned_device(tx, owner, &request.device_ids[0])?;
     let scope = serde_json::to_string(&request.scope).map_err(|_| PairingError::Storage)?;
     let prior: Option<String> = tx.query_row("SELECT grant_id FROM agent_grants WHERE owner=?1 AND client_id=?2 AND device_id=?3 AND scope=?4 AND revoked IS NULL AND NOT EXISTS(SELECT 1 FROM default_grant_ids d WHERE d.grant_id=agent_grants.grant_id)",params![owner_json(owner)?,request.client_id,request.device_ids[0],scope],|r|r.get(0)).optional()?;
@@ -268,7 +325,70 @@ pub(super) fn create_in_transaction(
         "INSERT INTO agent_grant_events(kind,grant_id,at) VALUES('grant_created',?1,?2)",
         params![id, now],
     )?;
+    if let Some(signed) = signed {
+        accept_owner_signature(tx, &id, request, signed, now)?;
+    }
     read(tx, &id, owner)
+}
+
+fn validate_owner_signature(
+    request: &CreateGrant,
+    signed: &OwnerSignatureInput,
+    now: i64,
+) -> Result<()> {
+    if signed.request_id.len() != 26
+        || !signed.request_id.bytes().all(|b| b.is_ascii_alphanumeric())
+        || signed.nonce.len() != 32
+        || !signed
+            .nonce
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+        || signed.expires_at <= now
+        || signed.expires_at
+            > now.saturating_add(
+                fintether_protocol::owner_read::OWNER_SIGNED_GRANT_MAX_MS
+                    + fintether_protocol::owner_read::OWNER_SIGNED_GRANT_SKEW_MS,
+            )
+        || !fintether_protocol::owner_read::owner_grant_fields_well_formed(
+            Some(&signed.grant_signature),
+            Some(&signed.signer_id),
+        )
+    {
+        return Err(PairingError::Invalid);
+    }
+    let expected = fintether_protocol::owner_read::owner_grant_args_digest(
+        &request.client_id,
+        &request.device_ids[0],
+        &request.scope,
+    )
+    .map_err(|_| PairingError::Invalid)?;
+    if signed.args_digest != expected {
+        return Err(PairingError::Invalid);
+    }
+    Ok(())
+}
+
+fn accept_owner_signature(
+    tx: &Transaction<'_>,
+    grant_id: &str,
+    request: &CreateGrant,
+    signed: &OwnerSignatureInput,
+    now: i64,
+) -> Result<()> {
+    validate_owner_signature(request, signed, now)?;
+    tx.execute(
+        "INSERT INTO owner_signed_grants(grant_id,request_id,args_digest,nonce,expires_at,grant_signature,signer_id) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+        params![
+            grant_id,
+            signed.request_id,
+            signed.args_digest,
+            signed.nonce,
+            signed.expires_at,
+            signed.grant_signature,
+            signed.signer_id
+        ],
+    )?;
+    Ok(())
 }
 
 #[cfg(all(test, unix))]

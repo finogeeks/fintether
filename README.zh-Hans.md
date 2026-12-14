@@ -147,6 +147,8 @@ curl -fsSL "https://raw.githubusercontent.com/finogeeks/fintether/v${VER}/instal
 | 设备上 | `access.toml`。列出的条目在被调用时运行；未列出的名字会被拒绝，即使网关转发了它们。文件被修改后，在你到终端上批准（`fintetherd approve-access`）之前会被拒绝。`in` 是起始目录；如果用 FinShield（另一个产品）运行设备，命令会被限制在各自的文件夹内 |
 | 停止与记录 | 智能体不再等待、绑定被撤销或到达时限时，调用连同它启动的一切都会停止。设备和网关各自保存一份可发现篡改的调用日志，不含命令行和输出 |
 | 撤销 | 智能体可以移除一台设备（`POST /v1/device-binds/revoke`）。扩大一台设备允许的范围只能在那台设备上进行 |
+| 所有者签名的写入 | 在设备上执行 `fintetherd enroll-owner-grant-key` 之后，除非所有者页面为这一次调用签了名，设备会拒绝写入。密码不能代替这个签名。在登记密钥之前，设备仍接受网关的决定 |
+| 工具参数 | 工具参数和结果以明文经过网关。在加密载荷发布之前，网关可以读到它们 |
 
 详情：[安全检查清单](docs/gateway-setup.zh-Hans.md#安全检查清单)、[SECURITY.md](SECURITY.md)。
 

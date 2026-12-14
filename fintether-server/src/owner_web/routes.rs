@@ -24,6 +24,8 @@ pub(crate) const BUILTIN_ROUTES: &[(&str, Match)] = &[
     ("/v1/diagnostics/device", Match::Exact),
     ("/v1/devices/unpair", Match::Exact),
     ("/v1/devices/revoke", Match::Exact),
+    ("/v1/device-posture", Match::Exact),
+    ("/v1/hardware-device-key", Match::Exact),
     // gateway.rs (legacy bearer listener; same names reserved).
     ("/v1/devices", Match::Exact),
     ("/v1/devices/online", Match::Exact),
@@ -77,6 +79,7 @@ pub(crate) const BUILTIN_ROUTES: &[(&str, Match)] = &[
     ("/owner/upgrade", Match::Exact),
     ("/owner/devices", Match::Exact),
     ("/owner/diagnostics", Match::Exact),
+    ("/owner/grant-signer.js", Match::Exact),
     ("/owner/grants", Match::Exact),
     ("/owner/grants/default/reenable/", Match::Prefix),
 ];

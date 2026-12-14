@@ -267,6 +267,11 @@ mod tests {
 pub(super) fn load_existing(dir: &Path) -> Result<FileKeyStore> {
     existing(&dir.join("device.key"))?.ok_or_else(unavailable)
 }
+
+/// `Ok(None)` when `device.key` is absent. A present but unreadable key is `Err`.
+pub(super) fn open_device_key(dir: &Path) -> Result<Option<FileKeyStore>> {
+    existing(&dir.join("device.key"))
+}
 /// Caller holds the per-directory flock. Reserve locally before dialing; a
 /// refused peer may spend a counter but can never lower it or rewrite pins.
 pub(super) fn reserve_connection_count(dir: &Path) -> Result<u64> {

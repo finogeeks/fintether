@@ -213,8 +213,11 @@ It shows the agent and how many devices it can reach, and asks `Approve this sig
 | `fintetherd connect [--data-dir PATH] [--execution-backend finsafe --finsafe-bin PATH]` | Connect to the gateway and stay connected. With the FinShield options, confine every command |
 | `fintetherd approve-access [--data-dir PATH]` | Show what `access.toml` allows and approve it after an edit |
 | `fintetherd approve-signin [--data-dir PATH]` | Approve a new sign-in for the agent this device is bound to |
+| `fintetherd enroll-owner-grant-key --signer-id ID --public-key HEX [--data-dir PATH]` | Store the owner page's Ed25519 public key. Later writes need that key's signature. Requires a terminal and the exact line `enroll`. A password does not replace the signature |
+| `fintetherd device-posture [--data-dir PATH]` | Print this device's key, enrolled owner signer, and the plaintext-payload disclosure |
+| `fintetherd hardware-device-key [--data-dir PATH]` | Print that no hardware-backed device key is enrolled. The live key stays `device.key` |
 
-`install` accepts `--name` in addition to `--data-dir`. `rename` requires `--name` and `--data-dir`. `approve-access` and `approve-signin` only take `--data-dir`. Other options on `fintetherd --help` belong to an older developer mode and are not part of this setup.
+`install` accepts `--name` in addition to `--data-dir`. `rename` requires `--name` and `--data-dir`. `approve-access` and `approve-signin` only take `--data-dir`. `enroll-owner-grant-key` requires `--signer-id` and `--public-key`. Other options on `fintetherd --help` belong to an older developer mode and are not part of this setup.
 
 ## Troubleshooting
 
