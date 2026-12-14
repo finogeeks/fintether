@@ -585,7 +585,11 @@ impl TempShot {
             use std::os::unix::fs::DirBuilderExt;
             std::fs::DirBuilder::new().mode(0o700).create(&dir).ok()?;
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            fintether_runtime::private_fs::ensure_dir(&dir).ok()?;
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             std::fs::create_dir(&dir).ok()?;
         }
@@ -610,6 +614,10 @@ fn read_image_file(path: &Path) -> Result<Option<ImageOutput>, &'static str> {
     if !meta.is_file() {
         return Ok(None);
     }
+    #[cfg(windows)]
+    if fintether_runtime::private_fs::check_file(path).is_err() {
+        return Err("unavailable");
+    }
     if meta.len() > MAX_IMAGE_BYTES as u64 {
         return Err("image_limit");
     }
@@ -623,7 +631,6 @@ fn read_image_file(path: &Path) -> Result<Option<ImageOutput>, &'static str> {
     }))
 }
 
-#[cfg(unix)]
 pub async fn run<F>(
     entry: &AllowEntry,
     spec: &ComputerSpec,
@@ -648,31 +655,35 @@ where
     }
 }
 
-#[cfg(unix)]
 struct Group {
     child: tokio::process::Child,
+    #[cfg(unix)]
     pgid: Option<i32>,
+    #[cfg(windows)]
+    job: Option<crate::win_job::ProcessJob>,
 }
 
-#[cfg(unix)]
 impl Group {
     fn kill(&mut self) {
+        #[cfg(unix)]
         if let Some(pgid) = self.pgid.take() {
             unsafe {
                 libc::kill(-pgid, libc::SIGKILL);
             }
         }
+        #[cfg(windows)]
+        if let Some(job) = self.job.take() {
+            let _ = job.terminate_all();
+        }
     }
 }
 
-#[cfg(unix)]
 impl Drop for Group {
     fn drop(&mut self) {
         self.kill();
     }
 }
 
-#[cfg(unix)]
 fn spawn_group(
     program: &Path,
     args: &[String],
@@ -688,14 +699,53 @@ fn spawn_group(
         .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .process_group(0);
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(crate::win_job::CREATE_SUSPENDED);
+    }
     let child = cmd.spawn().map_err(|_| ())?;
-    let pgid = child.id().and_then(|id| i32::try_from(id).ok());
-    Ok(Group { child, pgid })
+    #[cfg(unix)]
+    {
+        let pgid = child.id().and_then(|id| i32::try_from(id).ok());
+        Ok(Group { child, pgid })
+    }
+    #[cfg(windows)]
+    {
+        let Some(pid) = child.id() else {
+            return Err(());
+        };
+        let job = match crate::win_job::ProcessJob::new() {
+            Ok(job) => job,
+            Err(_) => {
+                let _ = crate::win_job::terminate_pid(pid);
+                return Err(());
+            }
+        };
+        if job
+            .assign_process_id(pid)
+            .and_then(|_| crate::win_job::resume_process_threads(pid))
+            .is_err()
+        {
+            let _ = crate::win_job::terminate_pid(pid);
+            let _ = job.terminate_all();
+            return Err(());
+        }
+        Ok(Group {
+            child,
+            job: Some(job),
+        })
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = child;
+        Err(())
+    }
 }
 
-#[cfg(unix)]
 async fn read_capped(
     mut reader: impl tokio::io::AsyncRead + Unpin,
     text_limit: usize,
@@ -734,7 +784,6 @@ async fn read_capped(
 
 /// Wait until the child exits, the pipes hit a cap, the call is cancelled, or
 /// the entry timeout. The process group is killed on every stop.
-#[cfg(unix)]
 async fn wait_group(
     group: &mut Group,
     stdout: impl tokio::io::AsyncRead + Unpin + Send + 'static,
@@ -812,7 +861,6 @@ async fn wait_group(
     }
 }
 
-#[cfg(unix)]
 struct Waited {
     status: Option<std::process::ExitStatus>,
     stdout: (Vec<u8>, bool),
@@ -821,7 +869,6 @@ struct Waited {
     cancelled: bool,
 }
 
-#[cfg(unix)]
 async fn finish_read(task: tokio::task::JoinHandle<(Vec<u8>, bool)>) -> (Vec<u8>, bool) {
     match tokio::time::timeout(Duration::from_secs(2), task).await {
         Ok(Ok(value)) => value,
@@ -829,7 +876,6 @@ async fn finish_read(task: tokio::task::JoinHandle<(Vec<u8>, bool)>) -> (Vec<u8>
     }
 }
 
-#[cfg(unix)]
 async fn run_cli<F>(
     entry: &AllowEntry,
     spec: &ComputerSpec,
@@ -966,7 +1012,6 @@ fn trim_text(text: &str, max: usize) -> String {
     text[..cut].to_string()
 }
 
-#[cfg(unix)]
 fn classify_stdout(bytes: &[u8]) -> (String, Option<ImageOutput>) {
     if let Some(mime) = image_mime(bytes) {
         if bytes.len() > MAX_IMAGE_BYTES {
@@ -989,7 +1034,6 @@ fn classify_stdout(bytes: &[u8]) -> (String, Option<ImageOutput>) {
     (trim_text(&full, MAX_OUTPUT), None)
 }
 
-#[cfg(unix)]
 async fn run_mcp<F>(
     entry: &AllowEntry,
     spec: &ComputerSpec,
@@ -1124,7 +1168,6 @@ where
     )
 }
 
-#[cfg(unix)]
 #[derive(Debug)]
 pub(crate) enum ReadStop {
     Message(Value),
@@ -1136,12 +1179,10 @@ pub(crate) enum ReadStop {
 
 /// One JSON-RPC line, including a base64 screenshot, plus a little slack.
 /// Checked while the bytes are read, not after the whole line is buffered.
-#[cfg(unix)]
 pub(crate) fn mcp_line_limit() -> usize {
     MAX_IMAGE_BYTES * 2 + 65_536
 }
 
-#[cfg(unix)]
 enum LineStop {
     TooLarge,
     Failed,
@@ -1149,7 +1190,6 @@ enum LineStop {
 
 /// Read one line, stopping at `limit` bytes. A reply with no newline is
 /// rejected once it would pass the cap; the rest is not copied into memory.
-#[cfg(unix)]
 async fn read_bounded_line<R>(
     reader: &mut tokio::io::BufReader<R>,
     limit: usize,
@@ -1188,7 +1228,6 @@ where
     }
 }
 
-#[cfg(unix)]
 pub(crate) async fn read_id<R>(
     reader: &mut tokio::io::BufReader<R>,
     cancel: &mut Option<tokio::sync::watch::Receiver<bool>>,
@@ -1230,7 +1269,6 @@ where
     }
 }
 
-#[cfg(unix)]
 async fn write_message(stdin: &mut tokio::process::ChildStdin, value: &Value) -> Result<(), ()> {
     use tokio::io::AsyncWriteExt;
     let mut line = value.to_string();

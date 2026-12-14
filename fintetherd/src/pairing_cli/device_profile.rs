@@ -5,7 +5,6 @@ use serde::{Deserialize, Serialize};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-#[cfg(unix)]
 use super::private_identity;
 
 const FILE: &str = "device_profile.json";
@@ -30,6 +29,10 @@ pub fn read_display_name(dir: &Path) -> Result<Option<String>> {
     if std::fs::symlink_metadata(&path).is_err() {
         return Ok(None);
     }
+    #[cfg(windows)]
+    if fintether_runtime::private_fs::check_file(&path).is_err() {
+        bail!("device profile invalid");
+    }
     let bytes = std::fs::read(&path).map_err(|_| anyhow::anyhow!("device profile unreadable"))?;
     if bytes.len() > 4096 {
         bail!("device profile invalid");
@@ -48,29 +51,15 @@ pub fn read_display_name(dir: &Path) -> Result<Option<String>> {
 /// Write the display name after acquiring the per-directory pairing lock.
 pub fn write_display_name(dir: &Path, name: &str) -> Result<()> {
     let name = validate_display_name(name)?;
-    #[cfg(unix)]
-    {
-        let _lock = private_identity::prepare(dir).map_err(map_prepare_error)?;
-        write_display_name_while_locked(dir, &name)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (dir, &name);
-        bail!("device profile requires a supported platform");
-    }
+    let _lock = private_identity::prepare(dir).map_err(map_prepare_error)?;
+    write_display_name_while_locked(dir, &name)
 }
 
 /// Write the display name when the caller already holds the per-directory pairing lock.
 pub fn write_display_name_while_locked(dir: &Path, name: &str) -> Result<()> {
     let name = validate_display_name(name)?;
-    #[cfg(unix)]
     private_identity::ensure_private_data_dir(dir)
         .map_err(|_| anyhow::anyhow!("data directory unavailable"))?;
-    #[cfg(not(unix))]
-    {
-        let _ = (dir, &name);
-        bail!("device profile requires a supported platform");
-    }
     write_profile_file(dir, &name)
 }
 
@@ -82,14 +71,23 @@ fn write_profile_file(dir: &Path, name: &str) -> Result<()> {
     let bytes =
         serde_json::to_vec(&record).map_err(|_| anyhow::anyhow!("device profile invalid"))?;
     let temp = dir.join(format!(".device-profile-{}.tmp", ulid::Ulid::new()));
-    std::fs::write(&temp, &bytes).map_err(|_| anyhow::anyhow!("device profile storage refused"))?;
-    #[cfg(unix)]
+    #[cfg(windows)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        if let Ok(meta) = std::fs::metadata(&temp) {
-            let mut perms = meta.permissions();
-            perms.set_mode(0o600);
-            let _ = std::fs::set_permissions(&temp, perms);
+        fintether_runtime::private_fs::write_file(&temp, &bytes)
+            .map_err(|_| anyhow::anyhow!("device profile storage refused"))?;
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::write(&temp, &bytes)
+            .map_err(|_| anyhow::anyhow!("device profile storage refused"))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if let Ok(meta) = std::fs::metadata(&temp) {
+                let mut perms = meta.permissions();
+                perms.set_mode(0o600);
+                let _ = std::fs::set_permissions(&temp, perms);
+            }
         }
     }
     std::fs::rename(&temp, dir.join(FILE))
@@ -184,7 +182,6 @@ pub fn parse_rename_flags(values: &[std::ffi::OsString]) -> Result<(PathBuf, Str
     Ok((dir, name))
 }
 
-#[cfg(unix)]
 fn map_prepare_error(err: anyhow::Error) -> anyhow::Error {
     if err.downcast_ref::<private_identity::LockHeld>().is_some() {
         err
@@ -208,37 +205,22 @@ mod tests {
 
     #[test]
     fn rename_updates_stored_label_only() {
-        let dir = tempfile::tempdir().unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-        }
-        write_display_name(dir.path(), "first").unwrap();
-        write_display_name(dir.path(), "second").unwrap();
-        assert_eq!(
-            read_display_name(dir.path()).unwrap().as_deref(),
-            Some("second")
-        );
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("data");
+        write_display_name(&dir, "first").unwrap();
+        write_display_name(&dir, "second").unwrap();
+        assert_eq!(read_display_name(&dir).unwrap().as_deref(), Some("second"));
     }
 
     #[test]
     fn write_and_read_roundtrip() {
-        let dir = tempfile::tempdir().unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
-        }
-        write_display_name(dir.path(), "Lab Mac").unwrap();
-        assert_eq!(
-            read_display_name(dir.path()).unwrap().as_deref(),
-            Some("Lab Mac")
-        );
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("data");
+        write_display_name(&dir, "Lab Mac").unwrap();
+        assert_eq!(read_display_name(&dir).unwrap().as_deref(), Some("Lab Mac"));
     }
 
     /// Install holds `prepare` across pairing; the profile write must not re-lock.
-    #[cfg(unix)]
     #[test]
     fn write_while_locked_after_prepare_succeeds() {
         use super::super::private_identity;

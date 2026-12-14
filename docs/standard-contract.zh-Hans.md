@@ -1,6 +1,6 @@
 # FinTether Standard 契约
 
-这是 FinTether Standard 里设备访问的契约。只覆盖 Mac 和 Linux。Windows 上的设备守护进程不在这份契约里。
+这是 FinTether Standard 里设备访问的契约。覆盖 Mac、Linux 和 Windows。在 Windows 上，工作区 shell 条目以及 `.bat` 或 `.cmd` 程序会以 `shell_unsupported` 拒绝，FinShield 受保护执行会以 `guarded_platform_unsupported` 拒绝。签名的所有者配对、引导、所有者文件系统访问和 `fintetherd rename` 不属于 Windows 设备。
 
 允许清单在设备上。网关负责确认智能体身份并转发调用。它不决定这台设备上有哪些命令，也不能自行增加命令。
 
@@ -54,7 +54,7 @@
 - 名称在去掉首尾空白后为 1–64 个 Unicode 字符；控制字符会被拒绝。同一智能体下允许重名显示名称；用 `device_id` 区分设备。
 - 只能在设备上改名：`fintetherd rename --name …`，`--data-dir` 须与 install 时相同。重启 `fintetherd connect`，让下一次 hello 发布新名称（Standard 会话没有运行中改名）。网关或 `/owner` 不能改名。
 
-`fintetherd install` 提供三种选择：工作区、命名命令，或两者都要。文件至少有一条、至多 32 条。
+`fintetherd install` 提供三种选择：工作区、命名命令，或两者都要。在 Windows 上只提供命名命令。文件至少有一条、至多 32 条。
 
 命名命令或工作区条目是这台设备上的一个工具。计算机使用条目按每个允许的动作各成为一个工具。没有内置工具目录。不在文件里的名字会在设备上被拒绝，即使网关把调用转了过来。
 
@@ -259,6 +259,7 @@ screenshot = "capture_display"
 | 调用运行期间绑定被撤销 | `revoked` |
 | 网关或设备无法写入审计记录 | `audit_unavailable` |
 | 设备无法启动该程序 | `unavailable` |
+| 在 Windows 上调用了工作区条目，或 `.bat`、`.cmd` 程序 | `shell_unsupported` |
 
 `call_device_tool` 不会一次发给多台设备。要用多台设备时，智能体按每个 `device_id` 分别调用。
 

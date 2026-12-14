@@ -23,6 +23,7 @@ async-trait.workspace = true
 base64.workspace = true
 ed25519-dalek.workspace = true
 fintether-protocol.workspace = true
+fintether-runtime = { path = "../fintether-runtime", default-features = false }
 futures.workspace = true
 parking_lot.workspace = true
 serde.workspace = true

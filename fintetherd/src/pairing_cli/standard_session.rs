@@ -43,13 +43,19 @@ pub(super) async fn run(values: Vec<OsString>, selection: OwnerBackendSelection)
         &hex::encode(key.signing.verifying_key().as_bytes()),
     )
     .map_err(|_| anyhow!("pairing identity does not match this device"))?;
-    let (_, digest) = access::load_approved(&access).map_err(|e| match e {
+    let (file, digest) = access::load_approved(&access).map_err(|e| match e {
         AccessError::NotApproved => anyhow!(
             "access.toml does not match the allow-list you approved. Review it, then run `fintetherd approve-access --data-dir {}`",
             dir.display()
         ),
         other => anyhow!("access.toml cannot be used: {other}"),
     })?;
+    if advertised_tools(&file, false).is_empty() {
+        anyhow::bail!(
+            "no commands in access.toml can run on this device. Edit access.toml, then run `fintetherd approve-access --data-dir {}`",
+            dir.display()
+        );
+    }
     let confinement = confinement(&selection, &dir, &access).await?;
     let audit = ChainedJsonl::open(
         dir.join("standard-audit").join("events.jsonl"),
@@ -99,25 +105,35 @@ async fn confinement(
         );
         return Ok(Arc::new(access::Unconfined));
     }
-    let bin = selection
-        .finsafe_bin
-        .clone()
-        .ok_or_else(|| anyhow!(owner_backend::REFUSAL))?;
-    let policy_dir = selection
-        .finsafe_policy_dir
-        .clone()
-        .unwrap_or_else(|| dir.join("finsafe-policies"));
-    let policy_dir = owner_backend::validate_finsafe_policy_dir(&policy_dir)
-        .map_err(|()| anyhow!("FinShield policy folder must be a private folder you own"))?;
-    let confinement = crate::finsafe::StandardConfinement::open(bin, policy_dir, dir);
-    confinement.self_test(access).await.map_err(|why| {
-        anyhow!("FinShield could not confine a test command, so this device will not start: {why}")
-    })?;
-    println!(
-        "Commands run confined by FinShield {}.",
-        selection.finsafe_cli_version.as_deref().unwrap_or("")
-    );
-    Ok(Arc::new(confinement))
+    #[cfg(not(unix))]
+    {
+        let _ = (dir, access);
+        anyhow::bail!(crate::environment_service::GUARDED_PLATFORM_UNSUPPORTED);
+    }
+    #[cfg(unix)]
+    {
+        let bin = selection
+            .finsafe_bin
+            .clone()
+            .ok_or_else(|| anyhow!(owner_backend::REFUSAL))?;
+        let policy_dir = selection
+            .finsafe_policy_dir
+            .clone()
+            .unwrap_or_else(|| dir.join("finsafe-policies"));
+        let policy_dir = owner_backend::validate_finsafe_policy_dir(&policy_dir)
+            .map_err(|()| anyhow!("FinShield policy folder must be a private folder you own"))?;
+        let confinement = crate::finsafe::StandardConfinement::open(bin, policy_dir, dir);
+        confinement.self_test(access).await.map_err(|why| {
+            anyhow!(
+                "FinShield could not confine a test command, so this device will not start: {why}"
+            )
+        })?;
+        println!(
+            "Commands run confined by FinShield {}.",
+            selection.finsafe_cli_version.as_deref().unwrap_or("")
+        );
+        Ok(Arc::new(confinement))
+    }
 }
 
 fn warns_leftover_device_name(name: &str) -> bool {
@@ -150,7 +166,13 @@ fn standard_hello_frame(device_token: &str, tools: &[Value], display_name: Optio
 fn advertised_tools(file: &access::AccessFile, confined: bool) -> Vec<Value> {
     file.entries
         .iter()
-        .flat_map(|entry| access::advertise(entry, confined))
+        .flat_map(|entry| {
+            #[cfg(windows)]
+            if matches!(entry.kind, access::AllowKind::Workspace { .. }) {
+                return Vec::new();
+            }
+            access::advertise(entry, confined)
+        })
         .collect()
 }
 
@@ -483,6 +505,23 @@ mod tests {
         let with = standard_hello_frame("tok", &tools, Some("Lab Mac"));
         assert_eq!(with["display_name"], "Lab Mac");
         assert_eq!(with["device_token"], "tok");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn workspace_entries_are_not_advertised() {
+        let only_shell = access::load_str(
+            "[[allow]]\nname=\"w\"\ndescription=\"d\"\nshell=true\nin=[\"C:/work\"]\n",
+        )
+        .unwrap();
+        assert!(advertised_tools(&only_shell, false).is_empty());
+        let mixed = access::load_str(
+            "[[allow]]\nname=\"w\"\ndescription=\"d\"\nshell=true\nin=[\"C:/work\"]\n\n[[allow]]\nname=\"t\"\ndescription=\"d\"\nrun=[\"C:/Tools/tool.exe\"]\n",
+        )
+        .unwrap();
+        let tools = advertised_tools(&mixed, false);
+        assert_eq!(tools.len(), 1);
+        assert_eq!(tools[0]["name"], "t");
     }
 
     #[test]

@@ -107,8 +107,12 @@ pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
     if std::env::var_os("FINTETHER_PAIRING_CODE").is_some() {
         bail!("binding code environment input is forbidden; use an interactive terminal");
     }
-    if std::fs::symlink_metadata(dir.join("pairing.json")).is_ok() {
-        bail!("already paired; explicit confirmed repair or unpair is required");
+    match install_resume(&dir) {
+        InstallResume::Complete => {
+            bail!("already paired; explicit confirmed repair or unpair is required")
+        }
+        InstallResume::Finish => return finish_local(&dir, flag_name).await,
+        InstallResume::Fresh => {}
     }
     if !std::io::stdin().is_terminal() {
         if flag_name.is_none() {
@@ -120,24 +124,7 @@ pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
     let display_name = device_profile::resolve_for_install(flag_name, Some(&cancel)).await?;
     let gateway = origin(&cancel.prompt("Gateway address: ", false, 2048).await?)?;
     let code = cancel.prompt("Binding or sign-in code: ", true, 64).await?;
-    let choice = cancel
-        .prompt("Access: 1 workspace, 2 named commands, 3 both: ", false, 8)
-        .await?;
-    let selection = match choice.trim() {
-        "1" => InstallSelection {
-            workspace: Some(workspace(&cancel).await?),
-            commands: Vec::new(),
-        },
-        "2" => InstallSelection {
-            workspace: None,
-            commands: commands(&cancel).await?,
-        },
-        "3" => InstallSelection {
-            workspace: Some(workspace(&cancel).await?),
-            commands: commands(&cancel).await?,
-        },
-        _ => bail!("choose 1, 2, or 3"),
-    };
+    let selection = collect_selection(&cancel).await?;
     if selection.needs_shell_warning() {
         println!("{SHELL_WARNING}");
         if !yes(&cancel
@@ -226,6 +213,102 @@ pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
     // The owner just chose these entries at this terminal.
     approve(&dir.join("access.toml"))?;
     device_profile::write_display_name_while_locked(&dir, &display_name)?;
+    println!("Bound. Allow-list written. Run fintetherd connect to stay available.");
+    println!(
+        "If you edit access.toml later, run fintetherd approve-access before it takes effect."
+    );
+    Ok(())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum InstallResume {
+    Fresh,
+    Complete,
+    Finish,
+}
+
+fn install_resume(dir: &std::path::Path) -> InstallResume {
+    if std::fs::symlink_metadata(dir.join("pairing.json")).is_err() {
+        return InstallResume::Fresh;
+    }
+    let access_ok = fintether_agent::access::load_approved(&dir.join("access.toml")).is_ok();
+    let profile_ok = std::fs::symlink_metadata(dir.join("device_profile.json")).is_ok();
+    if access_ok && profile_ok {
+        InstallResume::Complete
+    } else {
+        InstallResume::Finish
+    }
+}
+
+async fn collect_selection(cancel: &Cancellation) -> Result<InstallSelection> {
+    #[cfg(windows)]
+    {
+        println!("Workspace shell entries are not available on Windows.");
+        return Ok(InstallSelection {
+            workspace: None,
+            commands: commands(cancel).await?,
+        });
+    }
+    #[cfg(not(windows))]
+    {
+        let choice = cancel
+            .prompt("Access: 1 workspace, 2 named commands, 3 both: ", false, 8)
+            .await?;
+        match choice.trim() {
+            "1" => Ok(InstallSelection {
+                workspace: Some(workspace(cancel).await?),
+                commands: Vec::new(),
+            }),
+            "2" => Ok(InstallSelection {
+                workspace: None,
+                commands: commands(cancel).await?,
+            }),
+            "3" => Ok(InstallSelection {
+                workspace: Some(workspace(cancel).await?),
+                commands: commands(cancel).await?,
+            }),
+            _ => bail!("choose 1, 2, or 3"),
+        }
+    }
+}
+
+async fn finish_local(dir: &std::path::Path, flag_name: Option<String>) -> Result<()> {
+    let access = dir.join("access.toml");
+    let access_ok = fintether_agent::access::load_approved(&access).is_ok();
+    let profile_ok = std::fs::symlink_metadata(dir.join("device_profile.json")).is_ok();
+    let needs_prompt = !access_ok || (!profile_ok && flag_name.is_none());
+    if needs_prompt && !std::io::stdin().is_terminal() {
+        bail!("install requires an interactive terminal, including over SSH");
+    }
+    let cancel = if needs_prompt {
+        Some(Cancellation::new()?)
+    } else {
+        None
+    };
+    let _lock = private_identity::prepare(dir)?;
+    if !access_ok {
+        let cancel = cancel.as_ref().expect("prompt");
+        if access.is_file() {
+            fintether_agent::access::load_path(&access)
+                .map_err(|err| anyhow::anyhow!("access.toml cannot be used: {err}"))?;
+            if !yes(&cancel
+                .prompt("Approve the allow-list already on disk? [y/N]: ", false, 8)
+                .await?)
+            {
+                bail!("install cancelled");
+            }
+            approve(&access)?;
+        } else {
+            let selection = collect_selection(cancel).await?;
+            let allow = render_install(&selection)?;
+            write_private(&access, &allow)?;
+            approve(&access)?;
+        }
+    }
+    if !profile_ok {
+        let display_name = device_profile::resolve_for_install(flag_name, cancel.as_ref()).await?;
+        device_profile::write_display_name_while_locked(dir, &display_name)?;
+    }
     println!("Bound. Allow-list written. Run fintetherd connect to stay available.");
     println!(
         "If you edit access.toml later, run fintetherd approve-access before it takes effect."
@@ -350,4 +433,27 @@ pub(super) fn http_client() -> Result<reqwest::Client> {
     builder
         .build()
         .map_err(|_| anyhow::anyhow!("HTTPS client unavailable"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{install_resume, InstallResume};
+    use fintether_agent::access::{approve, write_private};
+
+    #[test]
+    fn a_partial_install_is_not_treated_as_already_paired() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(install_resume(dir.path()), InstallResume::Fresh);
+        std::fs::write(dir.path().join("pairing.json"), b"{}").unwrap();
+        assert_eq!(install_resume(dir.path()), InstallResume::Finish);
+        write_private(
+            &dir.path().join("access.toml"),
+            "[[allow]]\nname=\"t\"\ndescription=\"d\"\nrun=[\"/bin/echo\"]\n",
+        )
+        .unwrap();
+        approve(&dir.path().join("access.toml")).unwrap();
+        assert_eq!(install_resume(dir.path()), InstallResume::Finish);
+        std::fs::write(dir.path().join("device_profile.json"), b"{}").unwrap();
+        assert_eq!(install_resume(dir.path()), InstallResume::Complete);
+    }
 }

@@ -23,7 +23,6 @@ mod finsafe;
 mod governance;
 mod host_tools;
 mod owner_backend;
-#[cfg(unix)]
 mod pairing_cli;
 mod policy_source;
 mod reloading_policy;
@@ -208,7 +207,47 @@ async fn main() -> anyhow::Result<()> {
             }
             return pairing_cli::run(rest).await;
         }
-        #[cfg(not(unix))]
+        #[cfg(windows)]
+        {
+            let sub = std::env::args_os().nth(1).unwrap_or_default();
+            if std::env::args_os().count() == 3 {
+                if let Some(text) = std::env::args_os().nth(2).and_then(|flag| {
+                    pairing_cli::subcommand_help(&sub.to_string_lossy(), &flag.to_string_lossy())
+                }) {
+                    println!("{text}");
+                    return Ok(());
+                }
+            }
+            validate_governance_source(std::env::var_os("FINTETHER_GOVERNANCE_SOURCE").as_deref())?;
+            let (rest, cli) =
+                owner_backend::strip_owner_backend_flags(std::env::args_os().skip(2).collect())
+                    .map_err(|()| anyhow::anyhow!(owner_backend::REFUSAL))?;
+            let selection = owner_backend::resolve_owner_backend(
+                &cli,
+                std::env::var_os("FINTETHER_EXECUTION_BACKEND").as_deref(),
+            )
+            .map_err(|()| anyhow::anyhow!(owner_backend::REFUSAL))?;
+            if selection.kind != owner_backend::OwnerBackendKind::Builtin {
+                anyhow::bail!(crate::environment_service::GUARDED_PLATFORM_UNSUPPORTED);
+            }
+            let selection = owner_backend::preflight(&selection)
+                .map_err(|()| anyhow::anyhow!(owner_backend::REFUSAL))?;
+            if sub == "connect" {
+                if let Some(dir) = access_list_dir(&rest) {
+                    let args = vec![std::ffi::OsString::from("--data-dir"), dir.into()];
+                    return pairing_cli::standard_connect(args, selection).await;
+                }
+                anyhow::bail!("signed owner connection is not supported on this platform yet");
+            }
+            if sub == "install" {
+                return pairing_cli::install(rest).await;
+            }
+            if sub == "approve-access" {
+                return pairing_cli::approve_access(rest).await;
+            }
+            anyhow::bail!("guided pairing is not supported on this platform yet");
+        }
+        #[cfg(not(any(unix, windows)))]
         {
             anyhow::bail!("guided pairing is not supported on this platform yet");
         }

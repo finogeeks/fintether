@@ -25,6 +25,14 @@ pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
         bail!("approve-access requires an interactive terminal, including over SSH");
     }
     print!("{}", summary(&file));
+    #[cfg(windows)]
+    if file
+        .entries
+        .iter()
+        .any(|entry| matches!(entry.kind, AllowKind::Workspace { .. }))
+    {
+        println!("Workspace shell entries will not run on Windows.");
+    }
     let cancel = Cancellation::new()?;
     if !yes(&cancel
         .prompt("Approve this allow-list? [y/N]: ", false, 8)
@@ -153,15 +161,21 @@ mod tests {
 
     #[test]
     fn summary_shows_what_each_entry_grants() {
-        let file = access::load_str(
-            "[[allow]]\nname=\"app\"\ndescription=\"Work on the app\"\nshell=true\nin=[\"/srv/app\"]\nnetwork=true\nwrite=[\"/var/cache/app\"]\nenv=[\"CARGO_HOME\"]\n\n[[allow]]\nname=\"notes\"\ndescription=\"Search\\u001b[2J notes\"\nrun=[\"rg\",\"{query}\"]\nin=\"/srv/notes\"\ntimeout=\"5m\"\nargs={query=\"text\"}\n",
-        )
+        // A Windows allow-list rejects `/srv/app`; it is not an absolute path there.
+        let (app, cache, notes) = if cfg!(windows) {
+            (r"C:\srv\app", r"C:\var\cache\app", r"C:\srv\notes")
+        } else {
+            ("/srv/app", "/var/cache/app", "/srv/notes")
+        };
+        let file = access::load_str(&format!(
+            "[[allow]]\nname=\"app\"\ndescription=\"Work on the app\"\nshell=true\nin=['{app}']\nnetwork=true\nwrite=['{cache}']\nenv=[\"CARGO_HOME\"]\n\n[[allow]]\nname=\"notes\"\ndescription=\"Search\\u001b[2J notes\"\nrun=[\"rg\",\"{{query}}\"]\nin='{notes}'\ntimeout=\"5m\"\nargs={{query=\"text\"}}\n",
+        ))
         .unwrap();
         let text = summary(&file);
         assert!(text.contains("- app: Work on the app"));
-        assert!(text.contains("any shell command, starting in: /srv/app"));
+        assert!(text.contains(&format!("any shell command, starting in: {app}")));
         assert!(text.contains("network when confined by FinShield: on"));
-        assert!(text.contains("extra writable folders: /var/cache/app"));
+        assert!(text.contains(&format!("extra writable folders: {cache}")));
         assert!(text.contains("environment variables passed on: CARGO_HOME"));
         assert!(text.contains("runs: rg {query}"));
         assert!(text.contains("timeout: 5m"));
@@ -171,12 +185,17 @@ mod tests {
 
     #[test]
     fn summary_shows_a_computer_use_program_and_its_actions() {
-        let file = access::load_str(
-            "[[allow]]\nname=\"desk\"\ndescription=\"This screen\"\nprogram=\"/usr/local/bin/usecomputer\"\nactions=[\"screenshot\",\"click\"]\nenv=[\"DISPLAY\"]\n\n[allow.argv]\nscreenshot=[\"screenshot\",\"{output}\"]\nclick=[\"click\",\"-x\",\"{x}\",\"-y\",\"{y}\"]\n",
-        )
+        let program = if cfg!(windows) {
+            r"C:\usr\local\bin\usecomputer"
+        } else {
+            "/usr/local/bin/usecomputer"
+        };
+        let file = access::load_str(&format!(
+            "[[allow]]\nname=\"desk\"\ndescription=\"This screen\"\nprogram='{program}'\nactions=[\"screenshot\",\"click\"]\nenv=[\"DISPLAY\"]\n\n[allow.argv]\nscreenshot=[\"screenshot\",\"{{output}}\"]\nclick=[\"click\",\"-x\",\"{{x}}\",\"-y\",\"{{y}}\"]\n",
+        ))
         .unwrap();
         let text = summary(&file);
-        assert!(text.contains("computer-use program: /usr/local/bin/usecomputer"));
+        assert!(text.contains(&format!("computer-use program: {program}")));
         assert!(text.contains("action screenshot:"));
         assert!(text.contains("{output}"));
         assert!(text.contains("action click:"));

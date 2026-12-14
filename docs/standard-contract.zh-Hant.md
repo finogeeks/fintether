@@ -1,6 +1,6 @@
 # FinTether Standard 契約
 
-這是 FinTether Standard 裡裝置存取的契約。只涵蓋 Mac 和 Linux。Windows 上的裝置常駐程式不在這份契約裡。
+這是 FinTether Standard 裡裝置存取的契約。涵蓋 Mac、Linux 和 Windows。在 Windows 上，工作區 shell 條目以及 `.bat` 或 `.cmd` 程式會以 `shell_unsupported` 拒絕，FinShield 受保護執行會以 `guarded_platform_unsupported` 拒絕。簽名的擁有者配對、引導、擁有者檔案系統存取和 `fintetherd rename` 不屬於 Windows 裝置。
 
 允許清單在裝置上。閘道器負責確認 AI 代理身份並轉送呼叫。它不決定這台裝置上有哪些命令，也不能自行增加命令。
 
@@ -54,7 +54,7 @@
 - 名稱在去掉首尾空白後為 1–64 個 Unicode 字元；控制字元會被拒絕。同一 AI 代理下允許重複顯示名稱；用 `device_id` 區分裝置。
 - 只能在裝置上改名：`fintetherd rename --name …`，`--data-dir` 須與 install 時相同。請重新啟動 `fintetherd connect`，讓下一次 hello 發布新名稱（Standard 工作階段沒有執行中改名）。閘道器或 `/owner` 不能改名。
 
-`fintetherd install` 提供三種選擇：工作區、命名命令，或兩者都要。檔案至少有一條、至多 32 條。
+`fintetherd install` 提供三種選擇：工作區、命名命令，或兩者都要。在 Windows 上只提供命名命令。檔案至少有一條、至多 32 條。
 
 命名命令或工作區條目是這台裝置上的一個工具。電腦使用條目按每個允許的動作各成為一個工具。沒有內建工具目錄。不在檔案裡的名稱會在裝置上被拒絕，即使閘道器把呼叫轉了過來。
 
@@ -259,6 +259,7 @@ AI 代理帶著 bearer 權杖呼叫 `{閘道器來源}/mcp`。
 | 呼叫執行期間綁定被撤銷 | `revoked` |
 | 閘道器或裝置無法寫入稽核紀錄 | `audit_unavailable` |
 | 裝置無法啟動該程式 | `unavailable` |
+| 在 Windows 上呼叫了工作區條目，或 `.bat`、`.cmd` 程式 | `shell_unsupported` |
 
 `call_device_tool` 不會一次發給多台裝置。要用多台裝置時，AI 代理按每個 `device_id` 分別呼叫。
 
