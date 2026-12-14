@@ -690,6 +690,20 @@ fn secure(path: &Path) -> Result<(), AccessError> {
             return Err(AccessError::Insecure);
         }
     }
+    #[cfg(windows)]
+    {
+        match fintether_runtime::ensure_private_file(path) {
+            Ok(()) => {}
+            Err(err)
+                if err
+                    .downcast_ref::<fintether_runtime::NotPrivate>()
+                    .is_some() =>
+            {
+                return Err(AccessError::Insecure);
+            }
+            Err(_) => return Err(AccessError::Unavailable),
+        }
+    }
     Ok(())
 }
 
@@ -844,7 +858,12 @@ fn write_bytes_private(path: &Path, bytes: &[u8]) -> Result<(), AccessError> {
         file.write_all(bytes)
             .map_err(|_| AccessError::Unavailable)?;
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        fintether_runtime::write_private_bytes(path, bytes)
+            .map_err(|_| AccessError::Unavailable)?;
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         std::fs::write(path, bytes).map_err(|_| AccessError::Unavailable)?;
     }
@@ -2228,6 +2247,21 @@ in = ["~/code/app", "~/code/other"]
                 .await
                 .unwrap();
             assert_eq!(ok.exit_code, Some(0));
+        }
+
+        #[test]
+        fn loose_allow_list_is_refused() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("access.toml");
+            let body = "[[allow]]\nname=\"t\"\ndescription=\"d\"\nrun=[\"true\"]\n";
+            std::fs::write(&path, body).unwrap();
+            assert_eq!(load_path(&path).unwrap_err(), AccessError::Insecure);
+            write_private(&path, body).unwrap();
+            assert!(load_path(&path).is_ok());
+            approve(&path).unwrap();
+            let record = dir.path().join(APPROVAL_FILE);
+            fintether_runtime::ensure_private_file(&record).unwrap();
+            assert!(load_approved(&path).is_ok());
         }
 
         #[tokio::test]

@@ -260,11 +260,96 @@ fn read(path: &Path) -> Result<DiskRecord> {
     }
     serde_json::from_slice(&bytes).map_err(|_| PairingStateError::Invalid)
 }
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn is_reparse(metadata: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+    /// `FILE_ATTRIBUTE_REPARSE_POINT`.
+    const REPARSE: u32 = 0x400;
+    metadata.file_attributes() & REPARSE != 0
+}
+
+#[cfg(windows)]
+fn private_dir(path: &Path) -> Result<()> {
+    match fintether_runtime::ensure_private_file(path) {
+        Ok(()) => Ok(()),
+        Err(err)
+            if err
+                .downcast_ref::<fintether_runtime::NotPrivate>()
+                .is_some() =>
+        {
+            Err(PairingStateError::InsecureStorage)
+        }
+        Err(_) => Err(PairingStateError::Storage),
+    }
+}
+
+#[cfg(windows)]
+fn parent(path: &Path) -> Result<&Path> {
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .ok_or(PairingStateError::InsecureStorage)?;
+    let metadata =
+        std::fs::symlink_metadata(parent).map_err(|_| PairingStateError::InsecureStorage)?;
+    if !metadata.is_dir() || is_reparse(&metadata) {
+        return Err(PairingStateError::InsecureStorage);
+    }
+    private_dir(parent)?;
+    Ok(parent)
+}
+
+#[cfg(windows)]
+fn publish(path: &Path, record: &DiskRecord) -> Result<()> {
+    let parent = parent(path)?;
+    let bytes = serde_json::to_vec(record).map_err(|_| PairingStateError::Invalid)?;
+    if bytes.len() > MAX_BYTES {
+        return Err(PairingStateError::Invalid);
+    }
+    let temp = parent.join(format!(".pairing-{}.tmp", ulid::Ulid::new()));
+    struct Cleanup(std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+    fintether_runtime::write_private_bytes(&temp, &bytes)
+        .map_err(|_| PairingStateError::Storage)?;
+    let cleanup = Cleanup(temp);
+    std::fs::hard_link(&cleanup.0, path).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::AlreadyExists {
+            PairingStateError::AlreadyPaired
+        } else {
+            PairingStateError::Storage
+        }
+    })?;
+    drop(cleanup);
+    fintether_runtime::sync_directory(parent).map_err(|_| PairingStateError::Storage)
+}
+
+#[cfg(windows)]
+fn read(path: &Path) -> Result<DiskRecord> {
+    parent(path)?;
+    let bytes = fintether_runtime::read_private_bytes(path, MAX_BYTES + 1).map_err(|err| {
+        if err
+            .downcast_ref::<fintether_runtime::NotPrivate>()
+            .is_some()
+        {
+            PairingStateError::InsecureStorage
+        } else {
+            PairingStateError::Storage
+        }
+    })?;
+    if bytes.len() > MAX_BYTES {
+        return Err(PairingStateError::Invalid);
+    }
+    serde_json::from_slice(&bytes).map_err(|_| PairingStateError::Invalid)
+}
+
+#[cfg(not(any(unix, windows)))]
 fn publish(_: &Path, _: &DiskRecord) -> Result<()> {
     Err(PairingStateError::UnsupportedPlatform)
 }
-#[cfg(not(unix))]
+#[cfg(not(any(unix, windows)))]
 fn read(_: &Path) -> Result<DiskRecord> {
     Err(PairingStateError::UnsupportedPlatform)
 }
@@ -281,7 +366,13 @@ fn clear(path: &Path) -> Result<()> {
         .and_then(|f| f.sync_all())
         .map_err(|_| PairingStateError::Storage)
 }
-#[cfg(not(unix))]
+#[cfg(windows)]
+fn clear(path: &Path) -> Result<()> {
+    let dir = parent(path)?;
+    std::fs::remove_file(path).map_err(|_| PairingStateError::Storage)?;
+    fintether_runtime::sync_directory(dir).map_err(|_| PairingStateError::Storage)
+}
+#[cfg(not(any(unix, windows)))]
 fn clear(_: &Path) -> Result<()> {
     Err(PairingStateError::UnsupportedPlatform)
 }
