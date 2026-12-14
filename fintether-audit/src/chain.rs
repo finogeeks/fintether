@@ -422,10 +422,16 @@ mod tests {
         String::from_utf8(bytes).unwrap()
     }
 
+    /// The log lives under a directory `open` creates. On Windows that directory
+    /// has to be born private; a pre-existing temp directory is refused.
+    fn log_path(dir: &TempDir) -> PathBuf {
+        dir.path().join("audit").join("events.jsonl")
+    }
+
     #[test]
     fn chain_and_tamper_detected_on_verify() {
         let dir = TempDir::new().unwrap();
-        let path = dir.path().join("audit.jsonl");
+        let path = log_path(&dir);
         let log = ChainedJsonl::open(path.clone(), JsonlOptions::default()).unwrap();
         log.append("connect", json!({"device_id": "d1"})).unwrap();
         log.append("tool_call", json!({"call_id": "c1", "args_hash": "abc"}))
@@ -442,7 +448,7 @@ mod tests {
     #[test]
     fn rotation_keeps_chain() {
         let dir = TempDir::new().unwrap();
-        let path = dir.path().join("audit.jsonl");
+        let path = log_path(&dir);
         let log = ChainedJsonl::open(
             path.clone(),
             JsonlOptions {
@@ -463,7 +469,7 @@ mod tests {
     #[test]
     fn open_tolerates_truncated_last_line() {
         let dir = TempDir::new().unwrap();
-        let path = dir.path().join("audit.jsonl");
+        let path = log_path(&dir);
         let log = ChainedJsonl::open(path.clone(), JsonlOptions::default()).unwrap();
         log.append("connect", json!({"device_id": "d1"})).unwrap();
         log.append("tool_call", json!({"call_id": "c1", "args_hash": "abc"}))
@@ -522,7 +528,7 @@ mod tests {
     #[test]
     fn open_still_rejects_corrupt_middle_line() {
         let dir = TempDir::new().unwrap();
-        let path = dir.path().join("audit.jsonl");
+        let path = log_path(&dir);
         let log = ChainedJsonl::open(path.clone(), JsonlOptions::default()).unwrap();
         log.append("connect", json!({"device_id": "d1"})).unwrap();
         log.append("tool_call", json!({"call_id": "c1", "args_hash": "abc"}))
@@ -557,7 +563,7 @@ mod tests {
     fn open_tolerates_torn_sidecar_last_line() {
         install_warning_capture();
         let dir = TempDir::new().unwrap();
-        let path = dir.path().join("audit.jsonl");
+        let path = log_path(&dir);
         let log = ChainedJsonl::open(path.clone(), JsonlOptions::default()).unwrap();
         log.append("connect", json!({"device_id": "d1"})).unwrap();
         drop(log);
@@ -582,7 +588,7 @@ mod tests {
     #[test]
     fn redacts_secrets() {
         let dir = TempDir::new().unwrap();
-        let path = dir.path().join("audit.jsonl");
+        let path = log_path(&dir);
         let log = ChainedJsonl::open(path.clone(), JsonlOptions::default()).unwrap();
         log.append(
             "enroll",
