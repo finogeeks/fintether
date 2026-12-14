@@ -38,6 +38,7 @@ pub fn append_sidecar_jsonl(path: &Path, value: &Value) -> anyhow::Result<()> {
         fs::create_dir_all(parent)?;
     }
     let mut file = OpenOptions::new().create(true).append(true).open(path)?;
+    restrict(path)?;
     let mut bytes = serde_json::to_vec(value)?;
     bytes.push(b'\n');
     file.write_all(&bytes)?;
@@ -162,12 +163,24 @@ fn open_append(path: &Path) -> anyhow::Result<File> {
         .append(true)
         .read(true)
         .open(path)?;
+    restrict(path)?;
+    Ok(file)
+}
+
+/// Unix files are mode 0600. Windows files get a protected owner-and-SYSTEM
+/// DACL, and a file that still grants anyone else is not opened.
+fn restrict(path: &Path) -> anyhow::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
     }
-    Ok(file)
+    #[cfg(windows)]
+    {
+        fintether_runtime::apply_private_dacl(path)?;
+        fintether_runtime::ensure_private_file(path)?;
+    }
+    Ok(())
 }
 
 /// Windows-safe rotation: flush/close active file, append to a new segment path (no rename of open file).

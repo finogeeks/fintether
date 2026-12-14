@@ -130,7 +130,7 @@ fn resolve_origin(
     let pins = match PairingPins::load(&path, &hex::encode(key.signing.verifying_key().to_bytes()))
     {
         Ok(p) => p,
-        Err(PairingStateError::Invalid) | Err(PairingStateError::Storage) => {
+        Err(PairingStateError::Invalid) | Err(PairingStateError::Storage(_)) => {
             checks.push(DiagnosticCheck::fail(
                 "device_local",
                 "pairing_unreadable",

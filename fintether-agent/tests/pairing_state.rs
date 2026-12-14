@@ -1,11 +1,10 @@
-#![cfg(unix)]
 use ed25519_dalek::SigningKey;
 use fintether_agent::pairing_state::{PairingPins, PairingStateError};
 use fintether_protocol::{device_id_from_public, Principal};
-use std::{
-    fs,
-    os::unix::fs::{symlink, PermissionsExt},
-};
+use std::fs;
+#[cfg(unix)]
+use std::os::unix::fs::{symlink, PermissionsExt};
+#[cfg(unix)]
 fn dir() -> tempfile::TempDir {
     let d = tempfile::tempdir().unwrap();
     fs::set_permissions(d.path(), fs::Permissions::from_mode(0o700)).unwrap();
@@ -33,6 +32,7 @@ fn pins(subject: &str) -> PairingPins {
     )
     .unwrap()
 }
+#[cfg(unix)]
 #[test]
 fn one_private_bundle_roundtrips_exact_principal_pin_and_handle_bound_to_local_device_key() {
     let d = dir();
@@ -55,6 +55,7 @@ fn one_private_bundle_roundtrips_exact_principal_pin_and_handle_bound_to_local_d
     assert_eq!(loaded.enrolled_at_ms(), 1_700_000_000_000);
     assert!(PairingPins::load(&p, &gateway()).is_err());
 }
+#[cfg(unix)]
 #[test]
 fn races_publish_one_complete_owner_bundle_without_overwrite_or_temporary_file_leaks() {
     let d = dir();
@@ -89,6 +90,7 @@ fn races_publish_one_complete_owner_bundle_without_overwrite_or_temporary_file_l
     assert_eq!(fs::read_dir(d.path()).unwrap().count(), 1);
     assert!(PairingPins::load(path, &device()).is_ok());
 }
+#[cfg(unix)]
 #[test]
 fn symlink_broad_corrupt_unknown_version_and_oversized_state_fail_closed_without_repair() {
     let d = dir();
@@ -173,4 +175,43 @@ fn plaintext_credentials_urls_context_switches_weak_keys_and_device_id_mismatch_
         1
     )
     .is_err());
+}
+
+#[cfg(windows)]
+fn dir() -> tempfile::TempDir {
+    let d = tempfile::tempdir().unwrap();
+    fintether_runtime::apply_private_dacl(d.path()).unwrap();
+    d
+}
+
+#[cfg(windows)]
+#[test]
+fn one_private_bundle_roundtrips_on_windows() {
+    let d = dir();
+    let p = d.path().join("pairing.json");
+    pins("immutable-owner").publish_new(&p).unwrap();
+    fintether_runtime::ensure_private_file(&p).unwrap();
+    let loaded = PairingPins::load(&p, &device()).unwrap();
+    assert_eq!(loaded.owner().subject, "immutable-owner");
+    assert_eq!(
+        loaded.device_token(),
+        "test-only-handle-not-a-real-credential"
+    );
+    let bytes = fs::read(&p).unwrap();
+    fs::remove_file(&p).unwrap();
+    fs::write(&p, &bytes).unwrap();
+    assert!(matches!(
+        PairingPins::load(&p, &device()),
+        Err(PairingStateError::InsecureStorage)
+    ));
+}
+
+#[cfg(windows)]
+#[test]
+fn loose_data_directory_is_refused() {
+    let d = tempfile::tempdir().unwrap();
+    let err = pins("owner")
+        .publish_new(d.path().join("pairing.json"))
+        .unwrap_err();
+    assert_eq!(err, PairingStateError::InsecureStorage);
 }

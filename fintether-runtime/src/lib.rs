@@ -2,6 +2,12 @@
 //! authority and does not install services, change PATH, or edit MCP policy.
 mod archive;
 pub mod catalog;
+#[cfg(windows)]
+mod windows_acl;
+#[cfg(windows)]
+pub use windows_acl::{
+    ensure_private_file, read_private_bytes, sync_directory, write_private_bytes, NotPrivate,
+};
 mod existing;
 pub mod prepare_hooks;
 
