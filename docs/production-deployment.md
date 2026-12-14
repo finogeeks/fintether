@@ -38,7 +38,7 @@ Cert/key **reload** via file watcher or `SIGHUP` applies to **legacy** mode only
 
 A Standard device reads `<data-dir>/access.toml` again on every call. A file that is missing or does not parse makes calls return `access_file_invalid` until it is fixed. A file that differs from the content the owner approved makes calls return `access_file_changed` until the owner runs `fintetherd approve-access` at a terminal on the device; automation cannot answer that prompt, so roll out allow-list edits with an owner present.
 
-Standard devices keep their own call log at `<device-data-dir>/standard-audit/events.jsonl` (hash-chained). The gateway records each relayed call and each revoke in `<data-dir>/owner-audit.jsonl`.
+Standard devices keep their own call log at `<device-data-dir>/standard-audit/events.jsonl` (hash-chained). The gateway `owner-audit.jsonl` records Standard-path calls, grant and pairing lifecycle events, OAuth refresh reuse, and other §10 minimum kinds—see [Standard §10 audit events](standard-section-10-audit-events.md).
 
 ## Docker Compose test TLS
 

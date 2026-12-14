@@ -466,9 +466,12 @@ adapter below authenticates role/audience/resource/lifetime and intersects with
 live device tools, allowlist and roots before dispatch. Production store-level
 unpair/permanent-revoke now revokes affected single-device grants in the same
 SQLite transaction as device removal; rollback leaves both unchanged. Local
-grant create/revoke event rows join the immutable grant metadata. Owner-mode
+grant create/revoke event rows join the immutable grant metadata. Explicit
+`POST /v1/grants/revoke` appends a gateway `grant_revoke` owner-audit record;
+device unpair/revoke cascades the same kind for affected grants. Owner-mode
 hash-chained audit, pending-approval cancellation and token-family revocation
-on device removal are documented below; complete §10 coverage is not claimed.
+on device removal are documented below; see [Standard §10 audit events](standard-section-10-audit-events.md)
+for gateway `kind` values and routes (AC-9 S-2).
 
 Still absent from this grant-management slice: confidential clients,
 multi-device grant picker and wildcard grants. First-party defaults/bootstrap,
@@ -607,6 +610,10 @@ without repairing permissions or trust. Audit append failure refuses the operati
 and poisons this writer until restart; no success/pending consent is issued on a
 known audit error. Disk failure/concurrent-process writers and recovery from a
 torn log are not claimed as tested. This is not operator-proof signing.
+
+Implemented gateway §10 minimum events (pairing lifecycle, `grant_revoke`,
+`refresh_token_reuse`, integrator `verify_result`, and related kinds) are listed
+in [Standard §10 audit events](standard-section-10-audit-events.md).
 
 CIMD accepted and refused results carry a server UUID request_id, complete owner
 Principal, bounded result/source and safe metadata URL. Query values, userinfo
@@ -777,7 +784,9 @@ or a non-owned/unknown device400; bounded worker/storage failures503.
 
 200 means durable enrollment removal, not rollback or an acknowledgement from an
 offline device. Response: `device_id`, `state` (`device_unpaired` or
-`device_revoked`), `enrollment_active:false`. The current proved device session
+`device_revoked`), `enrollment_active:false`. The gateway owner-audit log records
+`unpair` or `revoke` (with `denylisted`) and a `grant_revoke` row per grant
+revoked in the same transaction. The current proved device session
 receives the existing signed full-context lifecycle control and a distinct
 WebSocket close code from `fintether-protocol/src/session_policy.rs` (also
 via `SessionEnd` in `owner_frame.rs`):
