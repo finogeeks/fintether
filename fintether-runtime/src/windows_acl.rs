@@ -9,7 +9,9 @@ use std::os::windows::io::{FromRawHandle, RawHandle};
 use std::path::Path;
 
 use anyhow::Result;
-use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, LocalFree, ERROR_ACCESS_DENIED, ERROR_INVALID_FUNCTION, HANDLE,
+};
 use windows_sys::Win32::Security::Authorization::{
     GetNamedSecurityInfoW, GetSecurityInfo, SE_FILE_OBJECT,
 };
@@ -22,8 +24,8 @@ use windows_sys::Win32::Security::{
 use windows_sys::Win32::Storage::FileSystem::{
     CreateFileW, FlushFileBuffers, GetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION,
     FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_LIST_DIRECTORY, FILE_SHARE_DELETE,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_LIST_DIRECTORY,
+    FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -124,17 +126,33 @@ pub fn read_private_bytes(path: &Path, max: usize) -> Result<Vec<u8>> {
 }
 
 /// Flushes a directory so a newly linked name survives a crash.
+///
+/// The file bytes are already flushed by the writer. `FlushFileBuffers` wants
+/// a writable handle, and a directory often answers `ERROR_INVALID_FUNCTION`
+/// or `ERROR_ACCESS_DENIED`. Either of those still leaves the link in place.
 pub fn sync_directory(path: &Path) -> Result<()> {
-    let handle = open_existing(path, FILE_LIST_DIRECTORY, FILE_FLAG_BACKUP_SEMANTICS)?;
+    let handle = open_existing(
+        path,
+        FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+        FILE_FLAG_BACKUP_SEMANTICS,
+    )
+    .or_else(|_| open_existing(path, FILE_LIST_DIRECTORY, FILE_FLAG_BACKUP_SEMANTICS))?;
     let ok = unsafe { FlushFileBuffers(handle) };
     let err = io::Error::last_os_error();
     unsafe {
         CloseHandle(handle);
     }
-    if ok == 0 {
-        return Err(err.into());
+    if ok != 0 {
+        return Ok(());
     }
-    Ok(())
+    match err.raw_os_error() {
+        Some(code)
+            if code == ERROR_INVALID_FUNCTION as i32 || code == ERROR_ACCESS_DENIED as i32 =>
+        {
+            Ok(())
+        }
+        _ => Err(err.into()),
+    }
 }
 
 struct Sd(windows_sys::Win32::Security::PSECURITY_DESCRIPTOR);
@@ -337,5 +355,20 @@ mod tests {
         write_private_bytes(&path, b"secret").unwrap();
         ensure_private_file(&path).unwrap();
         assert_eq!(read_private_bytes(&path, 16).unwrap(), b"secret");
+    }
+
+    #[test]
+    fn private_directory_can_publish_a_hard_link() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::apply_private_dacl(dir.path()).unwrap();
+        ensure_private_file(dir.path()).unwrap();
+        let temp = dir.path().join(".pairing-probe.tmp");
+        write_private_bytes(&temp, b"secret").unwrap();
+        std::fs::hard_link(&temp, dir.path().join("pairing.json")).unwrap();
+        sync_directory(dir.path()).unwrap();
+        assert_eq!(
+            read_private_bytes(&dir.path().join("pairing.json"), 16).unwrap(),
+            b"secret"
+        );
     }
 }

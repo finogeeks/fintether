@@ -15,14 +15,19 @@ pub enum PairingStateError {
     Invalid,
     #[error("pairing storage must be private and regular")]
     InsecureStorage,
+    /// The string is the OS failure. Callers match the variant, not the text.
     #[error("pairing storage unavailable")]
-    Storage,
+    Storage(String),
     #[error("already paired; explicit confirmed repair or unpair is required")]
     AlreadyPaired,
     #[error("pairing storage requires platform-specific private permissions")]
     UnsupportedPlatform,
 }
 type Result<T> = std::result::Result<T, PairingStateError>;
+
+fn storage(step: &str, err: impl std::fmt::Display) -> PairingStateError {
+    PairingStateError::Storage(format!("{step}: {err:#}"))
+}
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct DiskRecord {
@@ -95,8 +100,8 @@ impl PairingPins {
     pub fn clear_after_authenticated_removal(&self, path: impl AsRef<Path>) -> Result<()> {
         let path = path.as_ref();
         let current = read(path)?;
-        if serde_json::to_vec(&current).map_err(|_| PairingStateError::Storage)?
-            != serde_json::to_vec(&self.record).map_err(|_| PairingStateError::Storage)?
+        if serde_json::to_vec(&current).map_err(|err| storage("encode", err))?
+            != serde_json::to_vec(&self.record).map_err(|err| storage("encode", err))?
         {
             return Err(PairingStateError::Invalid);
         }
@@ -204,7 +209,7 @@ fn publish(path: &Path, record: &DiskRecord) -> Result<()> {
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(&temp)
-        .map_err(|_| PairingStateError::Storage)?;
+        .map_err(|err| storage("open", err))?;
     struct Cleanup(std::path::PathBuf);
     impl Drop for Cleanup {
         fn drop(&mut self) {
@@ -214,12 +219,12 @@ fn publish(path: &Path, record: &DiskRecord) -> Result<()> {
     let cleanup = Cleanup(temp);
     file.write_all(&bytes)
         .and_then(|_| file.sync_all())
-        .map_err(|_| PairingStateError::Storage)?;
+        .map_err(|err| storage("write", err))?;
     fs::hard_link(&cleanup.0, path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             PairingStateError::AlreadyPaired
         } else {
-            PairingStateError::Storage
+            storage("hard_link", error)
         }
     })?;
     drop(file);
@@ -229,7 +234,7 @@ fn publish(path: &Path, record: &DiskRecord) -> Result<()> {
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(parent)
         .and_then(|file| file.sync_all())
-        .map_err(|_| PairingStateError::Storage)
+        .map_err(|err| storage("sync_directory", err))
 }
 #[cfg(unix)]
 fn read(path: &Path) -> Result<DiskRecord> {
@@ -244,7 +249,7 @@ fn read(path: &Path) -> Result<DiskRecord> {
         .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
         .open(path)
         .map_err(|_| PairingStateError::InsecureStorage)?;
-    let metadata = file.metadata().map_err(|_| PairingStateError::Storage)?;
+    let metadata = file.metadata().map_err(|err| storage("metadata", err))?;
     if !metadata.is_file()
         || metadata.permissions().mode() & 0o077 != 0
         || metadata.uid() != unsafe { libc::geteuid() }
@@ -254,7 +259,7 @@ fn read(path: &Path) -> Result<DiskRecord> {
     let mut bytes = Vec::new();
     file.take((MAX_BYTES + 1) as u64)
         .read_to_end(&mut bytes)
-        .map_err(|_| PairingStateError::Storage)?;
+        .map_err(|err| storage("read", err))?;
     if bytes.len() > MAX_BYTES {
         return Err(PairingStateError::Invalid);
     }
@@ -279,7 +284,7 @@ fn private_dir(path: &Path) -> Result<()> {
         {
             Err(PairingStateError::InsecureStorage)
         }
-        Err(_) => Err(PairingStateError::Storage),
+        Err(err) => Err(storage("directory", err)),
     }
 }
 
@@ -312,18 +317,17 @@ fn publish(path: &Path, record: &DiskRecord) -> Result<()> {
             let _ = std::fs::remove_file(&self.0);
         }
     }
-    fintether_runtime::write_private_bytes(&temp, &bytes)
-        .map_err(|_| PairingStateError::Storage)?;
+    fintether_runtime::write_private_bytes(&temp, &bytes).map_err(|err| storage("write", err))?;
     let cleanup = Cleanup(temp);
     std::fs::hard_link(&cleanup.0, path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             PairingStateError::AlreadyPaired
         } else {
-            PairingStateError::Storage
+            storage("hard_link", error)
         }
     })?;
     drop(cleanup);
-    fintether_runtime::sync_directory(parent).map_err(|_| PairingStateError::Storage)
+    fintether_runtime::sync_directory(parent).map_err(|err| storage("sync_directory", err))
 }
 
 #[cfg(windows)]
@@ -336,7 +340,7 @@ fn read(path: &Path) -> Result<DiskRecord> {
         {
             PairingStateError::InsecureStorage
         } else {
-            PairingStateError::Storage
+            storage("read", err)
         }
     })?;
     if bytes.len() > MAX_BYTES {
@@ -358,19 +362,19 @@ fn read(_: &Path) -> Result<DiskRecord> {
 fn clear(path: &Path) -> Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let dir = parent(path)?;
-    std::fs::remove_file(path).map_err(|_| PairingStateError::Storage)?;
+    std::fs::remove_file(path).map_err(|err| storage("remove", err))?;
     std::fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC)
         .open(dir)
         .and_then(|f| f.sync_all())
-        .map_err(|_| PairingStateError::Storage)
+        .map_err(|err| storage("sync_directory", err))
 }
 #[cfg(windows)]
 fn clear(path: &Path) -> Result<()> {
     let dir = parent(path)?;
-    std::fs::remove_file(path).map_err(|_| PairingStateError::Storage)?;
-    fintether_runtime::sync_directory(dir).map_err(|_| PairingStateError::Storage)
+    std::fs::remove_file(path).map_err(|err| storage("remove", err))?;
+    fintether_runtime::sync_directory(dir).map_err(|err| storage("sync_directory", err))
 }
 #[cfg(not(any(unix, windows)))]
 fn clear(_: &Path) -> Result<()> {
