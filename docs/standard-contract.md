@@ -1,6 +1,6 @@
 # FinTether Standard contract
 
-This is the contract for device access in FinTether Standard. Mac and Linux only. A Windows device daemon is not part of this contract.
+This is the contract for device access in FinTether Standard. It covers Mac, Linux, and Windows. On Windows, a workspace shell entry and a `.bat` or `.cmd` program are refused with `shell_unsupported`, and FinShield guarded execution is refused with `guarded_platform_unsupported`. Signed owner pairing, bootstrap, and owner filesystem access are not part of the Windows device.
 
 The device is the allow-list. The gateway authenticates the agent and relays calls. It does not decide which commands exist on the device, and it cannot add one.
 
@@ -259,6 +259,7 @@ Results:
 | The bind was revoked while the call ran | `revoked` |
 | The gateway or the device could not write its audit record | `audit_unavailable` |
 | The device could not start the program | `unavailable` |
+| A Windows workspace entry, or a `.bat` or `.cmd` program, was called | `shell_unsupported` |
 
 `call_device_tool` does not fan out. To use several devices, the agent calls each `device_id`.
 

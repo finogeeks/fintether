@@ -10,6 +10,8 @@ pub use windows_acl::{
 };
 mod existing;
 pub mod prepare_hooks;
+#[cfg(windows)]
+pub mod private_fs;
 
 use anyhow::{ensure, Context, Result};
 use fs2::FileExt;

@@ -25,6 +25,14 @@ pub(super) async fn run(values: Vec<OsString>) -> Result<()> {
         bail!("approve-access requires an interactive terminal, including over SSH");
     }
     print!("{}", summary(&file));
+    #[cfg(windows)]
+    if file
+        .entries
+        .iter()
+        .any(|entry| matches!(entry.kind, AllowKind::Workspace { .. }))
+    {
+        println!("Workspace shell entries will not run on Windows.");
+    }
     let cancel = Cancellation::new()?;
     if !yes(&cancel
         .prompt("Approve this allow-list? [y/N]: ", false, 8)

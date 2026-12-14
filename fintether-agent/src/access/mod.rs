@@ -692,17 +692,13 @@ fn secure(path: &Path) -> Result<(), AccessError> {
     }
     #[cfg(windows)]
     {
-        match fintether_runtime::ensure_private_file(path) {
-            Ok(()) => {}
-            Err(err)
-                if err
-                    .downcast_ref::<fintether_runtime::NotPrivate>()
-                    .is_some() =>
-            {
-                return Err(AccessError::Insecure);
+        return match fintether_runtime::private_fs::check_file(path) {
+            Ok(()) => Ok(()),
+            Err(fintether_runtime::private_fs::PrivateError::Insecure) => {
+                Err(AccessError::Insecure)
             }
-            Err(_) => return Err(AccessError::Unavailable),
-        }
+            Err(_) => Err(AccessError::Unavailable),
+        };
     }
     Ok(())
 }
@@ -860,8 +856,10 @@ fn write_bytes_private(path: &Path, bytes: &[u8]) -> Result<(), AccessError> {
     }
     #[cfg(windows)]
     {
-        fintether_runtime::write_private_bytes(path, bytes)
-            .map_err(|_| AccessError::Unavailable)?;
+        fintether_runtime::private_fs::write_file(path, bytes).map_err(|err| match err {
+            fintether_runtime::private_fs::PrivateError::Insecure => AccessError::Insecure,
+            _ => AccessError::Unavailable,
+        })?;
     }
     #[cfg(not(any(unix, windows)))]
     {
@@ -1024,16 +1022,14 @@ where
             out.detail = Some(computer::FINSHIELD_UNVERIFIED.into());
             return Ok(out);
         }
-        #[cfg(unix)]
-        return Ok(computer::run(entry, spec, action, args, exec.cancel, on_chunk).await);
-        #[cfg(not(unix))]
-        {
-            let _ = spec;
-            let mut out = refused(entry, "unavailable");
+        #[cfg(windows)]
+        if program_runs_through_cmd(&spec.program.to_string_lossy()) {
+            let mut out = refused(entry, "shell_unsupported");
             out.action = Some(action.to_string());
-            out.detail = Some("computer use is not available on this platform yet".into());
+            out.detail = Some(SHELL_UNSUPPORTED.into());
             return Ok(out);
         }
+        return Ok(computer::run(entry, spec, action, args, exec.cancel, on_chunk).await);
     }
     let (program, argv, cwd) = match &entry.kind {
         AllowKind::Command {
@@ -1139,13 +1135,26 @@ where
 }
 
 /// Windows starts `.bat` and `.cmd` files through `cmd.exe`, which reads
-/// its arguments as shell text.
-#[cfg(windows)]
-fn runs_through_cmd(program: &str) -> bool {
-    Path::new(program)
+/// its arguments as shell text. `GetFullPathName` drops trailing dots and
+/// spaces before Rust decides that, so the same names are refused here.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn program_runs_through_cmd(program: &str) -> bool {
+    let Some(name) = Path::new(program).file_name().and_then(|s| s.to_str()) else {
+        return false;
+    };
+    let trimmed = name.trim_end_matches(['.', ' ']);
+    if trimmed.is_empty() {
+        return false;
+    }
+    Path::new(trimmed)
         .extension()
         .and_then(|ext| ext.to_str())
         .is_some_and(|ext| ext.eq_ignore_ascii_case("bat") || ext.eq_ignore_ascii_case("cmd"))
+}
+
+#[cfg(windows)]
+fn runs_through_cmd(program: &str) -> bool {
+    program_runs_through_cmd(program)
 }
 
 /// Splits stderr into lines and keeps the part of each that the command wrote.
@@ -1318,9 +1327,12 @@ where
                 && crate::win_job::resume_process_threads(pid).is_ok()
         });
         if !owned {
+            if let Some(pid) = child.id() {
+                let _ = crate::win_job::terminate_pid(pid);
+            }
             let _ = job.terminate_all();
             let _ = child.start_kill();
-            let _ = child.wait().await;
+            let _ = tokio::time::timeout(Duration::from_secs(2), child.wait()).await;
             return Ok(refused(entry, "unavailable"));
         }
         Group(Some(job))
@@ -1528,6 +1540,20 @@ mod tests {
         let path = dir.join("access.toml");
         write_private(&path, body).unwrap();
         path
+    }
+
+    #[test]
+    fn windows_batch_names_match_normalized_paths() {
+        assert!(program_runs_through_cmd(r"C:\Tools\job.bat"));
+        assert!(program_runs_through_cmd(r"C:\Tools\job.CMD"));
+        assert!(program_runs_through_cmd(r"C:\Tools\job.bat."));
+        assert!(program_runs_through_cmd(r"C:\Tools\job.bat "));
+        assert!(program_runs_through_cmd(r"C:\Tools\job.bat..."));
+        assert!(program_runs_through_cmd(r"C:\Tools\job.cmd ."));
+        assert!(!program_runs_through_cmd(r"C:\Tools\job.exe"));
+        assert!(!program_runs_through_cmd(r"C:\Tools\job.bat.txt"));
+        assert!(!program_runs_through_cmd(r"C:\Tools\job"));
+        assert!(!program_runs_through_cmd(r"C:\Tools\job.bat.txt."));
     }
 
     #[test]
@@ -2265,17 +2291,167 @@ in = ["~/code/app", "~/code/other"]
         }
 
         #[tokio::test]
-        async fn computer_entry_is_not_available_yet() {
+        async fn batch_names_with_trailing_dots_or_spaces_are_refused() {
+            let dir = tempfile::tempdir().unwrap();
+            for name in ["job.bat.", "job.bat ", "job.cmd ."] {
+                let program = dir.path().join(name);
+                let path = command(dir.path(), &format!("'{}'", program.display()), "");
+                let out = execute(&path, "t", &json!({}), |_, _| {}).await.unwrap();
+                assert_eq!(
+                    out.error_code.as_deref(),
+                    Some("shell_unsupported"),
+                    "{name:?}"
+                );
+            }
+        }
+
+        #[tokio::test]
+        async fn command_starts_in_its_directory() {
+            let dir = tempfile::tempdir().unwrap();
+            let work = dir.path().join("work");
+            std::fs::create_dir(&work).unwrap();
+            let run = format!("{}, 'cwd'", testkit("ftest_probe"));
+            let path = command(
+                dir.path(),
+                &run,
+                &format!("timeout=\"30s\"\nin='{}'", work.display()),
+            );
+            let out = execute(&path, "t", &json!({}), |_, _| {}).await.unwrap();
+            assert_eq!(out.exit_code, Some(0), "{out:?}");
+            assert_eq!(
+                std::fs::canonicalize(out.stdout.trim()).unwrap(),
+                work.canonicalize().unwrap()
+            );
+        }
+
+        #[tokio::test]
+        async fn dropping_the_call_stops_the_process_tree() {
+            let dir = tempfile::tempdir().unwrap();
+            let pid_file = dir.path().join("pids");
+            let run = format!(
+                "{}, 'parent', '60', '{}'",
+                testkit("ftest_tree"),
+                pid_file.display()
+            );
+            let path = command(dir.path(), &run, "timeout=\"30m\"");
+            let running = path.clone();
+            let task = tokio::spawn(async move {
+                let _ = execute(&running, "t", &json!({}), |_, _| {}).await;
+            });
+            for _ in 0..100 {
+                if std::fs::read_to_string(&pid_file)
+                    .map(|text| text.lines().count() >= 2)
+                    .unwrap_or(false)
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            task.abort();
+            let pids = pids(&pid_file);
+            assert_eq!(pids.len(), 2);
+            assert!(
+                gone(&pids).await,
+                "a process survived dropping the call: {pids:?}"
+            );
+        }
+
+        fn program(name: &str) -> String {
+            testkit(name).trim_matches('\'').to_string()
+        }
+
+        #[tokio::test]
+        async fn computer_cli_runs_the_named_program() {
             let dir = tempfile::tempdir().unwrap();
             let path = write_sample(
                 dir.path(),
-                "[[allow]]\nname=\"desk\"\ndescription=\"d\"\nprogram='C:/Tools/usecomputer.exe'\nactions=[\"key\"]\n[allow.argv]\nkey=[\"press\",\"{key}\"]\n",
+                &format!(
+                    "[[allow]]\nname=\"desk\"\ndescription=\"d\"\nprogram='{}'\nactions=[\"key\"]\n[allow.argv]\nkey=[\"{{key}}\"]\n",
+                    program("ftest_echo")
+                ),
             );
             let out = execute(&path, "desk_key", &json!({"key": "a"}), |_, _| {})
                 .await
                 .unwrap();
-            assert_eq!(out.error_code.as_deref(), Some("unavailable"));
-            assert_eq!(out.action.as_deref(), Some("key"));
+            assert_eq!(out.error_code, None, "{out:?}");
+            assert_eq!(out.exit_code, Some(0));
+            assert!(out.stdout.contains("\"a\""), "{}", out.stdout);
+        }
+
+        #[tokio::test]
+        async fn computer_batch_program_is_refused() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = write_sample(
+                dir.path(),
+                &format!(
+                    "[[allow]]\nname=\"desk\"\ndescription=\"d\"\nprogram='{}'\nactions=[\"key\"]\n[allow.argv]\nkey=[\"press\"]\n",
+                    dir.path().join("job.bat.").display()
+                ),
+            );
+            let out = execute(&path, "desk_key", &json!({"key": "a"}), |_, _| {})
+                .await
+                .unwrap();
+            assert_eq!(out.error_code.as_deref(), Some("shell_unsupported"));
+        }
+
+        #[tokio::test]
+        async fn computer_cancel_stops_the_process_tree() {
+            let dir = tempfile::tempdir().unwrap();
+            let pid_file = dir.path().join("pids");
+            let path = write_sample(
+                dir.path(),
+                &format!(
+                    "[[allow]]\nname=\"desk\"\ndescription=\"d\"\nprogram='{}'\nactions=[\"key\"]\n[allow.argv]\nkey=[\"parent\",\"60\",\"{}\",\"{{key}}\"]\n",
+                    program("ftest_tree"),
+                    pid_file.display().to_string().replace('\\', "\\\\")
+                ),
+            );
+            let (stop, cancel) = tokio::sync::watch::channel(false);
+            let watched = pid_file.clone();
+            tokio::spawn(async move {
+                while std::fs::read_to_string(&watched)
+                    .map_or(true, |text| text.lines().count() < 2)
+                {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                let _ = stop.send(true);
+            });
+            let exec = Exec {
+                confinement: &Unconfined,
+                cancel: Some(cancel),
+                require_approval: false,
+            };
+            let out = execute_with(&path, "desk_key", &json!({"key": "a"}), exec, |_, _| {})
+                .await
+                .unwrap();
+            assert_eq!(out.error_code.as_deref(), Some("cancelled"), "{out:?}");
+            let pids = pids(&pid_file);
+            assert!(gone(&pids).await, "a process survived the cancel: {pids:?}");
+        }
+
+        #[tokio::test]
+        async fn computer_mcp_action_is_stopped_with_the_server() {
+            let dir = tempfile::tempdir().unwrap();
+            let pid_file = dir.path().join("pid");
+            let path = write_sample(
+                dir.path(),
+                &format!(
+                    "[[allow]]\nname=\"desk\"\ndescription=\"d\"\nprogram='{}'\ninterface=\"mcp\"\nactions=[\"key\"]\nmcp_args=[\"mcp\",\"{}\"]\n",
+                    program("ftest_probe"),
+                    pid_file.display().to_string().replace('\\', "\\\\")
+                ),
+            );
+            let out = execute(&path, "desk_key", &json!({"key": "a"}), |_, _| {})
+                .await
+                .unwrap();
+            assert_eq!(out.error_code, None, "{out:?}");
+            assert!(out.stdout.contains("pressed"), "{}", out.stdout);
+            let pid: u32 = std::fs::read_to_string(&pid_file)
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            assert!(gone(&[pid]).await, "mcp server survived the call: {pid}");
         }
     }
 

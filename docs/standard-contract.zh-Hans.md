@@ -1,6 +1,6 @@
 # FinTether Standard 契约
 
-这是 FinTether Standard 里设备访问的契约。只覆盖 Mac 和 Linux。Windows 上的设备守护进程不在这份契约里。
+这是 FinTether Standard 里设备访问的契约。覆盖 Mac、Linux 和 Windows。在 Windows 上，工作区 shell 条目以及 `.bat` 或 `.cmd` 程序会以 `shell_unsupported` 拒绝，FinShield 受保护执行会以 `guarded_platform_unsupported` 拒绝。签名的所有者配对、引导和所有者文件系统访问不属于 Windows 设备。
 
 允许清单在设备上。网关负责确认智能体身份并转发调用。它不决定这台设备上有哪些命令，也不能自行增加命令。
 
@@ -259,6 +259,7 @@ screenshot = "capture_display"
 | 调用运行期间绑定被撤销 | `revoked` |
 | 网关或设备无法写入审计记录 | `audit_unavailable` |
 | 设备无法启动该程序 | `unavailable` |
+| 在 Windows 上调用了工作区条目，或 `.bat`、`.cmd` 程序 | `shell_unsupported` |
 
 `call_device_tool` 不会一次发给多台设备。要用多台设备时，智能体按每个 `device_id` 分别调用。
 
