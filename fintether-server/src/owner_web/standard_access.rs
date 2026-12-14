@@ -1163,6 +1163,7 @@ where
     let (generation, mut calls, mut revoked, mut embedder_close) =
         app.standard_live.lock().attach(&device.device_id);
     let mut revocable = true;
+    let mut watch_embedder = true;
     let mut embedder_ended: Option<LiveSocketClose> = None;
     let _ = ws
         .send(Message::Text(json!({"type":"ready"}).to_string()))
@@ -1209,9 +1210,12 @@ where
                             finished = true;
                             break;
                         }
-                        change = embedder_close.changed() => {
+                        // Revoke removes the slot and drops this sender. That is
+                        // not an embedder close; the revoked branch sends cancel.
+                        change = embedder_close.changed(), if watch_embedder => {
                             if change.is_err() {
-                                break;
+                                watch_embedder = false;
+                                continue;
                             }
                             let reason = *embedder_close.borrow();
                             if let Some(reason) = reason {
@@ -1283,11 +1287,10 @@ where
                     _ => {}
                 }
             }
-            closed = embedder_close.changed() => {
+            closed = embedder_close.changed(), if watch_embedder => {
                 if closed.is_err() {
-                    break;
-                }
-                if let Some(reason) = *embedder_close.borrow() {
+                    watch_embedder = false;
+                } else if let Some(reason) = *embedder_close.borrow() {
                     embedder_ended = Some(reason);
                     break;
                 }
