@@ -2384,7 +2384,7 @@ in = ["~/code/app", "~/code/other"]
             let path = write_sample(
                 dir.path(),
                 &format!(
-                    "[[allow]]\nname=\"desk\"\ndescription=\"d\"\nprogram='{}'\nactions=[\"key\"]\n[allow.argv]\nkey=[\"press\"]\n",
+                    "[[allow]]\nname=\"desk\"\ndescription=\"d\"\nprogram='{}'\nactions=[\"key\"]\n[allow.argv]\nkey=[\"press\",\"{{key}}\"]\n",
                     dir.path().join("job.bat.").display()
                 ),
             );
