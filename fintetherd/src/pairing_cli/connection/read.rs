@@ -3452,18 +3452,23 @@ mod owner_finsafe_tests {
     use std::os::unix::fs::PermissionsExt;
 
     fn finsafe_fake() -> PathBuf {
-        let workspace = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .parent()
-            .expect("workspace")
-            .to_path_buf();
-        let candidates = [
-            std::env::var_os("CARGO_BIN_EXE_finsafe_fake").map(PathBuf::from),
-            Some(workspace.join("target/debug/finsafe_fake")),
-        ];
-        for c in candidates.into_iter().flatten() {
-            if c.is_file() {
-                return c;
-            }
+        if let Ok(p) = std::env::var("CARGO_BIN_EXE_finsafe_fake") {
+            let path = PathBuf::from(&p);
+            assert!(
+                path.is_file(),
+                "CARGO_BIN_EXE_finsafe_fake points to missing file: {}",
+                path.display()
+            );
+            return path;
+        }
+        let manifest = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let target = std::env::var_os("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| manifest.parent().expect("workspace").join("target"));
+        let profile = std::env::var("PROFILE").unwrap_or_else(|_| "debug".into());
+        let direct = target.join(&profile).join("finsafe_fake");
+        if direct.is_file() {
+            return direct;
         }
         panic!("finsafe_fake not built; run cargo build -p fintether-testkit --bin finsafe_fake");
     }
