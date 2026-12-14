@@ -20,6 +20,12 @@ pub struct ApprovalRecord {
     pub decided_at: Option<i64>,
     #[serde(default)]
     pub result: Option<fintether_protocol::owner_read::ReadResult>,
+    /// Owner signature over the approval, stored only for an approve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_signature: Option<String>,
+    /// Signer id that goes with `grant_signature`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer_id: Option<String>,
 }
 pub(super) fn initialize(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch("CREATE TABLE IF NOT EXISTS standard_approvals(request_id TEXT PRIMARY KEY,owner TEXT NOT NULL,grant_id TEXT NOT NULL,device_id TEXT NOT NULL,call_id TEXT NOT NULL,state TEXT NOT NULL,expires INTEGER NOT NULL,record TEXT NOT NULL,UNIQUE(grant_id,call_id)); CREATE TABLE IF NOT EXISTS standard_terminal_ack_cursors(owner TEXT NOT NULL,device_id TEXT NOT NULL,last_rowid INTEGER NOT NULL,PRIMARY KEY(owner,device_id)); CREATE TABLE IF NOT EXISTS standard_terminal_ack_receipts(request_id TEXT PRIMARY KEY,request_digest TEXT NOT NULL,result_digest TEXT NOT NULL,confirmed INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS standard_approval_events(sequence INTEGER PRIMARY KEY,request_id TEXT NOT NULL,kind TEXT NOT NULL,at INTEGER NOT NULL);")?;
@@ -166,6 +172,8 @@ impl PairingStore {
             state: "pending".into(),
             decided_at: None,
             result: None,
+            grant_signature: None,
+            signer_id: None,
         };
         let tx = self
             .connection
@@ -306,7 +314,31 @@ impl PairingStore {
         key_id: &str,
         now: i64,
     ) -> Result<ApprovalRecord> {
+        self.decide_approval_with_grant_signature(
+            owner, id, digest, decision, key_id, now, None, None,
+        )
+    }
+
+    /// Same as [`Self::decide_approval`]. On approve, stores a well-formed
+    /// owner grant signature so the device can verify it. Deny stores neither.
+    pub fn decide_approval_with_grant_signature(
+        &mut self,
+        owner: &Principal,
+        id: &str,
+        digest: &str,
+        decision: &str,
+        key_id: &str,
+        now: i64,
+        grant_signature: Option<String>,
+        signer_id: Option<String>,
+    ) -> Result<ApprovalRecord> {
         if !matches!(decision, "approve" | "deny") {
+            return Err(PairingError::Invalid);
+        }
+        if !fintether_protocol::owner_read::owner_grant_fields_well_formed(
+            grant_signature.as_deref(),
+            signer_id.as_deref(),
+        ) {
             return Err(PairingError::Invalid);
         }
         let tx = self
@@ -334,6 +366,10 @@ impl PairingStore {
         }
         .into();
         r.decided_at = Some(now);
+        if decision == "approve" {
+            r.grant_signature = grant_signature;
+            r.signer_id = signer_id;
+        }
         save(&tx, &r, now)?;
         tx.commit()?;
         Ok(r)
@@ -384,6 +420,8 @@ impl PairingStore {
             || r.call.digest().map_err(|_| PairingError::Invalid)?
                 != d.call.digest().map_err(|_| PairingError::Invalid)?
             || !d.decision.binds(&r.needs)
+            || d.decision.grant_signature != r.grant_signature
+            || d.decision.signer_id != r.signer_id
             || d.decision.decided_at != r.decided_at.unwrap_or(0)
             || ((r.state == "executing") != (d.decision.decision == "approve"))
         {

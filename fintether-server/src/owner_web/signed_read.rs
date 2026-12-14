@@ -279,7 +279,7 @@ async fn approval_transport(
     if !matches!(row.state.as_str(), "executing" | "deciding") {
         return Ok(false);
     }
-    let decision = fintether_protocol::owner_read::ApprovalDecision::from_needs(
+    let mut decision = fintether_protocol::owner_read::ApprovalDecision::from_needs(
         &row.needs,
         if row.state == "executing" {
             "approve"
@@ -288,6 +288,8 @@ async fn approval_transport(
         },
         row.decided_at.unwrap_or(0),
     );
+    decision.grant_signature = row.grant_signature.clone();
+    decision.signer_id = row.signer_id.clone();
     let (reply, rx) = oneshot::channel();
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
     let job = PendingRead {

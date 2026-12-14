@@ -4,6 +4,7 @@
 use super::oauth::{cimd_error_response, CIMD_HTML_INVALID, CIMD_HTML_UNAVAILABLE};
 use super::{one_header, response, OwnerApp};
 use crate::oauth_cimd::{looks_like_cimd_client_id, CimdError};
+use crate::operator_hooks::LiveSocketClose;
 use crate::pairing_store::{
     AuthorizeRequest, PairingError, SigninState, StandardClient, StandardClientKind,
 };
@@ -12,7 +13,7 @@ use fintether_protocol::pairing::{
     normalize_pairing_code, pairing_code_hash, verify_key_proof, KeyProofPurpose,
     PairConfirmRequest, PairEnrollRequest,
 };
-use fintether_protocol::Principal;
+use fintether_protocol::{Principal, WS_CLOSE_LIVE_SESSION_ENDED};
 use futures::SinkExt;
 use hyper::{Request, Response, StatusCode};
 use serde_json::{json, Value};
@@ -45,6 +46,8 @@ struct Slot {
     tx: mpsc::UnboundedSender<LiveCall>,
     /// Set to true when the bind is revoked, so a running call stops at once.
     revoked: watch::Sender<bool>,
+    /// Set when an embedder ends the socket without revoking the bind.
+    embedder_close: watch::Sender<Option<LiveSocketClose>>,
 }
 
 #[derive(Default)]
@@ -61,20 +64,30 @@ impl StandardLive {
         u64,
         mpsc::UnboundedReceiver<LiveCall>,
         watch::Receiver<bool>,
+        watch::Receiver<Option<LiveSocketClose>>,
     ) {
         self.next = self.next.saturating_add(1);
         let generation = self.next;
         let (tx, rx) = mpsc::unbounded_channel();
         let (revoked, revoked_rx) = watch::channel(false);
+        let (embedder_close, embedder_rx) = watch::channel(None);
         self.sessions.insert(
             device_id.to_string(),
             Slot {
                 generation,
                 tx,
                 revoked,
+                embedder_close,
             },
         );
-        (generation, rx, revoked_rx)
+        (generation, rx, revoked_rx, embedder_rx)
+    }
+
+    /// Signals the current session to drop its websocket. The bind stays.
+    pub(super) fn close_live(&mut self, device_id: &str, reason: LiveSocketClose) -> bool {
+        self.sessions
+            .get(device_id)
+            .is_some_and(|slot| slot.embedder_close.send(Some(reason)).is_ok())
     }
 
     /// Ends the device's session and tells it to stop a running call.
@@ -1147,8 +1160,10 @@ where
             let _ = store.standard_set_display_name(&device.device_id, name, now);
         }
     }
-    let (generation, mut calls, mut revoked) = app.standard_live.lock().attach(&device.device_id);
+    let (generation, mut calls, mut revoked, mut embedder_close) =
+        app.standard_live.lock().attach(&device.device_id);
     let mut revocable = true;
+    let mut embedder_ended: Option<LiveSocketClose> = None;
     let _ = ws
         .send(Message::Text(json!({"type":"ready"}).to_string()))
         .await;
@@ -1193,6 +1208,21 @@ where
                             done = None;
                             finished = true;
                             break;
+                        }
+                        change = embedder_close.changed() => {
+                            if change.is_err() {
+                                break;
+                            }
+                            let reason = *embedder_close.borrow();
+                            if let Some(reason) = reason {
+                                embedder_ended = Some(reason);
+                                let _ = ws.send(Message::Text(cancel.clone())).await;
+                                if let Some(done) = done.take() {
+                                    let _ = done.send(json!({"error_code":"offline"}));
+                                }
+                                break;
+                            }
+                            continue;
                         }
                         change = revoked.changed(), if revocable => {
                             if change.is_err() {
@@ -1253,6 +1283,15 @@ where
                     _ => {}
                 }
             }
+            closed = embedder_close.changed() => {
+                if closed.is_err() {
+                    break;
+                }
+                if let Some(reason) = *embedder_close.borrow() {
+                    embedder_ended = Some(reason);
+                    break;
+                }
+            }
             change = revoked.changed(), if revocable => {
                 match change {
                     Ok(()) if *revoked.borrow() => break,
@@ -1261,6 +1300,16 @@ where
                 }
             }
         }
+    }
+    if let Some(reason) = embedder_ended {
+        let _ = ws
+            .close(Some(tokio_tungstenite::tungstenite::protocol::CloseFrame {
+                code: tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::from(
+                    WS_CLOSE_LIVE_SESSION_ENDED,
+                ),
+                reason: reason.reason().into(),
+            }))
+            .await;
     }
     app.standard_live
         .lock()
@@ -1272,7 +1321,7 @@ pub(super) fn attach_for_test(
     app: &OwnerApp,
     device_id: &str,
 ) -> (u64, mpsc::UnboundedReceiver<LiveCall>) {
-    let (generation, calls, _) = app.standard_live.lock().attach(device_id);
+    let (generation, calls, _, _) = app.standard_live.lock().attach(device_id);
     (generation, calls)
 }
 

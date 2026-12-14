@@ -7,9 +7,10 @@ use super::standard_small::{
 use super::*;
 use crate::operator_hooks::{
     ApprovalChannel, ApprovalGate, ApprovalGateInput, AuditOutcome, ConnectionRouter,
-    OperatorHooks, OwnerNotificationAdapter, OwnerRouteAudit, OwnerRouteContext, OwnerRouteHandler,
-    OwnerRouteMount, OwnerRouteReply, OwnerRouteRequest, OwnerRouteStatus, RateLimiter,
-    HOOK_TASK_LIMIT, HOOK_TIMEOUT,
+    EmbedderError, LiveSocketClose, OperatorHooks, OperatorPlane, OperatorPlaneHandler,
+    OperatorPlaneRequest, OwnerNotificationAdapter, OwnerRouteAudit, OwnerRouteContext,
+    OwnerRouteHandler, OwnerRouteMount, OwnerRouteReply, OwnerRouteRequest, OwnerRouteStatus,
+    RateLimiter, HOOK_TASK_LIMIT, HOOK_TIMEOUT,
 };
 use crate::pairing_store::ApprovalRecord;
 use std::sync::atomic::AtomicUsize;
@@ -1952,4 +1953,187 @@ async fn hook_task_limit_refuses_before_password_check() {
     .await;
     assert_eq!(response.status(), 200, "{}", response.body());
     assert_eq!(gate.calls(), 1);
+}
+
+struct CountingPlane {
+    hits: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl OperatorPlaneHandler for CountingPlane {
+    async fn handle(
+        &self,
+        _req: OperatorPlaneRequest<'_>,
+    ) -> anyhow::Result<Option<OwnerRouteReply>> {
+        self.hits.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(Some(OwnerRouteReply {
+            status: OwnerRouteStatus::Ok,
+            body: "{}".into(),
+        }))
+    }
+}
+
+#[tokio::test]
+async fn operator_plane_unpairs_without_an_owner_session() {
+    let (_dir, app, _) = make();
+    let o = signed_in_owner(&app, 181).await;
+    let plane_bind = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let plane_addr = plane_bind.local_addr().unwrap();
+    drop(plane_bind);
+    let counter = Arc::new(CountingPlane {
+        hits: AtomicUsize::new(0),
+    });
+    let hooks = Arc::new(
+        base_hooks().with_operator_plane(OperatorPlane::new(plane_addr, counter.clone()).unwrap()),
+    );
+    assert!(matches!(
+        hooks.close_live_device_socket(&o.device, LiveSocketClose::Suspend),
+        Err(EmbedderError::NotAttached)
+    ));
+    app.install_operator_hooks(hooks.clone());
+    let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let cert_path = _dir.path().join("cert.pem");
+    let key_path = _dir.path().join("key.pem");
+    std::fs::write(&cert_path, cert.cert.pem()).unwrap();
+    std::fs::write(&key_path, cert.key_pair.serialize_pem()).unwrap();
+    let tls = Arc::new(crate::tls::ReloadableTls::load(&cert_path, &key_path).unwrap());
+    let setup = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let public = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (stop, rx) = tokio::sync::watch::channel(false);
+    let task = tokio::spawn(transport::serve(app.clone(), setup, public, tls, rx));
+    let mut attached = false;
+    for _ in 0..50 {
+        if hooks
+            .close_live_device_socket("not-a-live-socket", LiveSocketClose::LeaseRenewalFailed)
+            .is_ok()
+        {
+            attached = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(attached, "gateway did not attach operator hooks");
+    let exchange = |request: &'static str| async move {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let mut stream = tokio::net::TcpStream::connect(plane_addr).await.unwrap();
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut bytes = Vec::new();
+        tokio::time::timeout(Duration::from_secs(5), stream.read_to_end(&mut bytes))
+            .await
+            .unwrap()
+            .unwrap();
+        String::from_utf8(bytes).unwrap()
+    };
+    let plain =
+        exchange("GET /operator/status HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n")
+            .await;
+    assert!(plain.starts_with("HTTP/1.1 200"), "{plain}");
+    assert_eq!(counter.hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let cooked = exchange(
+        "GET /operator/status HTTP/1.1\r\nHost: 127.0.0.1\r\nCookie: owner=session\r\nConnection: close\r\n\r\n",
+    )
+    .await;
+    assert!(cooked.starts_with("HTTP/1.1 401"), "{cooked}");
+    assert_eq!(counter.hits.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let mut other = o.owner.clone();
+    other.subject.push_str("-other");
+    assert!(matches!(
+        hooks.unpair_device(&other, &o.device).await,
+        Err(EmbedderError::UnknownOwner)
+    ));
+    assert!(app
+        .pairing_store
+        .lock()
+        .list(&o.owner)
+        .unwrap()
+        .iter()
+        .any(|device| device.device_id == o.device));
+    hooks.unpair_device(&o.owner, &o.device).await.unwrap();
+    assert!(!app
+        .pairing_store
+        .lock()
+        .list(&o.owner)
+        .unwrap()
+        .iter()
+        .any(|device| device.device_id == o.device));
+    stop.send(true).unwrap();
+    task.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn json_approve_stores_an_owner_grant_signature() {
+    let (_dir, app, _) = make();
+    let o = signed_in_owner(&app, 182).await;
+    let r = pending(&app, &o);
+    let signature = "ab".repeat(64);
+    let body = serde_json::json!({
+        "request_id": r.needs.request_id,
+        "args_digest": r.needs.args_digest,
+        "decision": "approve",
+        "grant_signature": signature,
+        "signer_id": "owner.key",
+    })
+    .to_string();
+    let response = call(
+        &app,
+        json_post(
+            &decision_path(&r),
+            &o.cookie,
+            Some(&o.csrf),
+            &body,
+            Some(ORIGIN),
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), 200, "{}", response.body());
+    let saved = app
+        .pairing_store
+        .lock()
+        .approval_detail(&o.owner, &r.needs.request_id, 1_000_001)
+        .unwrap();
+    assert_eq!(saved.state, "approved");
+    assert_eq!(saved.grant_signature.as_deref(), Some(signature.as_str()));
+    assert_eq!(saved.signer_id.as_deref(), Some("owner.key"));
+    let parsed: serde_json::Value = serde_json::from_str(response.body()).unwrap();
+    assert_eq!(parsed["state"], "approved");
+    assert_eq!(parsed["execution_available"], false);
+}
+
+#[tokio::test]
+async fn json_approve_rejects_a_partial_or_short_grant_signature() {
+    let (_dir, app, _) = make();
+    let o = signed_in_owner(&app, 183).await;
+    for body in [
+        serde_json::json!({
+            "request_id": "placeholder",
+            "args_digest": "placeholder",
+            "decision": "approve",
+            "grant_signature": "ab".repeat(64),
+        }),
+        serde_json::json!({
+            "request_id": "placeholder",
+            "args_digest": "placeholder",
+            "decision": "approve",
+            "grant_signature": "ab".repeat(32),
+            "signer_id": "owner.key",
+        }),
+    ] {
+        let r = pending(&app, &o);
+        let mut body = body;
+        body["request_id"] = r.needs.request_id.clone().into();
+        body["args_digest"] = r.needs.args_digest.clone().into();
+        let response = call(
+            &app,
+            json_post(
+                &decision_path(&r),
+                &o.cookie,
+                Some(&o.csrf),
+                &body.to_string(),
+                Some(ORIGIN),
+            ),
+        )
+        .await;
+        assert_eq!(response.status(), 400, "{}", response.body());
+        assert_eq!(state(&app, &o, &r), "pending");
+    }
 }

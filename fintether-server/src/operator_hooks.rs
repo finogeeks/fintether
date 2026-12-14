@@ -3,10 +3,17 @@
 //! The Standard gateway installs none of these. A process embedding the
 //! owner gateway may install its own implementations through
 //! `OwnerApp::install_operator_hooks`. This module is unstable before 1.0.
+//!
+//! Embedders also call back into a running gateway: [`OperatorHooks::close_live_device_socket`]
+//! ends a live device websocket without removing enrollment, and
+//! [`OperatorHooks::unpair_device`] runs the unpair transaction with no owner
+//! browser session. [`OperatorPlane`] is an HTTP listener that does not read
+//! an owner cookie, session, or CSRF token.
 
 use async_trait::async_trait;
 use fintether_protocol::Principal;
-use std::sync::Arc;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
 
 /// Upper bound on one `ApprovalGate::check_approve` or
@@ -37,6 +44,9 @@ pub struct OperatorHooks {
     pub approval_gate: Option<Arc<dyn ApprovalGate>>,
     /// Optional owner-only JSON endpoints under an embedder-chosen prefix.
     pub owner_routes: Option<OwnerRouteMount>,
+    /// Optional HTTP listener that never reads an owner session.
+    pub operator_plane: Option<OperatorPlane>,
+    attachment: Mutex<Option<Weak<dyn AttachedGateway>>>,
 }
 
 impl OperatorHooks {
@@ -54,6 +64,8 @@ impl OperatorHooks {
             notifications,
             approval_gate: None,
             owner_routes: None,
+            operator_plane: None,
+            attachment: Mutex::new(None),
         }
     }
 
@@ -66,6 +78,166 @@ impl OperatorHooks {
         self.owner_routes = Some(mount);
         self
     }
+
+    pub fn with_operator_plane(mut self, plane: OperatorPlane) -> Self {
+        self.operator_plane = Some(plane);
+        self
+    }
+
+    /// Called when the owner gateway starts serving. The embedder's
+    /// [`OperatorHooks`] value is the same `Arc`, so later
+    /// [`Self::close_live_device_socket`] and [`Self::unpair_device`] reach
+    /// this process.
+    pub(crate) fn attach_gateway(&self, gateway: &Arc<dyn AttachedGateway>) {
+        *self.attachment.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::downgrade(gateway));
+    }
+
+    fn attached(&self) -> Result<Arc<dyn AttachedGateway>, EmbedderError> {
+        self.attachment
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(Weak::upgrade)
+            .ok_or(EmbedderError::NotAttached)
+    }
+
+    /// Ends the live device websocket this process is serving for `device_id`.
+    /// Enrollment is unchanged. Returns whether a socket was signaled.
+    /// `Err(NotAttached)` before the gateway has started serving.
+    pub fn close_live_device_socket(
+        &self,
+        device_id: &str,
+        reason: LiveSocketClose,
+    ) -> Result<bool, EmbedderError> {
+        Ok(self.attached()?.close_live_device_socket(device_id, reason))
+    }
+
+    /// Unpairs `device_id` for `owner` with no owner browser session.
+    /// Same pairing-store transaction as `POST /v1/devices/unpair`: grants for
+    /// the device are revoked and the key is not denylisted. The live socket,
+    /// if any, receives the authenticated unpair control from the session loop.
+    pub async fn unpair_device(
+        &self,
+        owner: &Principal,
+        device_id: &str,
+    ) -> Result<(), EmbedderError> {
+        self.attached()?.unpair_device(owner, device_id).await
+    }
+}
+
+/// Why an embedder is ending a live device websocket without removing enrollment.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LiveSocketClose {
+    /// The tenant was suspended.
+    Suspend,
+    /// Break-glass execution. Call [`OperatorHooks::unpair_device`] as well
+    /// when the enrollment itself must end.
+    BreakGlass,
+    /// Lease renewal failed.
+    LeaseRenewalFailed,
+}
+
+impl LiveSocketClose {
+    /// Fixed close reason. No device id or other request data.
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Suspend => "suspend",
+            Self::BreakGlass => "break_glass",
+            Self::LeaseRenewalFailed => "lease_renewal_failed",
+        }
+    }
+}
+
+/// Failure of an embedder call into the running gateway.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EmbedderError {
+    /// [`OperatorHooks::attach_gateway`] has not run, or the gateway is gone.
+    NotAttached,
+    /// `owner` is not the principal provisioned on this gateway.
+    UnknownOwner,
+    /// No enrollment of `device_id` for that owner.
+    UnknownDevice,
+    /// The pairing store or its worker could not take the call.
+    Unavailable,
+}
+
+/// Gateway services an embedder reaches through [`OperatorHooks`].
+#[async_trait]
+pub trait AttachedGateway: Send + Sync {
+    fn close_live_device_socket(&self, device_id: &str, reason: LiveSocketClose) -> bool;
+    async fn unpair_device(&self, owner: &Principal, device_id: &str) -> Result<(), EmbedderError>;
+}
+
+/// HTTP routes that do not use an owner cookie, session, or CSRF token.
+/// The handler authenticates the operator. Bind one concrete address;
+/// `0.0.0.0` and `::` are rejected so the listener cannot open on every
+/// interface by accident.
+pub struct OperatorPlane {
+    bind: SocketAddr,
+    handler: Arc<dyn OperatorPlaneHandler>,
+}
+
+impl OperatorPlane {
+    pub fn new(bind: SocketAddr, handler: Arc<dyn OperatorPlaneHandler>) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            !bind.ip().is_unspecified() && !bind.ip().is_multicast(),
+            "operator listener must bind one address"
+        );
+        Ok(Self { bind, handler })
+    }
+
+    pub fn bind_addr(&self) -> SocketAddr {
+        self.bind
+    }
+
+    pub(crate) fn handler(&self) -> Arc<dyn OperatorPlaneHandler> {
+        self.handler.clone()
+    }
+}
+
+impl Clone for OperatorPlane {
+    fn clone(&self) -> Self {
+        Self {
+            bind: self.bind,
+            handler: self.handler.clone(),
+        }
+    }
+}
+
+/// One request on the operator listener. The gateway has not authenticated it.
+#[non_exhaustive]
+#[derive(Debug)]
+pub struct OperatorPlaneRequest<'a> {
+    pub method: &'a str,
+    /// Raw path, with no query string.
+    pub path: &'a str,
+    /// JSON body for POST, empty for GET. At most 4096 bytes. May contain
+    /// secrets; the gateway never logs it.
+    pub body: &'a str,
+    /// The `Authorization` header value, when the request sent exactly one.
+    /// The gateway does not inspect it.
+    pub authorization: Option<&'a str>,
+    pub peer: SocketAddr,
+}
+
+/// Operator routes. `Err` becomes a generic 500. `Ok(None)` becomes 404.
+/// Never put request bodies or credentials in a panic message.
+#[async_trait]
+pub trait OperatorPlaneHandler: Send + Sync {
+    async fn handle(
+        &self,
+        req: OperatorPlaneRequest<'_>,
+    ) -> anyhow::Result<Option<OwnerRouteReply>>;
+}
+
+pub(crate) fn device_id_ok(id: &str) -> bool {
+    let bytes = id.as_bytes();
+    (1..=128).contains(&bytes.len())
+        && bytes
+            .iter()
+            .all(|c| c.is_ascii_alphanumeric() || *c == b'_' || *c == b'-')
 }
 
 /// Device session admission hook, called when a device connects and disconnects.

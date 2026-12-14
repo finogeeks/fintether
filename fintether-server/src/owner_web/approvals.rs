@@ -14,6 +14,26 @@ struct Decision {
     decision: String,
     #[serde(default)]
     assertion: Option<String>,
+    /// Owner signature over `{request_id, args_digest, device_id, expires_at, nonce}`.
+    #[serde(default)]
+    grant_signature: Option<String>,
+    #[serde(default)]
+    signer_id: Option<String>,
+}
+
+fn owner_grant_fields(
+    signature: Option<String>,
+    signer_id: Option<String>,
+) -> Result<(Option<String>, Option<String>), StatusCode> {
+    let signature = signature.filter(|value| !value.is_empty());
+    let signer_id = signer_id.filter(|value| !value.is_empty());
+    if !fintether_protocol::owner_read::owner_grant_fields_well_formed(
+        signature.as_deref(),
+        signer_id.as_deref(),
+    ) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    Ok((signature, signer_id))
 }
 
 /// Field allowlist depends on the decision: deny never needs or accepts a
@@ -147,6 +167,8 @@ impl OwnerApp {
                         args_digest: f["args_digest"].clone(),
                         decision: f["decision"].clone(),
                         assertion: None,
+                        grant_signature: None,
+                        signer_id: None,
                     },
                     f["csrf"].clone(),
                     f.remove("password"),
@@ -156,6 +178,8 @@ impl OwnerApp {
             if body.request_id != request {
                 return Err(StatusCode::CONFLICT);
             }
+            let (grant_signature, signer_id) =
+                owner_grant_fields(body.grant_signature.clone(), body.signer_id.clone())?;
             // Session cookie path: a present assertion is rejected (§5.5).
             if body.assertion.as_deref().is_some_and(|s| !s.is_empty()) {
                 return Err(StatusCode::UNAUTHORIZED);
@@ -179,6 +203,8 @@ impl OwnerApp {
                     args_digest: body.args_digest.clone(),
                     channel,
                     password_confirmed: false,
+                    grant_signature: grant_signature.clone(),
+                    signer_id: signer_id.clone(),
                 };
                 let permit = self.hook_permit(&facts)?;
                 if channel == ApprovalChannel::Form && password_confirmation {
@@ -220,7 +246,16 @@ impl OwnerApp {
                 let decision = body.decision.clone();
                 let decision_for_store = decision.clone();
                 self.pairing_work(Some(owner_guard), move |s, owner, now| {
-                    s.decide_approval(&owner, &request, &digest, &decision_for_store, &key, now)
+                    s.decide_approval_with_grant_signature(
+                        &owner,
+                        &request,
+                        &digest,
+                        &decision_for_store,
+                        &key,
+                        now,
+                        grant_signature,
+                        signer_id,
+                    )
                 })
                 .await?
             };
@@ -261,6 +296,8 @@ impl OwnerApp {
         if body.request_id != request {
             return Err(StatusCode::CONFLICT);
         }
+        let (grant_signature, signer_id) =
+            owner_grant_fields(body.grant_signature.clone(), body.signer_id.clone())?;
         let assertion = body
             .assertion
             .as_deref()
@@ -310,6 +347,8 @@ impl OwnerApp {
                 args_digest: body.args_digest.clone(),
                 channel: ApprovalChannel::SignedAssertion,
                 password_confirmed: false,
+                grant_signature: grant_signature.clone(),
+                signer_id: signer_id.clone(),
             };
             if gate.requires_password_confirmation() {
                 return Err(self.refuse_approve(
@@ -322,14 +361,18 @@ impl OwnerApp {
             self.gated_approve(gate, &facts, None, permit).await?
         } else {
             let key = self.signer.signing_key_id().to_owned();
+            let digest = body.args_digest.clone();
+            let decision = body.decision.clone();
             self.pairing_work(None, move |s, owner, now| {
-                s.decide_approval(
+                s.decide_approval_with_grant_signature(
                     &owner,
                     &request,
-                    &body.args_digest,
-                    &body.decision,
+                    &digest,
+                    &decision,
                     &key,
                     now,
+                    grant_signature,
+                    signer_id,
                 )
             })
             .await?

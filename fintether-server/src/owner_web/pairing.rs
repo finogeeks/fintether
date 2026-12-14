@@ -313,6 +313,53 @@ impl OwnerApp {
         )
     }
 
+    /// Unpairs `device_id` for `owner` with no owner browser session.
+    /// The store transaction matches [`Self::owner_device_action`] for unpair.
+    pub(super) async fn unpair_device_for_operator(
+        &self,
+        owner: &Principal,
+        device_id: &str,
+    ) -> Result<(), crate::operator_hooks::EmbedderError> {
+        use crate::operator_hooks::EmbedderError;
+        if !crate::operator_hooks::device_id_ok(device_id) {
+            return Err(EmbedderError::UnknownDevice);
+        }
+        let device_id = device_id.to_owned();
+        let requested = owner.clone();
+        let audit = self.owner_audit.clone();
+        self.pairing_work(None, move |store, gateway_owner, now| {
+            if gateway_owner != requested {
+                return Err(PairingError::Denied);
+            }
+            store.unpair(&gateway_owner, &device_id, now)?;
+            if let Some(removed) = store.take_device_removed() {
+                audit
+                    .pairing(
+                        "unpair",
+                        &removed.owner,
+                        None,
+                        Some(&removed.device_id),
+                        Some(&removed.public_key_hex),
+                        "unpair",
+                        Some(false),
+                    )
+                    .map_err(|_| PairingError::Storage)?;
+                for grant in removed.grants {
+                    audit
+                        .grant_revoke(&grant)
+                        .map_err(|_| PairingError::Storage)?;
+                }
+            }
+            Ok(())
+        })
+        .await
+        .map_err(|status| match status {
+            StatusCode::FORBIDDEN => EmbedderError::UnknownOwner,
+            StatusCode::BAD_REQUEST => EmbedderError::UnknownDevice,
+            _ => EmbedderError::Unavailable,
+        })
+    }
+
     pub(super) async fn pairing_devices_page(
         &self,
         id: String,

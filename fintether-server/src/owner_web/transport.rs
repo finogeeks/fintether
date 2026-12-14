@@ -108,7 +108,9 @@ pub(super) async fn serve(
     mut stop: watch::Receiver<bool>,
 ) -> anyhow::Result<()> {
     validate_setup_listener(&setup)?;
+    let operator = attach_operator(&app).await?;
     let connections = Arc::new(Semaphore::new(32));
+    let operator_jobs = Arc::new(Semaphore::new(crate::operator_hooks::HOOK_TASK_LIMIT));
     let mut tasks = JoinSet::new();
     loop {
         tokio::select! {
@@ -138,8 +140,40 @@ pub(super) async fn serve(
                     });
                 }
             }
+            accepted = async {
+                match operator.as_ref() {
+                    Some((_, listener)) => listener.accept().await,
+                    None => std::future::pending().await,
+                }
+            } => {
+                let (stream, peer) = accepted?;
+                if let (Some((plane, _)), Ok(permit)) = (operator.as_ref(), connections.clone().try_acquire_owned()) {
+                    let handler = plane.handler();
+                    let jobs = operator_jobs.clone();
+                    tasks.spawn(async move {
+                        let _permit = permit;
+                        super::operator_plane::serve_connection(stream, handler, jobs, peer).await;
+                    });
+                }
+            }
         }
     }
+}
+
+async fn attach_operator(
+    app: &Arc<OwnerApp>,
+) -> anyhow::Result<Option<(crate::operator_hooks::OperatorPlane, TcpListener)>> {
+    let hooks = app.hooks.lock().clone();
+    let Some(hooks) = hooks else {
+        return Ok(None);
+    };
+    let gateway: Arc<dyn crate::operator_hooks::AttachedGateway> = app.clone();
+    hooks.attach_gateway(&gateway);
+    let Some(plane) = hooks.operator_plane.clone() else {
+        return Ok(None);
+    };
+    let listener = TcpListener::bind(plane.bind_addr()).await?;
+    Ok(Some((plane, listener)))
 }
 /// Whole-connection deadline for one served connection. When it passes, the
 /// in-flight request handling is dropped.
@@ -358,7 +392,7 @@ pub(super) fn ws_config(
     }
 }
 
-fn pack(
+pub(super) fn pack(
     resp: Response<String>,
 ) -> Response<http_body_util::combinators::BoxBody<Bytes, Infallible>> {
     let (parts, body) = resp.into_parts();

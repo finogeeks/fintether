@@ -22,6 +22,8 @@ pub(super) struct GateFacts {
     pub(super) args_digest: String,
     pub(super) channel: ApprovalChannel,
     pub(super) password_confirmed: bool,
+    pub(super) grant_signature: Option<String>,
+    pub(super) signer_id: Option<String>,
 }
 
 fn channel_name(channel: ApprovalChannel) -> &'static str {
@@ -144,6 +146,8 @@ impl GateTask {
         let key = self.key.clone();
         let request = self.facts.request_id.clone();
         let digest = self.facts.args_digest.clone();
+        let grant_signature = self.facts.grant_signature.clone();
+        let signer_id = self.facts.signer_id.clone();
         let guard = self.guard.as_ref().map(|g| OwnerGuard {
             id: g.id.clone(),
             csrf: g.csrf.clone(),
@@ -153,7 +157,16 @@ impl GateTask {
             .pairing
             .run(guard, move |s, owner, now| {
                 Ok(
-                    match s.decide_approval(&owner, &request, &digest, "approve", &key, now) {
+                    match s.decide_approval_with_grant_signature(
+                        &owner,
+                        &request,
+                        &digest,
+                        "approve",
+                        &key,
+                        now,
+                        grant_signature,
+                        signer_id,
+                    ) {
                         Ok(record) => Ok(record),
                         Err(error) => {
                             let reason = match error {
