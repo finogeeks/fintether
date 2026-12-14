@@ -2282,6 +2282,11 @@ in = ["~/code/app", "~/code/other"]
             let body = "[[allow]]\nname=\"t\"\ndescription=\"d\"\nrun=[\"true\"]\n";
             std::fs::write(&path, body).unwrap();
             assert_eq!(load_path(&path).unwrap_err(), AccessError::Insecure);
+            // A loose file is left unchanged. Rewriting it would replace
+            // bytes that may not be the owner's.
+            assert_eq!(write_private(&path, body).unwrap_err(), AccessError::Insecure);
+            assert_eq!(std::fs::read(&path).unwrap(), body.as_bytes());
+            std::fs::remove_file(&path).unwrap();
             write_private(&path, body).unwrap();
             assert!(load_path(&path).is_ok());
             approve(&path).unwrap();
