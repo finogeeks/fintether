@@ -19,9 +19,9 @@ use tokio::sync::Notify;
 
 const CLIENT: &str = "https://reference.example/client.json";
 /// SHA-256 of the approval page rendered by the baseline gateway (no hooks),
-/// with the session CSRF token and request id replaced by placeholders.
+/// with the session CSRF token, request id, and approval nonce replaced by placeholders.
 const APPROVAL_PAGE_NO_HOOKS_SHA256: &str =
-    "0e7a7088c580d0f3f4a6eb071dfb226be36a1e387dd8c6c908ff6ac2e8357514";
+    "60032ef8521e17caa4a9e27709e6c2533f1bef8d4a640efe6370a008724dd768";
 
 fn sha256_hex(text: &str) -> String {
     use sha2::{Digest, Sha256};
@@ -124,6 +124,7 @@ async fn approval_page(app: &OwnerApp, o: &Owner, r: &ApprovalRecord) -> String 
     page.body()
         .replace(&o.csrf, "{CSRF}")
         .replace(&r.needs.request_id, "{REQUEST_ID}")
+        .replace(&r.needs.nonce, "{NONCE}")
 }
 
 fn signed_approve(app: &OwnerApp, o: &Owner, r: &ApprovalRecord) -> Request<String> {
@@ -1089,7 +1090,7 @@ fn forms_of(page: &str) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn approval_page_asks_for_password_only_on_approve() {
+async fn approval_page_signs_and_does_not_ask_for_a_password() {
     let (_dir, app, _) = make();
     let o = signed_in_owner(&app, 151).await;
     let gate = TestGate::new(true, GateMode::Allow);
@@ -1097,19 +1098,16 @@ async fn approval_page_asks_for_password_only_on_approve() {
     let r = pending(&app, &o);
     let page = approval_page(&app, &o, &r).await;
     let forms = forms_of(&page);
-    assert_eq!(forms.len(), 2, "{page}");
-    let approve = forms
-        .iter()
-        .find(|f| f.contains("value=\"approve\""))
-        .unwrap();
-    let deny = forms.iter().find(|f| f.contains("value=\"deny\"")).unwrap();
-    assert!(!approve.contains("value=\"deny\""));
-    assert!(approve.contains("type=\"password\" name=\"password\""));
-    assert!(!deny.contains("name=\"password\""));
+    assert_eq!(forms.len(), 1, "{page}");
+    assert!(forms[0].contains("value=\"deny\""));
+    assert!(!forms[0].contains("name=\"password\""));
+    assert!(!page.contains("type=\"password\""));
+    assert!(page.contains("A password does not replace the signature."));
+    assert!(page.contains("id=\"owner-grant-approve\""));
 
     install(&app, Some(&TestGate::new(false, GateMode::Allow)), None);
     let page = approval_page(&app, &o, &r).await;
-    assert_eq!(forms_of(&page).len(), 2);
+    assert_eq!(forms_of(&page).len(), 1);
     assert!(!page.contains("name=\"password\""));
     assert_eq!(gate.calls(), 0);
 }
