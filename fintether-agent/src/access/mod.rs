@@ -27,9 +27,47 @@ const MAX_EXTRA_DIRS: usize = 16;
 const MAX_ENV_NAMES: usize = 16;
 /// Variables every command receives from the daemon's environment. Anything
 /// else needs the entry's `env` list.
+#[cfg(not(windows))]
 const BASE_ENV: &[&str] = &[
     "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LANGUAGE", "TZ", "TERM", "TMPDIR",
 ];
+/// Windows programs need the system locations and the user's profile folders
+/// to start at all. Names match without regard to case, as Windows does.
+#[cfg(windows)]
+const BASE_ENV: &[&str] = &[
+    "PATH",
+    "PATHEXT",
+    "SystemRoot",
+    "SystemDrive",
+    "windir",
+    "ComSpec",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+    "USERNAME",
+    "USERDOMAIN",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "ProgramData",
+    "ProgramFiles",
+    "ProgramFiles(x86)",
+    "ProgramW6432",
+    "CommonProgramFiles",
+    "CommonProgramFiles(x86)",
+    "CommonProgramW6432",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+    "OS",
+    "LANG",
+    "TZ",
+];
+/// Workspace entries run `/bin/sh -c`. Windows has no such shell, and
+/// `cmd.exe` quoting differs enough that the entry does not run there.
+#[cfg(windows)]
+pub const SHELL_UNSUPPORTED: &str =
+    "workspace and batch-file entries need a shell; this device runs only named commands";
 
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum AccessError {
@@ -324,6 +362,13 @@ pub(crate) fn expand_path(raw: &str) -> Result<PathBuf, AccessError> {
     }
     if raw == "~" || raw.starts_with("~/") {
         let home = std::env::var_os("HOME")
+            .or_else(|| {
+                if cfg!(windows) {
+                    std::env::var_os("USERPROFILE")
+                } else {
+                    None
+                }
+            })
             .ok_or_else(|| AccessError::Invalid("home directory unavailable for ~".into()))?;
         let mut path = PathBuf::from(home);
         if let Some(rest) = raw.strip_prefix("~/") {
@@ -851,15 +896,7 @@ where
     let Some((entry, action)) = call_target(&file, tool) else {
         return Ok(blocked("not_allowed"));
     };
-    #[cfg(not(unix))]
-    {
-        let _ = (args, &mut on_chunk, exec);
-        return Ok(refused(entry, "unavailable"));
-    }
-    #[cfg(unix)]
-    {
-        run_unix(entry, action, args, exec, &mut on_chunk).await
-    }
+    run_allowed(entry, action, args, exec, &mut on_chunk).await
 }
 
 /// Run an entry that did not come from the file. The device uses this to
@@ -873,15 +910,7 @@ pub async fn run_entry<F>(
 where
     F: FnMut(Stream, &str) + Send,
 {
-    #[cfg(not(unix))]
-    {
-        let _ = (args, &mut on_chunk, exec);
-        return Ok(refused(entry, "unavailable"));
-    }
-    #[cfg(unix)]
-    {
-        run_unix(entry, None, args, exec, &mut on_chunk).await
-    }
+    run_allowed(entry, None, args, exec, &mut on_chunk).await
 }
 
 fn blocked(code: &str) -> RunOutput {
@@ -917,12 +946,19 @@ fn refused(entry: &AllowEntry, code: &str) -> RunOutput {
 pub fn launch_env(entry: &AllowEntry) -> Vec<(String, String)> {
     let mut names: BTreeSet<String> = BASE_ENV.iter().map(|n| n.to_string()).collect();
     names.extend(entry.env.iter().cloned());
+    let listed = |name: &str| {
+        if cfg!(windows) {
+            names.iter().any(|n| n.eq_ignore_ascii_case(name))
+        } else {
+            names.contains(name)
+        }
+    };
     let mut out = Vec::new();
     for (name, value) in std::env::vars_os() {
         let (Some(name), Some(value)) = (name.to_str(), value.to_str()) else {
             continue;
         };
-        if names.contains(name) || name.starts_with("LC_") {
+        if listed(name) || name.starts_with("LC_") {
             out.push((name.to_string(), value.to_string()));
         }
     }
@@ -931,8 +967,8 @@ pub fn launch_env(entry: &AllowEntry) -> Vec<(String, String)> {
 }
 
 /// A placeholder value that starts with `-` at the start of an argument
-/// would be read by the program as one of its own options.
-#[cfg(unix)]
+/// would be read by the program as one of its own options. Windows
+/// programs also take options that start with `/`.
 fn starts_an_option(run: &[String], values: &BTreeMap<String, String>) -> bool {
     run.iter().any(|part| {
         let Some(rest) = part.strip_prefix('{') else {
@@ -941,14 +977,13 @@ fn starts_an_option(run: &[String], values: &BTreeMap<String, String>) -> bool {
         let Some(end) = rest.find('}') else {
             return false;
         };
-        values
-            .get(&rest[..end])
-            .is_some_and(|value| value.starts_with('-'))
+        values.get(&rest[..end]).is_some_and(|value| {
+            value.starts_with('-') || (cfg!(windows) && value.starts_with('/'))
+        })
     })
 }
 
-#[cfg(unix)]
-async fn run_unix<F>(
+async fn run_allowed<F>(
     entry: &AllowEntry,
     action: Option<&str>,
     args: &Value,
@@ -970,7 +1005,16 @@ where
             out.detail = Some(computer::FINSHIELD_UNVERIFIED.into());
             return Ok(out);
         }
+        #[cfg(unix)]
         return Ok(computer::run(entry, spec, action, args, exec.cancel, on_chunk).await);
+        #[cfg(not(unix))]
+        {
+            let _ = spec;
+            let mut out = refused(entry, "unavailable");
+            out.action = Some(action.to_string());
+            out.detail = Some("computer use is not available on this platform yet".into());
+            return Ok(out);
+        }
     }
     let (program, argv, cwd) = match &entry.kind {
         AllowKind::Command {
@@ -1003,8 +1047,21 @@ where
                 .collect::<Result<Vec<_>, _>>()
                 .map_err(|_| AccessError::Invalid("bad placeholder".into()))?;
             let program = argv[0].clone();
+            #[cfg(windows)]
+            if runs_through_cmd(&program) {
+                let mut out = refused(entry, "shell_unsupported");
+                out.detail = Some(SHELL_UNSUPPORTED.into());
+                return Ok(out);
+            }
             (program, argv, cwd.clone())
         }
+        #[cfg(windows)]
+        AllowKind::Workspace { .. } => {
+            let mut out = refused(entry, "shell_unsupported");
+            out.detail = Some(SHELL_UNSUPPORTED.into());
+            return Ok(out);
+        }
+        #[cfg(not(windows))]
         AllowKind::Workspace { folders } => {
             let obj = args
                 .as_object()
@@ -1062,8 +1119,17 @@ where
     .await
 }
 
+/// Windows starts `.bat` and `.cmd` files through `cmd.exe`, which reads
+/// its arguments as shell text.
+#[cfg(windows)]
+fn runs_through_cmd(program: &str) -> bool {
+    Path::new(program)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("bat") || ext.eq_ignore_ascii_case("cmd"))
+}
+
 /// Splits stderr into lines and keeps the part of each that the command wrote.
-#[cfg(unix)]
 fn command_stderr(
     pending: &mut String,
     text: &str,
@@ -1105,7 +1171,6 @@ fn substitute(part: &str, values: &BTreeMap<String, String>) -> Result<String, (
     Ok(out)
 }
 
-#[cfg(unix)]
 fn take_chunk<F: FnMut(Stream, &str)>(
     buf: &mut String,
     stream: Stream,
@@ -1137,6 +1202,24 @@ fn take_chunk<F: FnMut(Stream, &str)>(
 #[cfg(unix)]
 struct Group(Option<i32>);
 
+/// The job object that holds the child and everything it started.
+#[cfg(windows)]
+struct Group(Option<crate::win_job::ProcessJob>);
+
+#[cfg(windows)]
+impl Group {
+    fn kill(&self) {
+        if let Some(job) = &self.0 {
+            let _ = job.terminate_all();
+        }
+    }
+
+    fn finish(&mut self) {
+        self.kill();
+        self.0 = None;
+    }
+}
+
 #[cfg(unix)]
 impl Group {
     fn kill(&self) {
@@ -1155,14 +1238,12 @@ impl Group {
     }
 }
 
-#[cfg(unix)]
 impl Drop for Group {
     fn drop(&mut self) {
         self.kill();
     }
 }
 
-#[cfg(unix)]
 async fn spawn<F>(
     entry: &AllowEntry,
     launch: Launch,
@@ -1186,11 +1267,18 @@ where
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .process_group(0);
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    cmd.process_group(0);
+    #[cfg(windows)]
+    cmd.creation_flags(crate::win_job::CREATE_NO_WINDOW | crate::win_job::CREATE_SUSPENDED);
     if cancel.as_ref().is_some_and(|c| *c.borrow()) {
         return Ok(refused(entry, "cancelled"));
     }
+    #[cfg(windows)]
+    let Ok(job) = crate::win_job::ProcessJob::new() else {
+        return Ok(refused(entry, "unavailable"));
+    };
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(_) => {
@@ -1202,10 +1290,25 @@ where
             return Ok(refused(entry, code));
         }
     };
+    #[cfg(unix)]
+    let mut group = Group(child.id().and_then(|id| i32::try_from(id).ok()));
+    #[cfg(windows)]
+    let mut group = {
+        let owned = child.id().is_some_and(|pid| {
+            job.assign_process_id(pid).is_ok()
+                && crate::win_job::resume_process_threads(pid).is_ok()
+        });
+        if !owned {
+            let _ = job.terminate_all();
+            let _ = child.start_kill();
+            let _ = child.wait().await;
+            return Ok(refused(entry, "unavailable"));
+        }
+        Group(Some(job))
+    };
     if let Some(monitor) = monitor.as_mut() {
         monitor.started(child.id());
     }
-    let mut group = Group(child.id().and_then(|id| i32::try_from(id).ok()));
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(Stream, String)>();
@@ -1341,7 +1444,6 @@ where
     })
 }
 
-#[cfg(unix)]
 async fn pump<R: tokio::io::AsyncRead + Unpin>(
     mut reader: R,
     stream: Stream,
@@ -1369,7 +1471,6 @@ async fn pump<R: tokio::io::AsyncRead + Unpin>(
 
 /// Decodes the complete UTF-8 prefix of `pending` and keeps a trailing
 /// partial character for the next read. Invalid bytes become U+FFFD.
-#[cfg_attr(not(unix), allow(dead_code))]
 fn take_utf8(pending: &mut Vec<u8>) -> String {
     let mut out = String::new();
     let mut start = 0;
@@ -1869,6 +1970,279 @@ in = ["~/code/app", "~/code/other"]
             .unwrap();
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert!(!alive(pid), "background child survived the cancel");
+    }
+
+    #[cfg(windows)]
+    mod windows_runner {
+        use super::*;
+
+        /// A testkit binary. CI builds them first and exports their paths.
+        /// Otherwise they sit beside this test's `deps` folder.
+        fn testkit(name: &str) -> String {
+            let path = std::env::var_os(format!("CARGO_BIN_EXE_{name}"))
+                .map(PathBuf::from)
+                .unwrap_or_else(|| {
+                    let exe = std::env::current_exe().unwrap();
+                    exe.parent()
+                        .and_then(Path::parent)
+                        .unwrap()
+                        .join(format!("{name}.exe"))
+                });
+            assert!(
+                path.is_file(),
+                "run `cargo build -p fintether-testkit --bin {name}` first: {}",
+                path.display()
+            );
+            format!("'{}'", path.display())
+        }
+
+        fn alive(pid: u32) -> bool {
+            use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+            use windows_sys::Win32::System::Threading::{
+                OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+            };
+            let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+            if process.is_null() {
+                return false;
+            }
+            let state = unsafe { WaitForSingleObject(process, 0) };
+            unsafe {
+                CloseHandle(process);
+            }
+            state == WAIT_TIMEOUT
+        }
+
+        async fn gone(pids: &[u32]) -> bool {
+            for _ in 0..40 {
+                if pids.iter().all(|pid| !alive(*pid)) {
+                    return true;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            false
+        }
+
+        fn pids(file: &Path) -> Vec<u32> {
+            std::fs::read_to_string(file)
+                .unwrap()
+                .lines()
+                .map(|line| line.trim().parse().unwrap())
+                .collect()
+        }
+
+        fn command(dir: &Path, run: &str, extra: &str) -> PathBuf {
+            write_sample(
+                dir,
+                &format!("[[allow]]\nname=\"t\"\ndescription=\"d\"\nrun=[{run}]\n{extra}\n"),
+            )
+        }
+
+        #[tokio::test]
+        async fn named_command_gets_its_argv_without_a_shell() {
+            let dir = tempfile::tempdir().unwrap();
+            let run = format!("{}, '{{text}}', 'fixed arg'", testkit("ftest_echo"));
+            let path = command(dir.path(), &run, "timeout=\"30s\"\nargs={text=\"text\"}");
+            let text = r#"x y "quoted" & echo pwned %PATH% ^| > out.txt trailing\"#;
+            let out = execute(&path, "t", &json!({ "text": text }), |_, _| {})
+                .await
+                .unwrap();
+            assert_eq!(out.error_code, None, "{out:?}");
+            assert_eq!(out.exit_code, Some(0));
+            let printed: Value = serde_json::from_str(out.stdout.trim()).unwrap();
+            assert_eq!(printed["argv"], json!([text, "fixed arg"]));
+            assert!(!dir.path().join("out.txt").exists());
+        }
+
+        #[tokio::test]
+        async fn exit_code_and_stderr_come_back() {
+            let dir = tempfile::tempdir().unwrap();
+            let run = format!("{}, 'exit', '7', 'went wrong'", testkit("ftest_probe"));
+            let path = command(dir.path(), &run, "timeout=\"30s\"");
+            let out = execute(&path, "t", &json!({}), |_, _| {}).await.unwrap();
+            assert_eq!(out.error_code, None, "{out:?}");
+            assert_eq!(out.exit_code, Some(7));
+            assert_eq!(out.stdout.trim(), "out");
+            assert_eq!(out.stderr.trim(), "went wrong");
+        }
+
+        #[tokio::test]
+        async fn workspace_entry_is_refused() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = write_sample(
+                dir.path(),
+                &format!(
+                    "[[allow]]\nname=\"w\"\ndescription=\"d\"\nshell=true\nin=['{}']\n",
+                    dir.path().display()
+                ),
+            );
+            let out = execute(&path, "w", &json!({"command": "echo hi"}), |_, _| {})
+                .await
+                .unwrap();
+            assert_eq!(out.error_code.as_deref(), Some("shell_unsupported"));
+            assert_eq!(out.detail.as_deref(), Some(SHELL_UNSUPPORTED));
+            assert!(out.stdout.is_empty());
+        }
+
+        #[tokio::test]
+        async fn batch_file_is_refused() {
+            let dir = tempfile::tempdir().unwrap();
+            let marker = dir.path().join("ran.txt");
+            for ext in ["bat", "CMD"] {
+                let script = dir.path().join(format!("job.{ext}"));
+                std::fs::write(&script, format!("@echo ran > \"{}\"\r\n", marker.display()))
+                    .unwrap();
+                let path = command(dir.path(), &format!("'{}'", script.display()), "");
+                let out = execute(&path, "t", &json!({}), |_, _| {}).await.unwrap();
+                assert_eq!(
+                    out.error_code.as_deref(),
+                    Some("shell_unsupported"),
+                    "{ext}"
+                );
+                assert!(!marker.exists(), "{ext}");
+            }
+        }
+
+        #[tokio::test]
+        async fn timeout_stops_the_whole_process_tree() {
+            let dir = tempfile::tempdir().unwrap();
+            let pid_file = dir.path().join("pids");
+            let run = format!(
+                "{}, 'parent', '60', '{}'",
+                testkit("ftest_tree"),
+                pid_file.display()
+            );
+            let path = command(dir.path(), &run, "timeout=\"2s\"");
+            let started = std::time::Instant::now();
+            let out = execute(&path, "t", &json!({}), |_, _| {}).await.unwrap();
+            assert!(started.elapsed() < Duration::from_secs(15));
+            assert!(out.timed_out);
+            assert_eq!(out.error_code.as_deref(), Some("timed_out"));
+            assert!(out.exit_code.is_none());
+            let pids = pids(&pid_file);
+            assert_eq!(pids.len(), 2);
+            assert!(
+                gone(&pids).await,
+                "a process survived the timeout: {pids:?}"
+            );
+        }
+
+        #[tokio::test]
+        async fn cancel_stops_the_whole_process_tree() {
+            let dir = tempfile::tempdir().unwrap();
+            let pid_file = dir.path().join("pids");
+            let run = format!(
+                "{}, 'parent', '60', '{}'",
+                testkit("ftest_tree"),
+                pid_file.display()
+            );
+            let path = command(dir.path(), &run, "timeout=\"30m\"");
+            let (stop, cancel) = tokio::sync::watch::channel(false);
+            let watched = pid_file.clone();
+            tokio::spawn(async move {
+                while std::fs::read_to_string(&watched).map_or(true, |s| s.lines().count() < 2) {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                let _ = stop.send(true);
+            });
+            let exec = Exec {
+                confinement: &Unconfined,
+                cancel: Some(cancel),
+                require_approval: false,
+            };
+            let started = std::time::Instant::now();
+            let out = execute_with(&path, "t", &json!({}), exec, |_, _| {})
+                .await
+                .unwrap();
+            assert!(started.elapsed() < Duration::from_secs(15));
+            assert_eq!(out.error_code.as_deref(), Some("cancelled"));
+            assert!(out.exit_code.is_none());
+            let pids = pids(&pid_file);
+            assert!(gone(&pids).await, "a process survived the cancel: {pids:?}");
+        }
+
+        #[tokio::test]
+        async fn child_left_behind_does_not_hold_the_call_open() {
+            let dir = tempfile::tempdir().unwrap();
+            let pid_file = dir.path().join("pids");
+            let run = format!(
+                "{}, 'orphan', '60', '{}'",
+                testkit("ftest_probe"),
+                pid_file.display()
+            );
+            let path = command(dir.path(), &run, "timeout=\"30m\"");
+            let started = std::time::Instant::now();
+            let out = execute(&path, "t", &json!({}), |_, _| {}).await.unwrap();
+            assert!(started.elapsed() < Duration::from_secs(15));
+            assert_eq!(out.exit_code, Some(0), "{out:?}");
+            assert!(out.stdout.contains("started"));
+            let pids = pids(&pid_file);
+            assert!(gone(&pids).await, "the child outlived the call: {pids:?}");
+        }
+
+        #[tokio::test]
+        async fn output_limit_stops_the_call() {
+            let dir = tempfile::tempdir().unwrap();
+            let run = format!("{}, '3000000'", testkit("ftest_large"));
+            let path = command(dir.path(), &run, "timeout=\"30s\"");
+            let mut streamed = 0;
+            let out = execute(&path, "t", &json!({}), |_, chunk| streamed += chunk.len())
+                .await
+                .unwrap();
+            assert_eq!(out.error_code.as_deref(), Some("output_limit"));
+            assert_eq!(out.stdout.len(), MAX_OUTPUT);
+            assert_eq!(streamed, MAX_OUTPUT);
+        }
+
+        #[tokio::test]
+        async fn commands_start_with_a_cleared_environment() {
+            let dir = tempfile::tempdir().unwrap();
+            std::env::set_var("FINTETHER_TEST_SECRET", "do-not-leak");
+            std::env::set_var("FINTETHER_TEST_PASSED", "passed-on");
+            let run = format!("{}, 'env'", testkit("ftest_probe"));
+            let path = command(
+                dir.path(),
+                &run,
+                "timeout=\"30s\"\nenv=[\"fintether_test_passed\"]",
+            );
+            let out = execute(&path, "t", &json!({}), |_, _| {}).await.unwrap();
+            assert_eq!(out.exit_code, Some(0), "{out:?}");
+            let lower = out.stdout.to_ascii_lowercase();
+            assert!(!out.stdout.contains("do-not-leak"), "{}", out.stdout);
+            assert!(lower.contains("fintether_test_passed=passed-on"));
+            assert!(lower.contains("systemroot="));
+            assert!(lower.contains("path="));
+        }
+
+        #[tokio::test]
+        async fn placeholder_value_cannot_become_an_option() {
+            let dir = tempfile::tempdir().unwrap();
+            let run = format!("{}, '{{text}}'", testkit("ftest_echo"));
+            let path = command(dir.path(), &run, "timeout=\"30s\"\nargs={text=\"text\"}");
+            for bad in ["/s", "-x", "--help"] {
+                let out = execute(&path, "t", &json!({ "text": bad }), |_, _| {})
+                    .await
+                    .unwrap();
+                assert_eq!(out.error_code.as_deref(), Some("invalid_args"), "{bad}");
+            }
+            let ok = execute(&path, "t", &json!({"text": "a/b"}), |_, _| {})
+                .await
+                .unwrap();
+            assert_eq!(ok.exit_code, Some(0));
+        }
+
+        #[tokio::test]
+        async fn computer_entry_is_not_available_yet() {
+            let dir = tempfile::tempdir().unwrap();
+            let path = write_sample(
+                dir.path(),
+                "[[allow]]\nname=\"desk\"\ndescription=\"d\"\nprogram='C:/Tools/usecomputer.exe'\nactions=[\"key\"]\n[allow.argv]\nkey=[\"press\",\"{key}\"]\n",
+            );
+            let out = execute(&path, "desk_key", &json!({"key": "a"}), |_, _| {})
+                .await
+                .unwrap();
+            assert_eq!(out.error_code.as_deref(), Some("unavailable"));
+            assert_eq!(out.action.as_deref(), Some("key"));
+        }
     }
 
     /// Stands in for a confining wrapper: `/bin/sh` prints wrapper lines on
