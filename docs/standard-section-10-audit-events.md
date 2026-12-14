@@ -1,6 +1,6 @@
 # Standard §10 audit events (operator reference)
 
-Normative requirements live in [Remote approval and FinShield governance](design/2026-11-21_remote-approval-and-finshield-governance.md) §10. This page maps those minimum events to the **JSONL `kind` values** the shipped gateway and device writers emit today, and to the HTTP routes or flows that append them. It reflects the owner-web audit coverage added for AC-9 S-2 (Geeksfino/fintether [#55](https://github.com/Geeksfino/fintether/pull/55)).
+Normative requirements live in [Remote approval and FinShield governance](design/2026-11-21_remote-approval-and-finshield-governance.md) §10. This page maps those minimum events to the **JSONL `kind` values** the shipped gateway and device writers emit today, and to the HTTP routes or flows that append them. It reflects owner-web audit emission for AC-9 S-2 (pairing lifecycle, grant revoke, refresh-token reuse, and integrator verify on existing routes), covered by `fintether-server/src/owner_web/tests/standard_s2_events.rs` since the v0.1.0 public release.
 
 ## Logs and verification
 
@@ -34,7 +34,7 @@ Other gateway kinds used for §10 correlation elsewhere in Standard (documented 
 
 | `kind` | Emitted when | Notes |
 |--------|----------------|--------|
-| `owner_mismatch` | Welcome / owner binding refused on the device | Unchanged by #55; defense-in-depth audit only |
+| `owner_mismatch` | Welcome / owner binding refused on the device | Pre-existing; defense-in-depth audit only |
 | `approval_decision` | Owner approval outcome on a paused read / tool call | Deny and `approval_stale` records include `request_id` alongside `call_id` and `args_digest` |
 
 Full device-side event vocabulary for paired execution is spread across [fintetherd](fintetherd.md) and the governance design §10 bullets; gateway and device logs are correlated with `request_id` / `call_id` and `args_digest` where both sides participate.
