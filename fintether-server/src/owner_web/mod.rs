@@ -10,9 +10,11 @@ mod environments;
 mod gateway_keys;
 mod grants;
 mod hooks;
+mod live_sockets;
 mod mcp_adapter;
 mod mcp_workspace_roots;
 mod oauth;
+mod operator_plane;
 mod owner_app;
 mod owner_audit;
 mod pairing;
@@ -129,6 +131,7 @@ pub struct OwnerApp {
     hook_jobs: Arc<Semaphore>,
     hook_timeout_ms: std::sync::atomic::AtomicU64,
     standard_live: Arc<Mutex<standard_access::StandardLive>>,
+    live_sockets: Arc<Mutex<live_sockets::LiveSockets>>,
 }
 enum PasswordWork {
     Provision(String, String),
@@ -252,7 +255,23 @@ impl OwnerApp {
                 crate::operator_hooks::HOOK_TIMEOUT.as_millis() as u64,
             ),
             standard_live: Arc::new(Mutex::new(standard_access::StandardLive::default())),
+            live_sockets: Arc::new(Mutex::new(live_sockets::LiveSockets::default())),
         })
+    }
+
+    /// Ends a live device websocket in this process. Enrollment is unchanged.
+    /// Returns whether an owner-path or Standard-path socket was signaled.
+    pub fn close_live_device_socket(
+        &self,
+        device_id: &str,
+        reason: crate::operator_hooks::LiveSocketClose,
+    ) -> bool {
+        if !crate::operator_hooks::device_id_ok(device_id) {
+            return false;
+        }
+        let owner = self.live_sockets.lock().close(device_id, reason);
+        let standard = self.standard_live.lock().close_live(device_id, reason);
+        owner || standard
     }
     async fn route(
         &self,
@@ -1237,6 +1256,25 @@ fn escape(s: &str) -> String {
 }
 fn account_page(s: &Session) -> Response<String> {
     html(200,&format!("<h1>Your gateway</h1><p>Signed in. Pair device keys in the device area. Cloud-agent authorization and device transport are not yet available in this implementation stage.</p><p><a href=\"/owner/grants\">Agent grants</a> · <a href=\"/owner/devices\">Devices and pairing</a> · <a href=\"/owner/diagnostics\">Connection diagnostics</a></p><p>Owner: {}</p><form method=\"post\" action=\"/owner/reauth\">{}<label>Password <input type=\"password\" name=\"password\" autocomplete=\"current-password\" required></label><button type=\"submit\">Verify password again</button></form><form method=\"post\" action=\"/owner/logout\">{}<button type=\"submit\">Sign out</button></form>",escape(&s.principal.subject),hidden("csrf",&s.csrf),hidden("csrf",&s.csrf)))
+}
+
+#[async_trait::async_trait]
+impl crate::operator_hooks::AttachedGateway for OwnerApp {
+    fn close_live_device_socket(
+        &self,
+        device_id: &str,
+        reason: crate::operator_hooks::LiveSocketClose,
+    ) -> bool {
+        OwnerApp::close_live_device_socket(self, device_id, reason)
+    }
+
+    async fn unpair_device(
+        &self,
+        owner: &Principal,
+        device_id: &str,
+    ) -> Result<(), crate::operator_hooks::EmbedderError> {
+        self.unpair_device_for_operator(owner, device_id).await
+    }
 }
 
 #[cfg(test)]

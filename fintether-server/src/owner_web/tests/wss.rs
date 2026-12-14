@@ -1461,3 +1461,48 @@ async fn standard_device_ws_101_keeps_connection_upgrade_and_hsts() {
         "{head}"
     );
 }
+
+#[tokio::test]
+async fn embedder_close_ends_the_live_socket_without_unpairing() {
+    use fintether_protocol::WS_CLOSE_LIVE_SESSION_ENDED;
+    use tokio_tungstenite::tungstenite::Message;
+    let f = Fixture::new().await;
+    let (mut ws, _nonce) = f.authenticate(1, false).await.unwrap();
+    let mut signaled = false;
+    for _ in 0..50 {
+        if f.app
+            .close_live_device_socket(&f.id, crate::operator_hooks::LiveSocketClose::Suspend)
+        {
+            signaled = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(signaled, "live socket was not registered");
+    let message = tokio::time::timeout(Duration::from_secs(3), ws.next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    match message {
+        Message::Close(Some(frame)) => {
+            assert_eq!(u16::from(frame.code), WS_CLOSE_LIVE_SESSION_ENDED);
+            assert_eq!(frame.reason, "suspend");
+        }
+        other => panic!("expected a live-session close, got {other:?}"),
+    }
+    assert_eq!(f.app.pairing_store.lock().list(&f.owner).unwrap().len(), 1);
+    let mut gone = false;
+    for _ in 0..150 {
+        if !f
+            .app
+            .close_live_device_socket(&f.id, crate::operator_hooks::LiveSocketClose::Suspend)
+        {
+            gone = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(gone, "closed socket stayed registered");
+    f.stop().await;
+}

@@ -7,7 +7,7 @@ use fintether_protocol::{
     auth::{hello_proof_signable_bytes, DeviceAuthChallenge},
     hello::DeviceWelcome,
     owner_frame::{OwnerFrame, Role, SessionEnd},
-    Envelope,
+    Envelope, WS_CLOSE_LIVE_SESSION_ENDED,
 };
 use futures::{SinkExt, StreamExt};
 use std::time::Duration;
@@ -16,6 +16,28 @@ use tokio_tungstenite::{
     tungstenite::{protocol::frame::coding::CloseCode, protocol::CloseFrame, Message},
     WebSocketStream,
 };
+#[derive(Debug)]
+struct EmbedderClose(crate::operator_hooks::LiveSocketClose);
+impl std::fmt::Display for EmbedderClose {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0.reason())
+    }
+}
+impl std::error::Error for EmbedderClose {}
+
+struct UntrackOwnerSocket {
+    sockets: Arc<Mutex<super::live_sockets::LiveSockets>>,
+    device_id: String,
+    generation: u64,
+}
+impl Drop for UntrackOwnerSocket {
+    fn drop(&mut self) {
+        self.sockets
+            .lock()
+            .untrack(&self.device_id, self.generation);
+    }
+}
+
 fn single<'a, B>(req: &'a Request<B>, name: &str) -> Option<&'a str> {
     let mut values = req.headers().get_all(name).iter();
     let value = values.next()?.to_str().ok()?;
@@ -277,6 +299,7 @@ pub(super) async fn session<T: AsyncRead + AsyncWrite + Unpin>(
     mut ws: WebSocketStream<T>,
 ) {
     let result = tokio::time::timeout(Duration::from_secs(15), authenticate(&app, &mut ws)).await;
+    let mut embedder_close = None;
     let mut ended = result
         .as_ref()
         .ok()
@@ -385,6 +408,13 @@ pub(super) async fn session<T: AsyncRead + AsyncWrite + Unpin>(
             std::collections::HashSet::new();
         // Only active globally-permit-bounded calls; no unbounded paused-record scan.
         let mut authority_tick = tokio::time::interval(Duration::from_millis(100));
+        let (socket_generation, mut close_rx) =
+            app.live_sockets.lock().track(&hello.envelope.device_id);
+        let _untrack = UntrackOwnerSocket {
+            sockets: app.live_sockets.clone(),
+            device_id: hello.envelope.device_id.clone(),
+            generation: socket_generation,
+        };
         loop {
             let deadline = pending
                 .as_ref()
@@ -396,6 +426,14 @@ pub(super) async fn session<T: AsyncRead + AsyncWrite + Unpin>(
                 .unwrap_or_else(|| tokio::time::Instant::now() + Duration::from_secs(10));
             let step: anyhow::Result<()> = async {
                 tokio::select! {
+                    changed = close_rx.changed() => {
+                        if changed.is_err() {
+                            anyhow::bail!("live socket replaced");
+                        }
+                        if let Some(reason) = *close_rx.borrow() {
+                            return Err(anyhow::Error::new(EmbedderClose(reason)));
+                        }
+                    }
                     _=environment_tick.tick(),if supports_environments=>{
                         let mut ended=Vec::new();
                         for active in &environment_active {
@@ -603,6 +641,7 @@ pub(super) async fn session<T: AsyncRead + AsyncWrite + Unpin>(
                 Ok(())
             }.await;
             if let Err(error) = step {
+                embedder_close = error.downcast_ref::<EmbedderClose>().map(|close| close.0);
                 ended = error.downcast_ref::<SessionEnd>().copied();
                 // A removed enrollment can make idle ACK/paused cleanup refuse
                 // before the next heartbeat checks it. Never leave the daemon
@@ -646,9 +685,11 @@ pub(super) async fn session<T: AsyncRead + AsyncWrite + Unpin>(
         ws.close(Some(CloseFrame {
             code: ended
                 .map(|e| CloseCode::from(e.close_code()))
+                .or_else(|| embedder_close.map(|_| CloseCode::from(WS_CLOSE_LIVE_SESSION_ENDED)))
                 .unwrap_or(CloseCode::Policy),
             reason: ended
                 .map(|e| e.code())
+                .or_else(|| embedder_close.map(|reason| reason.reason()))
                 .unwrap_or("device session ended")
                 .into(),
         })),

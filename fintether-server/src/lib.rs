@@ -27,7 +27,10 @@ pub mod operator_hooks;
 pub use authority::DevAuthority;
 pub use file_authority::FileAuthority;
 pub use gateway::{Gateway, GatewayConfig};
-pub use operator_hooks::{ConnectionRouter, OperatorHooks, OwnerNotificationAdapter, RateLimiter};
+pub use operator_hooks::{
+    ConnectionRouter, EmbedderError, LiveSocketClose, OperatorHooks, OperatorPlane,
+    OperatorPlaneHandler, OwnerNotificationAdapter, RateLimiter,
+};
 pub use presence::MemoryPresence;
 pub use state::GatewayState;
 pub use traits::{AuditSink, Authority, Notifier, PresenceStore};

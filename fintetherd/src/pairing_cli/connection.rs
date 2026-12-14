@@ -35,6 +35,7 @@ fn now_ms() -> i64 {
 compile_error!("test-hooks must never be built for release");
 mod execution_ledger;
 pub(super) mod gateway_roster;
+mod owner_grant_signer;
 mod read;
 mod terminal_results;
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
@@ -123,15 +124,7 @@ async fn receive(
     let text = match message {
         Message::Text(text) => text,
         Message::Close(None) => return Err(anyhow::Error::new(TransportClosed)),
-        Message::Close(Some(c))
-            if matches!(
-                c.code,
-                tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Normal
-                    | tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Away
-                    | tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Restart
-                    | tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode::Error
-            ) =>
-        {
+        Message::Close(Some(c)) if close_frame_is_transport(c.code) => {
             return Err(anyhow::Error::new(TransportClosed))
         }
         _ => bail!("application frame required"),
@@ -329,6 +322,20 @@ impl std::fmt::Display for TransportClosed {
     }
 }
 impl std::error::Error for TransportClosed {}
+fn close_frame_is_transport(
+    code: tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode,
+) -> bool {
+    use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+    matches!(
+        code,
+        CloseCode::Normal | CloseCode::Away | CloseCode::Restart | CloseCode::Error
+    ) || u16::from(code) == fintether_protocol::WS_CLOSE_LIVE_SESSION_ENDED
+}
+
+pub(super) async fn enroll_owner_grant_key(values: Vec<OsString>) -> Result<()> {
+    owner_grant_signer::enroll(values).await
+}
+
 fn retryable_transport(e: &anyhow::Error) -> bool {
     use tokio_tungstenite::tungstenite::{error::ProtocolError, Error};
     let io = |e: &std::io::Error| {
@@ -906,5 +913,20 @@ mod audit_tests {
         std::os::unix::fs::symlink(&target, audit.join("events.jsonl")).unwrap();
         assert!(audit_owner_mismatch(dir.path()).is_err());
         assert_eq!(std::fs::read(target).unwrap(), b"unchanged");
+    }
+
+    #[test]
+    fn live_session_ended_is_retryable_and_unpair_is_not() {
+        use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+        assert!(close_frame_is_transport(CloseCode::from(
+            fintether_protocol::WS_CLOSE_LIVE_SESSION_ENDED
+        )));
+        assert!(close_frame_is_transport(CloseCode::Normal));
+        assert!(!close_frame_is_transport(CloseCode::from(
+            fintether_protocol::WS_CLOSE_DEVICE_UNPAIRED
+        )));
+        assert!(!close_frame_is_transport(CloseCode::from(
+            fintether_protocol::WS_CLOSE_DEVICE_REVOKED
+        )));
     }
 }

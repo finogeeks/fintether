@@ -34,3 +34,7 @@ pub fn computer_image_mime(bytes: &[u8]) -> Option<&'static str> {
 pub const WS_CLOSE_DEVICE_UNPAIRED: u16 = 4406;
 /// Session-only security-version/capability rejection; preserve pairing state.
 pub const WS_CLOSE_DAEMON_VERSION_UNSUPPORTED: u16 = 4407;
+/// Embedder ended the live socket (suspend, break-glass, or a failed lease
+/// renewal). Pairing state is unchanged. The daemon may reconnect; the next
+/// claim decides whether the session is admitted.
+pub const WS_CLOSE_LIVE_SESSION_ENDED: u16 = 4408;

@@ -29,6 +29,9 @@ mod standard_session;
 pub(super) async fn diagnose(values: Vec<OsString>) -> anyhow::Result<()> {
     diagnostics::run(values).await
 }
+pub(super) async fn enroll_owner_grant_key(values: Vec<OsString>) -> anyhow::Result<()> {
+    connection::enroll_owner_grant_key(values).await
+}
 #[cfg(unix)]
 pub(super) async fn connect(
     values: Vec<std::ffi::OsString>,
@@ -92,6 +95,7 @@ pub fn subcommand_help(sub: &str, flag: &str) -> Option<&'static str> {
         "approve-access" => Some("Usage: fintetherd approve-access [--data-dir PATH]\n\nShow what the current access.toml allows and record your approval. `fintetherd connect`\nrefuses an access.toml that changed since the last approval.\nRequires a real terminal. See docs/standard-contract.md."),
         "bootstrap-proof" => Some("Usage: fintetherd bootstrap-proof [--data-dir PATH]\n\nUnbound key-proof for a signed-in first-party owner app. Prompts for the bootstrap\ncontext JSON and explicit confirmation. See docs/http-api.md."),
         "diagnose" => diagnostics::subcommand_help(flag),
+        "enroll-owner-grant-key" => Some("Usage: fintetherd enroll-owner-grant-key --signer-id ID --public-key HEX [--data-dir PATH]\n\nStore an owner-held Ed25519 public key on this device. Later approvals must carry that key's signature over request_id, args_digest, device_id, expires_at and nonce. Requires a real terminal and the exact confirmation line enroll.\nPATH must be a private 0700 directory (default ./fintetherd-data)."),
         _ => None,
     }
 }
@@ -100,7 +104,13 @@ mod help_tests {
     use super::subcommand_help;
     #[test]
     fn subcommand_help_is_exact_static_and_never_echoes_input() {
-        for sub in ["pair", "connect", "bootstrap-proof", "diagnose"] {
+        for sub in [
+            "pair",
+            "connect",
+            "bootstrap-proof",
+            "diagnose",
+            "enroll-owner-grant-key",
+        ] {
             for flag in ["--help", "-h"] {
                 let text = subcommand_help(sub, flag).expect("usage");
                 assert!(text.starts_with(&format!("Usage: fintetherd {sub}")));

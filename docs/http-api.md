@@ -785,6 +785,7 @@ via `SessionEnd` in `owner_frame.rs`):
 - `WS_CLOSE_DEVICE_UNPAIRED` (`4406`) — benign unpair (`POST /v1/devices/unpair`). Enrollment ends; the key is not denylisted.
 - `WS_CLOSE_DEVICE_REVOKED` (`4405`) — permanent revoke (`POST /v1/devices/revoke`). The key is denylisted until explicit rotation.
 - Nearby session-only codes, not used for unpair/revoke: `WS_CLOSE_DUPLICATE_SESSION` (`4404`) and `WS_CLOSE_DAEMON_VERSION_UNSUPPORTED` (`4407`).
+- `WS_CLOSE_LIVE_SESSION_ENDED` (`4408`) — an embedder closed the live socket (suspend, break-glass, or a failed lease renewal). Pairing is unchanged. The daemon treats it as a transport close and may reconnect; the next claim decides admission. Operator unpair is `OperatorHooks::unpair_device` on the running gateway, with no owner browser session and no separate HTTP route.
 
 Only that authenticated control clears device pairing pins/token. Idle
 ACK/pause cleanup refusals after removal must not replace it with an unsigned

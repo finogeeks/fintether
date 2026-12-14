@@ -1,6 +1,7 @@
 //! Read-only owner channel. Connection nonce/sequence stay in OwnerFrame;
 //! call_id and request digest identify the operation, never the connection.
 use crate::tool::ToolIntent;
+use ed25519_dalek::{Signature, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -230,6 +231,85 @@ impl ApprovalDecision {
             && self.decided_at <= a.expires_at
     }
 }
+
+/// Canonical bytes an owner-held key signs for one approval or grant.
+/// The signed object is exactly `{request_id, args_digest, device_id, expires_at, nonce}`.
+pub fn owner_grant_signature_bytes(
+    request_id: &str,
+    args_digest: &str,
+    device_id: &str,
+    expires_at: i64,
+    nonce: &str,
+) -> Result<Vec<u8>, serde_json::Error> {
+    #[derive(Serialize)]
+    struct Signed<'a> {
+        request_id: &'a str,
+        args_digest: &'a str,
+        device_id: &'a str,
+        expires_at: i64,
+        nonce: &'a str,
+    }
+    serde_jcs::to_vec(&Signed {
+        request_id,
+        args_digest,
+        device_id,
+        expires_at,
+        nonce,
+    })
+}
+
+/// Both absent is an unsigned v1 decision. Both present must be a 64-byte
+/// Ed25519 signature (128 lowercase hex digits) and a signer id. One of the
+/// two is never well formed.
+pub fn owner_grant_fields_well_formed(signature: Option<&str>, signer_id: Option<&str>) -> bool {
+    match (signature, signer_id) {
+        (None, None) => true,
+        (Some(signature), Some(signer_id)) => {
+            signature.len() == 128
+                && signature
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+                && !signer_id.is_empty()
+                && signer_id.len() <= 64
+                && signer_id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        }
+        _ => false,
+    }
+}
+
+/// Verifies `signature_hex` over [`owner_grant_signature_bytes`] with `key`.
+/// An expired `expires_at` (`<= now_ms`) fails closed.
+pub fn verify_owner_grant_signature(
+    key: &VerifyingKey,
+    signature_hex: &str,
+    request_id: &str,
+    args_digest: &str,
+    device_id: &str,
+    expires_at: i64,
+    nonce: &str,
+    now_ms: i64,
+) -> bool {
+    if expires_at <= now_ms || !owner_grant_fields_well_formed(Some(signature_hex), Some("signer"))
+    {
+        return false;
+    }
+    let Ok(raw) = hex::decode(signature_hex) else {
+        return false;
+    };
+    let Ok(raw) = <[u8; 64]>::try_from(raw) else {
+        return false;
+    };
+    let Ok(bytes) =
+        owner_grant_signature_bytes(request_id, args_digest, device_id, expires_at, nonce)
+    else {
+        return false;
+    };
+    key.verify_strict(&bytes, &Signature::from_bytes(&raw))
+        .is_ok()
+}
+
 fn valid_content_sha256(label: &str) -> bool {
     let hex = label.strip_prefix("sha256:").unwrap_or(label);
     hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())
@@ -570,6 +650,57 @@ mod tests {
         assert!(
             serde_json::from_value::<ApprovalDecision>(unknown).is_err(),
             "unknown fields stay denied"
+        );
+    }
+
+    #[test]
+    fn owner_grant_signature_verifies_the_five_fields_and_rejects_expiry() {
+        use ed25519_dalek::Signer;
+        let key = ed25519_dalek::SigningKey::from_bytes(&[9u8; 32]);
+        let bytes =
+            owner_grant_signature_bytes("req-1", "sha256:ab", "device", 5_000, "nonce").unwrap();
+        let signature = hex::encode(key.sign(&bytes).to_bytes());
+        assert!(owner_grant_fields_well_formed(
+            Some(&signature),
+            Some("owner-key-1")
+        ));
+        assert!(!owner_grant_fields_well_formed(Some(&signature), None));
+        assert!(!owner_grant_fields_well_formed(
+            Some(&"ab".repeat(32)),
+            Some("owner-key-1")
+        ));
+        assert!(verify_owner_grant_signature(
+            &key.verifying_key(),
+            &signature,
+            "req-1",
+            "sha256:ab",
+            "device",
+            5_000,
+            "nonce",
+            4_000,
+        ));
+        assert!(!verify_owner_grant_signature(
+            &key.verifying_key(),
+            &signature,
+            "req-1",
+            "sha256:ab",
+            "device",
+            5_000,
+            "other-nonce",
+            4_000,
+        ));
+        assert!(
+            !verify_owner_grant_signature(
+                &key.verifying_key(),
+                &signature,
+                "req-1",
+                "sha256:ab",
+                "device",
+                5_000,
+                "nonce",
+                5_000,
+            ),
+            "expires_at equal to now is already expired"
         );
     }
 }

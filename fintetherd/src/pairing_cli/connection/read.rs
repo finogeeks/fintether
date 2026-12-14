@@ -844,6 +844,25 @@ impl Reader {
             c.valid(&i.device_id, c.expires_at.saturating_sub(1)),
             "bounded recovery call"
         );
+        if !super::owner_grant_signer::allows(dir, d, &i.device_id, now_ms()) {
+            super::audit_event(
+                dir,
+                "approval_decision",
+                serde_json::json!({
+                    "request_id": d.request_id,
+                    "call_id": c.call_id,
+                    "args_digest": c.args_digest,
+                    "result": "approval_denied",
+                }),
+            )?;
+            return Ok(ReadResult {
+                call_id: c.call_id.clone(),
+                request_digest: c.digest()?,
+                result: None,
+                error_code: Some("approval_denied".into()),
+                approval: None,
+            });
+        }
         if let Some(done) = self.take_inflight(c, d, i) {
             if let Some(result) = done {
                 self.save_approved(c, d, i, dir, d.expires_at, result.clone())?;
@@ -1183,6 +1202,25 @@ impl Reader {
             c.valid(device, c.expires_at.saturating_sub(1)),
             "bounded read context required"
         );
+        if !super::owner_grant_signer::allows(dir, d, device, now_ms()) {
+            super::audit_event(
+                dir,
+                "approval_decision",
+                serde_json::json!({
+                    "request_id": d.request_id,
+                    "call_id": c.call_id,
+                    "args_digest": c.args_digest,
+                    "result": "approval_denied",
+                }),
+            )?;
+            return Ok(ReadResult {
+                call_id: c.call_id.clone(),
+                request_digest: c.digest()?,
+                result: None,
+                error_code: Some("approval_denied".into()),
+                approval: None,
+            });
+        }
         let authorization_digest =
             hex::encode(sha2::Sha256::digest(serde_json::to_vec(&(c, d, identity))?));
         self.terminal.retain(|_, v| v.expires_at >= now_ms());
@@ -3212,6 +3250,107 @@ max_output_bytes = 65536
             Some("ORACLE"),
             "v1 decide must ignore reserved fields and still execute: {out:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn enrolled_owner_grant_key_refuses_an_unsigned_approval() {
+        use ed25519_dalek::Signer;
+        let d = tempfile::tempdir().unwrap();
+        let root = d.path().join("root");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("oracle.txt"), "ORACLE").unwrap();
+        let policy = d.path().join("policy");
+        std::fs::write(&policy, br#"{"default":"deny","tiers":{"read":"prompt"}}"#).unwrap();
+        std::fs::set_permissions(&policy, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::set_permissions(d.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let signing = ed25519_dalek::SigningKey::from_bytes(&[7u8; 32]);
+        let public_key = hex::encode(signing.verifying_key().as_bytes());
+        super::super::owner_grant_signer::install(d.path(), "owner-key", &public_key).unwrap();
+        let (_, r) = test_parse_reader(
+            vec![
+                "--read-root".into(),
+                root.clone().into(),
+                "--policy-file".into(),
+                policy.into(),
+            ],
+            d.path(),
+        )
+        .unwrap();
+        let mut r = r.unwrap();
+        let args = fintether_protocol::owner_read::ReadArguments {
+            path: "oracle.txt".into(),
+            ..Default::default()
+        };
+        let c = ReadCall {
+            call_id: "00000000-0000-0000-0000-00000000a111".into(),
+            client_id: "https://client.example/doc".into(),
+            grant_id: "fixture-grant".into(),
+            device_id: "device".into(),
+            tool: "fs_read".into(),
+            args_digest: ReadCall::args_digest(&args).unwrap(),
+            arguments: args,
+            intent: ToolIntent::Read,
+            expires_at: now_ms() + 10_000,
+        };
+        let a = r
+            .execute(&c, "device", d.path(), Some(&identity().owner))
+            .await
+            .unwrap()
+            .approval
+            .unwrap();
+        let unsigned = ApprovalDecision::from_needs(&a, "approve", now_ms());
+        let denied = r
+            .decide(&c, &unsigned, &identity(), d.path())
+            .await
+            .unwrap();
+        assert_eq!(denied.error_code.as_deref(), Some("approval_denied"));
+        assert!(denied.result.is_none());
+        let mut signed = unsigned.clone();
+        let bytes = fintether_protocol::owner_read::owner_grant_signature_bytes(
+            &signed.request_id,
+            &signed.args_digest,
+            &signed.device_id,
+            signed.expires_at,
+            &signed.nonce,
+        )
+        .unwrap();
+        signed.grant_signature = Some(hex::encode(signing.sign(&bytes).to_bytes()));
+        signed.signer_id = Some("owner-key".into());
+        let executed = r.decide(&c, &signed, &identity(), d.path()).await.unwrap();
+        assert_eq!(executed.error_code, None, "{executed:?}");
+        assert_eq!(
+            executed
+                .result
+                .as_ref()
+                .and_then(|v| v.get("content"))
+                .and_then(|v| v.as_str()),
+            Some("ORACLE")
+        );
+        let other = ed25519_dalek::SigningKey::from_bytes(&[8u8; 32]);
+        let c2 = ReadCall {
+            call_id: "00000000-0000-0000-0000-00000000a112".into(),
+            ..c.clone()
+        };
+        let prompted = r
+            .execute(&c2, "device", d.path(), Some(&identity().owner))
+            .await
+            .unwrap()
+            .approval
+            .unwrap();
+        let mut wrong = ApprovalDecision::from_needs(&prompted, "approve", now_ms());
+        let wrong_bytes = fintether_protocol::owner_read::owner_grant_signature_bytes(
+            &wrong.request_id,
+            &wrong.args_digest,
+            &wrong.device_id,
+            wrong.expires_at,
+            &wrong.nonce,
+        )
+        .unwrap();
+        wrong.grant_signature = Some(hex::encode(other.sign(&wrong_bytes).to_bytes()));
+        wrong.signer_id = Some("owner-key".into());
+        let refused = r.decide(&c2, &wrong, &identity(), d.path()).await.unwrap();
+        assert_eq!(refused.error_code.as_deref(), Some("approval_denied"));
+        assert!(refused.result.is_none());
     }
 
     /// A-12 daemon floor: the 17th concurrent pause on this Reader is approval_limit.
