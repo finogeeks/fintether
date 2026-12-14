@@ -6,6 +6,14 @@
 
 ### 交给智能体安装（不必通读下方长篇文档）
 
+> **让编码智能体为你安装 FinTether。** 在每一台参与的机器上，把下面这句话交给在那台机器上工作的编码智能体：
+>
+> ```
+> 运行 `curl -fsSL https://raw.githubusercontent.com/finogeeks/fintether/main/docs/agent-install.md`，完整阅读全部内容，然后为我安装 FinTether。
+> ```
+>
+> 智能体会按 [`docs/agent-install.md`](docs/agent-install.md)（英文）操作。它会先问自己所在的是哪台机器、承担什么角色（网关、设备守护进程或设备访问），然后完整阅读下表中对应的技能。安装过程中会停下来，等待你选择网关安装密码，并在每台设备上运行 `fintetherd install`，因此无法在无人参与的情况下完成。
+
 你不必自己读完下面的每一份指南。在每一台参与的机器上，把本仓库交给你的智能体 — **[`https://github.com/finogeeks/fintether`](https://github.com/finogeeks/fintether)** — 并按机器角色加载对应的安装技能。技能只使用已发布的 **v0.4.0** 二进制（日常安装不需要在本机装 Rust）。
 
 | 机器 | 技能文件（让智能体拉取此 URL） |

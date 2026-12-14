@@ -6,6 +6,14 @@
 
 ### 交給 AI 代理安裝（不必通讀下方長篇文件）
 
+> **讓程式開發 AI 代理為你安裝 FinTether。** 在每一臺參與的機器上，把下面這句話交給在那臺機器上工作的程式開發 AI 代理：
+>
+> ```
+> 執行 `curl -fsSL https://raw.githubusercontent.com/finogeeks/fintether/main/docs/agent-install.md`，完整閱讀全部內容，然後為我安裝 FinTether。
+> ```
+>
+> AI 代理會依照 [`docs/agent-install.md`](docs/agent-install.md)（英文）操作。它會先問自己所在的是哪臺機器、承擔什麼角色（閘道器、裝置守護行程或裝置存取），然後完整閱讀下表中對應的技能。安裝過程中會停下來，等待你選擇閘道器安裝密碼，並在每臺裝置上執行 `fintetherd install`，因此無法在無人參與的情況下完成。
+
 你不必自己讀完下面的每一份指南。在每一臺參與的機器上，把本倉庫交給你的 AI 代理 — **[`https://github.com/finogeeks/fintether`](https://github.com/finogeeks/fintether)** — 並依機器角色載入對應的安裝技能。技能只使用已發布的 **v0.4.0** 二進位（日常安裝不需要在本機裝 Rust）。
 
 | 機器 | 技能檔（讓 AI 代理拉取此 URL） |

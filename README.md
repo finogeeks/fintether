@@ -6,6 +6,14 @@
 
 ### Set up with your AI agent (skip the long manuals)
 
+> **Let your coding agent set up FinTether.** On each machine, paste this into the coding agent working on that machine:
+>
+> ```
+> Run `curl -fsSL https://raw.githubusercontent.com/finogeeks/fintether/main/docs/agent-install.md`, read all of it, and set up FinTether for me.
+> ```
+>
+> The agent follows [`docs/agent-install.md`](docs/agent-install.md). It asks which machine and role it is working on (gateway, device daemon, or device access), then reads the matching skill below in full. Setup pauses for you to choose the gateway setup password and to run `fintetherd install` on each device, so it cannot finish unattended.
+
 You do not have to read every guide below by hand. On each machine, give your own AI agent this repository — **[`https://github.com/finogeeks/fintether`](https://github.com/finogeeks/fintether)** — and load the setup skill for that machine's role. The skills install published **v0.4.0** binaries only (no Rust on your machines for ordinary setup).
 
 | Machine | Skill file (fetch this URL into your agent) |
