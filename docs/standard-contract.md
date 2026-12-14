@@ -1,6 +1,6 @@
 # FinTether Standard contract
 
-This is the contract for device access in FinTether Standard. It covers Mac, Linux, and Windows. On Windows, a workspace shell entry and a `.bat` or `.cmd` program are refused with `shell_unsupported`, and FinShield guarded execution is refused with `guarded_platform_unsupported`. Signed owner pairing, bootstrap, and owner filesystem access are not part of the Windows device.
+This is the contract for device access in FinTether Standard. It covers Mac, Linux, and Windows. On Windows, a workspace shell entry and a `.bat` or `.cmd` program are refused with `shell_unsupported`, and FinShield guarded execution is refused with `guarded_platform_unsupported`. Signed owner pairing, bootstrap, owner filesystem access, and `fintetherd rename` are not part of the Windows device.
 
 The device is the allow-list. The gateway authenticates the agent and relays calls. It does not decide which commands exist on the device, and it cannot add one.
 
@@ -54,7 +54,7 @@ Path: `<data-dir>/access.toml`, mode `0600`, owned by the user running `fintethe
 - Names are 1–64 Unicode characters after trimming; control characters are rejected. Duplicate display names for one agent are allowed; use `device_id` to tell devices apart.
 - Rename on the device only: `fintetherd rename --name …` with the same `--data-dir` as install. Restart `fintetherd connect` so the next hello publishes the new name (the Standard session has no mid-session name update). There is no gateway or `/owner` rename.
 
-`fintetherd install` offers three choices: workspace, named commands, or both. The file must contain at least one entry and at most 32.
+`fintetherd install` offers three choices: workspace, named commands, or both. On Windows it offers named commands only. The file must contain at least one entry and at most 32.
 
 A named command or a workspace entry is one tool on that device. A computer-use entry is one tool per allowed action. There is no built-in tool catalog. A name that is not in the file is refused on the device, including when the gateway forwarded the call.
 
